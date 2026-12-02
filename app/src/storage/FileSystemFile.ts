@@ -276,7 +276,21 @@ export default class FileSystemFile extends FileBase implements IFile {
 
   private static readonly MAX_SAVE_ATTEMPTS = 3;
 
-  async saveContent(force?: boolean): Promise<Date> {
+  private _pendingSave?: Promise<Date>;
+
+  // Overlapping writable streams on one file make Chrome throw InvalidStateError, so saves take turns.
+  saveContent(force?: boolean): Promise<Date> {
+    const previous = this._pendingSave;
+    const save = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(() =>
+      this._saveContentNow(force)
+    );
+
+    this._pendingSave = save;
+
+    return save;
+  }
+
+  private async _saveContentNow(force?: boolean): Promise<Date> {
     if (this.parentFolder.storage.readOnly) {
       throw new Error("Can't save read-only file.");
     }

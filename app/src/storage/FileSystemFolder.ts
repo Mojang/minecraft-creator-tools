@@ -373,7 +373,7 @@ export default class FileSystemFolder extends FolderBase implements IFolder {
       this._parentFolder.saveAndGetDate(true);
     }
 
-    this.resaveAfterMove(newParentFolder.fullPath);
+    await this.resaveAfterMove(newParentFolder.fullPath);
 
     if (oldChildFolderName && oldParentHandle) {
       for await (const [key, value] of oldParentHandle.entries()) {
