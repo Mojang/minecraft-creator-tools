@@ -1145,6 +1145,16 @@ export default class AppMain extends Component<AppProps, AppState> {
   }
 
   private async _considerSubmittedFiles(path: string, files: File[]) {
+    try {
+      files = await WebUtilities.copyFilesToMemory(files);
+    } catch (e) {
+      Log.error("Could not read submitted files: " + e);
+      this.setHomeWithError(
+        "Could not read the selected file. If it's stored in another app or in the cloud, save a copy to your device and try again."
+      );
+      return;
+    }
+
     let shouldIndividuallyIntegrateFiles = false;
 
     for (const file of files) {
@@ -1175,16 +1185,21 @@ export default class AppMain extends Component<AppProps, AppState> {
       fileName = StorageUtilities.getBaseFromName(fileName);
     }
 
-    this._handleNewProject(
-      {
-        name: fileName,
-      },
-      NewProjectTemplateType.empty,
-      path,
-      files,
-      undefined,
-      undefined
-    );
+    try {
+      await this._handleNewProject(
+        {
+          name: fileName,
+        },
+        NewProjectTemplateType.empty,
+        path,
+        files,
+        undefined,
+        undefined
+      );
+    } catch (e) {
+      Log.error("Could not open '" + fileName + "': " + e);
+      this.setHomeWithError("Could not open '" + fileName + "': " + (e instanceof Error ? e.message : String(e)));
+    }
   }
 
   private async _handleNewProject(

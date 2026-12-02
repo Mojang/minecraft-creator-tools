@@ -11,6 +11,16 @@ export default class WebUtilities {
     return fileList ? Array.from(fileList) : [];
   }
 
+  // Android can revoke access to a picked file before we get around to reading it, so copy it into memory straight away.
+  static async copyFilesToMemory(files: File[]): Promise<File[]> {
+    return Promise.all(
+      files.map(
+        async (file) =>
+          new File([await file.arrayBuffer()], file.name, { type: file.type, lastModified: file.lastModified })
+      )
+    );
+  }
+
   static getBrowserType() {
     if (navigator.userAgent.indexOf("Edg") >= 0) {
       return BrowserType.edgeChrome;
