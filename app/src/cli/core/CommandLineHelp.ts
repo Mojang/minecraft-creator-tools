@@ -6,7 +6,8 @@
  *   hints and errors, renders exactly what `mct <command> --help` renders, resolves aliases and
  *   internal commands, and reports an unknown path like an unknown command.
  * - Bare `mct` and `mct --all-commands` print root help to stdout and exit 0; see
- *   parseCommandLine. Options without a command (`mct --json`) still fail, with help on stderr.
+ *   parseCommandLine. In an interactive terminal, bare `mct` prints the splash instead
+ *   (CliSplash.ts). Options without a command (`mct --json`) still fail, with help on stderr.
  * - An unknown command prints `unknown command "x" for "mct"` with a suggestion and usage, even
  *   when command-specific flags follow it. Commander reports it through the `command:*` event,
  *   which it emits before checking options, so `mct serv --port 8080` is not misreported as an
@@ -22,8 +23,10 @@ import { Command, Help } from "commander";
 import Utilities from "../../core/Utilities";
 import { INVALID_INPUT_FILE_OPTION_MESSAGE, isValidInputFileOption } from "./InputFileOption";
 import { INVALID_PROJECT_PREFIX_OPTION_MESSAGE, isValidProjectPrefixOption } from "./ProjectPrefixOption";
+import { renderSplash } from "./CliSplash";
 import {
   CommandHelpMetadata,
+  IHelpRenderContext,
   IHelpSection,
   HELP_DESCRIPTION,
   HELP_FLAGS,
@@ -46,6 +49,14 @@ export interface ICommandLineHelpOptions {
   /** Extra root help sections; only called when root help is rendered. */
   rootHelpSections?: () => IHelpSection[];
 }
+
+export interface IParseCommandLineOptions {
+  /** stdout is an interactive terminal, so bare `mct` prints the splash instead of root help. */
+  interactive?: boolean;
+}
+
+/** Programs whose next root help is the splash; set by parseCommandLine for bare `mct`. */
+const splashRequested = new WeakSet<Command>();
 
 export function configureCommandLineHelp(program: Command, options: ICommandLineHelpOptions): void {
   const helpCommand = addHelpCommand(program);
@@ -82,8 +93,8 @@ export function configureCommandLineHelp(program: Command, options: ICommandLine
         this.outputHasColors = !!context.outputHasColors;
         this.outputIsError = !!context.error;
       },
-      formatHelp: (target, helper) =>
-        renderCommandHelp(program, target, {
+      formatHelp: (target, helper) => {
+        const context: IHelpRenderContext = {
           productName: options.productName,
           version: options.version,
           documentationUrl: options.documentationUrl,
@@ -94,7 +105,14 @@ export function configureCommandLineHelp(program: Command, options: ICommandLine
           showAllCommands: options.showAllCommands,
           getMetadata,
           getRootSections: options.rootHelpSections,
-        }),
+        };
+
+        if (target === program && splashRequested.delete(program)) {
+          return renderSplash(program, context).join("\n") + "\n";
+        }
+
+        return renderCommandHelp(program, target, context);
+      },
     });
   });
 }
@@ -102,12 +120,18 @@ export function configureCommandLineHelp(program: Command, options: ICommandLine
 /**
  * Parses the command line. Handles the two invocations Commander has no hook for, then defers to
  * Commander, so every other invocation (including option-only ones) behaves as Commander defines:
- * - Bare `mct` prints root help to stdout and exits 0 (Commander would exit 1 on stderr).
+ * - Bare `mct` prints root help to stdout and exits 0 (Commander would exit 1 on stderr). When
+ *   `interactive`, it prints the splash (CliSplash.ts) instead, as a greeting for people; piped
+ *   output keeps root help for scripts and agents.
  * - `--all-commands` anywhere prints root help with every command and exits 0, and never runs
  *   a command, as it always has.
  */
-export function parseCommandLine(program: Command, argv: string[]): void {
+export function parseCommandLine(program: Command, argv: string[], options: IParseCommandLineOptions = {}): void {
   const args = argv.slice(2);
+
+  if (args.length === 0 && options.interactive) {
+    splashRequested.add(program);
+  }
 
   if (args.length === 0 || args.includes("--all-commands")) {
     program.help();

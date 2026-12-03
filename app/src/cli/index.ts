@@ -248,7 +248,7 @@ const program = createCliProgram({
   },
 });
 
-parseCommandLine(program, process.argv);
+parseCommandLine(program, process.argv, { interactive: process.stdout.isTTY === true });
 
 const options = program.opts();
 

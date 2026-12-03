@@ -6,7 +6,8 @@
  *
  * One renderer, three shapes, chosen from the target command rather than from how help was
  * requested. `mct --help`, `mct help`, and bare `mct` all render the root; `mct validate --help`,
- * `mct help validate`, and `mct help val` all render the same leaf. Before this renderer existed,
+ * `mct help validate`, and `mct help val` all render the same leaf. (Bare `mct` in an interactive
+ * terminal prints the splash in CliSplash.ts instead; see parseCommandLine.) Before this renderer existed,
  * Commander's stock layout dumped all ~50 global options at the root, showed none of them on
  * subcommands, and appended examples through ad-hoc `addHelpText` blocks.
  *
@@ -54,6 +55,7 @@
  * RELATED FILES:
  * - cli/core/CommandLineHelp.ts: wires this renderer, the `help` command, and unknown-command
  *   errors into Commander
+ * - cli/core/CliSplash.ts: what bare `mct` prints in an interactive terminal
  * - cli/core/GlobalOptions.ts: global options and their help groups
  * - cli/core/ICommand.ts: ICommandMetadata help fields
  * - docs/CliHelp.md: contributor guide for writing help content
