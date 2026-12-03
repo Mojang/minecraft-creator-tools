@@ -25,6 +25,7 @@ import { applyMcpInputAlias } from "../cli/commands/server/McpCommand";
 import { applyWorldSettings } from "../cli/commands/world/WorldCommand";
 import { GlobalOptionGroup, IMPLICIT_GROUPS, getGlobalOptionGroup } from "../cli/core/GlobalOptions";
 import { LOGO_FACE, LogoScale, getLogoWidth, renderLogo } from "../cli/core/CliLogo";
+import { CLI_TAGLINE, MOJANG_WORDMARK } from "../cli/core/CliSplash";
 
 interface ICliRunResult {
   stdout: string;
@@ -61,13 +62,13 @@ function buildProgram(width: number, showAllCommands: boolean, output: { stdout:
 }
 
 /** Parses `args` exactly as cli/index.ts does, capturing output instead of exiting. */
-function runCli(args: string[], width = 100): ICliRunResult {
+function runCli(args: string[], width = 100, interactive = false): ICliRunResult {
   const output = { stdout: "", stderr: "" };
   const { program, registry } = buildProgram(width, args.includes("--all-commands"), output);
   let exitCode = 0;
 
   try {
-    parseCommandLine(program, ["node", "mct", ...args]);
+    parseCommandLine(program, ["node", "mct", ...args], { interactive });
   } catch (e) {
     if (!(e instanceof CommanderError)) {
       throw e;
@@ -1050,6 +1051,26 @@ describe("CLI help", () => {
         .join(" ");
 
       expect(text).to.include(description);
+    });
+  });
+
+  describe("splash", () => {
+    it("greets bare mct in a terminal, while --help there still prints root help", () => {
+      const splash = runCli([], 100, true);
+
+      expect(splash.exitCode).to.equal(0);
+      expect(splash.stdout).to.include(MOJANG_WORDMARK[0]).and.include("S T U D I O S").and.include(CLI_TAGLINE);
+      expect(splash.stdout).to.include("$ mct create").and.include("$ mct help");
+      expect(sectionTitles(splash.stdout)).to.deep.equal(["GET STARTED"]);
+      expect(runCli(["--help"], 100, true).stdout).to.equal(runCli([]).stdout);
+    });
+
+    it("leaves out the wordmark when the terminal is narrower than it", () => {
+      const narrow = runCli([], 61, true).stdout;
+
+      expect(narrow).to.include(CLI_TAGLINE);
+      expect(narrow).to.not.include("▀");
+      expect(runCli([], 62, true).stdout).to.include(MOJANG_WORDMARK[0]);
     });
   });
 

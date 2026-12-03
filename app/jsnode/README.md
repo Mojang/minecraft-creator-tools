@@ -1,7 +1,7 @@
 <h1 align="center">Minecraft Creator Tools</h1>
 
 <p align="center">
-  <strong>From idea to playable.</strong>
+  <strong>Got an idea? Let's craft it.</strong>
 </p>
 
 <p align="center">
