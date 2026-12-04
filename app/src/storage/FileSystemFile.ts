@@ -17,6 +17,10 @@ export default class FileSystemFile extends FileBase implements IFile {
   private _handle?: FileSystemFileHandle;
   private _writeHandle?: FileSystemFileHandle;
 
+  // Tail of this file's save queue. Chrome rejects a writable opened while another
+  // writable on the same file is still open (InvalidStateError), so saves run one at a time.
+  private _saveQueueTail: Promise<unknown> = Promise.resolve();
+
   get handle(): FileSystemFileHandle | undefined {
     return this._handle;
   }
@@ -88,10 +92,27 @@ export default class FileSystemFile extends FileBase implements IFile {
   }
 
   async resaveAfterMove() {
-    this._handle = undefined;
-    this._writeHandle = undefined;
+    // Drop the old location's handles inside the queue, so a save already writing
+    // through them finishes first.
+    await this._enqueueSave(() => {
+      this._handle = undefined;
+      this._writeHandle = undefined;
 
-    await this.saveContent(true);
+      return this._writeContent(true);
+    });
+  }
+
+  /**
+   * Runs a save after every earlier save of this file has settled. Each caller gets
+   * its own result; one failed save doesn't fail the saves queued behind it. A save
+   * must never wait on another save of the same file, or the queue deadlocks.
+   */
+  private _enqueueSave(save: () => Promise<Date>): Promise<Date> {
+    const result = this._saveQueueTail.then(save);
+
+    this._saveQueueTail = result.catch(() => undefined);
+
+    return result;
   }
 
   async ensureWriteHandle() {
@@ -277,6 +298,14 @@ export default class FileSystemFile extends FileBase implements IFile {
   private static readonly MAX_SAVE_ATTEMPTS = 3;
 
   async saveContent(force?: boolean): Promise<Date> {
+    // Decide now, as an unqueued save would. By the time this save runs, an earlier one may
+    // have marked the file saved even though it changed after that save took its content.
+    const shouldWrite = force === true || this.needsSave;
+
+    return this._enqueueSave(() => this._writeContent(shouldWrite));
+  }
+
+  private async _writeContent(force?: boolean): Promise<Date> {
     if (this.parentFolder.storage.readOnly) {
       throw new Error("Can't save read-only file.");
     }

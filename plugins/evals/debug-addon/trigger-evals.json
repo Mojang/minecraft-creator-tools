@@ -7,7 +7,10 @@
   },
   { "query": "the sword I added shows up as item.demo:shell_sword instead of its name", "should_trigger": true },
   { "query": "my block has the purple and black missing texture in game", "should_trigger": true },
-  { "query": "update this old 1.16 add-on so it works with current Minecraft", "should_trigger": true },
+  {
+    "query": "my add-on validates with a bunch of errors I don't understand, can you go through them?",
+    "should_trigger": true
+  },
   { "query": "turn my packs folder into an .mcaddon I can share", "should_trigger": true },
   {
     "query": "the content log says child 'minecraft:behavior.float_wander' not valid here, what does that mean?",
@@ -23,6 +26,7 @@
   { "query": "my redstone door circuit in survival isn't closing, what's wrong?", "should_trigger": false },
   { "query": "debug my AWS Bedrock agent, it keeps timing out", "should_trigger": false },
   { "query": "create a new hostile mob that spawns in deserts", "should_trigger": false },
+  { "query": "update this old 1.16 add-on so it works with current Minecraft", "should_trigger": false },
   { "query": "my Blockbench export plugin throws an error when I click export", "should_trigger": false },
   { "query": "Minecraft keeps crashing on my Xbox when I open the marketplace", "should_trigger": false }
 ]

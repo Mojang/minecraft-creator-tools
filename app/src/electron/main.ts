@@ -12,13 +12,11 @@
  * COMMAND LINE ARGUMENTS:
  * - -h, --help: Show help
  * - -i <path>: Input path to open
- * - -o, --out <path>: Output path for exports
- * - -c, --cmd <command>: Run a specific command (exportworld, help)
+ * - -c, --cmd <command>: Run a specific command (help)
  * - --storage <path>: Custom storage path for all app data
  *
  * APP MODES:
  * - APP_MODE_MAINAPP (0): Normal Minecraft Creator Tools
- * - APP_MODE_EXPORTWORLD (1): Export world command
  * - APP_MODE_ERRORHELP (99): Show help and exit
  * - APP_MODE_EXIT (100): Exit immediately
  */
@@ -187,7 +185,6 @@ let _appIsReady = false;
 let _creatorToolsIsReady = false;
 
 let _inputPath: string | null = null;
-let _outPath: string | null = null;
 let _oper: string | null = null;
 let _appFolderNameLong = "Minecraft Creator Tools";
 let _appFolderNameShort = "mctools";
@@ -198,7 +195,6 @@ let _utils: ElectronUtils | undefined = undefined;
 let _customStoragePath: string | undefined = undefined;
 
 const APP_MODE_MAINAPP = 0;
-const APP_MODE_EXPORTWORLD = 1;
 const APP_MODE_ERRORHELP = 99;
 const APP_MODE_EXIT = 100;
 
@@ -348,15 +344,6 @@ function parseCommandLineArgs(): void {
           }
           break;
 
-        case "outpath":
-        case "o":
-        case "out":
-          if (i < process.argv.length - 1) {
-            i++;
-            _outPath = process.argv[i];
-          }
-          break;
-
         case "storage":
           if (i < process.argv.length - 1) {
             i++;
@@ -381,13 +368,6 @@ function parseCommandLineArgs(): void {
         _mode = APP_MODE_ERRORHELP;
         break;
 
-      case "exportworld":
-        if (_inputPath !== null && _outPath !== null) {
-          Log.debug("Running export world command - from '" + _inputPath + "' to '" + _outPath + "'");
-          _mode = APP_MODE_EXPORTWORLD;
-        }
-        break;
-
       default:
         break;
     }
@@ -398,18 +378,13 @@ function parseCommandLineArgs(): void {
   }
 
   if (_mode === APP_MODE_ERRORHELP) {
-    console.log("Usage: mct <input path> -cmd [command name] <additional arguments>");
+    console.log("Usage: mct [<input path>] [-i <input path>] [--storage <path>]");
     console.log("\nArguments:");
-    console.log("  <input path>   Path to the input file or folder");
-    console.log("\nCommands:");
-    console.log("  server");
-    console.log("    Runs the app in server management only mode.");
-    console.log("");
-    console.log("  exportworld");
-    console.log("    Exports a starter world for a given behavior pack.");
-    console.log("    Arguments for 'exportworld' commands");
-    console.log("    -folder=<inputFolderPath> Input folder to read from");
-    console.log("    -world=<output MC World file> MCWorld file to export");
+    console.log("  <input path>      Path to the input file or folder to open");
+    console.log("\nOptions:");
+    console.log("  -i <path>         Path to the input file or folder to open");
+    console.log("  --storage <path>  Folder for all app data");
+    console.log("  -h, --help        Show this help");
     console.log("");
 
     app.quit();

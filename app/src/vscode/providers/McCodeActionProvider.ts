@@ -23,6 +23,7 @@ import { McDiagnosticData } from "./McDiagnosticProvider";
 import GeneratorRegistrations from "../../info/registration/GeneratorRegistrations";
 import IProjectUpdater from "../../updates/IProjectUpdater";
 import Project from "../../app/Project";
+import { createExtensionProject } from "../ExtensionProject";
 import IStorage from "../../storage/IStorage";
 import Log from "../../core/Log";
 import CreatorToolsHost from "../../app/CreatorToolsHost";
@@ -346,7 +347,7 @@ export default class McCodeActionProvider implements vscode.CodeActionProvider {
         Log.debug(`Failed to get CreatorTools instance`);
         return undefined;
       }
-      const project = new Project(creatorTools, workspaceFolder.name, null);
+      const project = createExtensionProject(creatorTools, workspaceFolder.name);
       await project.setProjectFolder(storage.rootFolder);
       await project.inferProjectItemsFromFiles();
 

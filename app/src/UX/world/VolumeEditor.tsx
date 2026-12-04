@@ -2143,9 +2143,10 @@ export default class VolumeEditor extends Component<IVolumeEditorProps, IVolumeE
   }
 
   initialize() {
+    const presentation = renderPresentationFromUrl();
     const eo: BABYLON.EngineOptions = {
-      alpha: false, // Opaque canvas — clearColor fills gaps, no HTML bleed-through
-      loseContextOnDispose: renderPresentationFromUrl() !== undefined,
+      alpha: presentation?.environment === "transparent",
+      loseContextOnDispose: presentation !== undefined,
     };
     const engine = new BABYLON.Engine(this._canvas, true, eo, false);
     this._engine = engine;
@@ -2186,13 +2187,15 @@ export default class VolumeEditor extends Component<IVolumeEditorProps, IVolumeE
             mesh !== undefined && !mesh.isDisposed() && mesh.metadata?.isSolid !== false
         );
         const model = this.props.viewMode === VolumeEditorViewMode.ModelPreview;
+        // Models and structures both put geometry/world +X at scene -X, so sideX = -1
+        // places the side camera on the content's +X side for both.
         this._presentation = new RenderPresentationScene(
           this._scene,
           this._camera,
           roots,
           presentation,
           model ? 1 : -1,
-          model ? 1 : -1
+          -1
         );
         window.mctPresentation = this._presentation;
       }
@@ -2340,6 +2343,7 @@ export default class VolumeEditor extends Component<IVolumeEditorProps, IVolumeE
     const lights = MinecraftEnvironment.configureLighting(scene);
     lights.ambient.intensity = 0.4;
     lights.sun.intensity = 0.3;
+    this._mirrorModelPreviewSun(lights.sun);
 
     if (this.props.viewMode !== VolumeEditorViewMode.SingleBlock) {
       this._uiTexture = GUI.AdvancedDynamicTexture.CreateFullscreenUI("UI");
@@ -2361,7 +2365,8 @@ export default class VolumeEditor extends Component<IVolumeEditorProps, IVolumeE
     MinecraftEnvironment.createSkyDome(scene);
 
     // Add sun with directional lighting
-    MinecraftEnvironment.createSunVisual(scene);
+    const { sunMesh, sunLight } = MinecraftEnvironment.createSunVisual(scene);
+    this._mirrorModelPreviewSun(sunLight, sunMesh);
 
     // Add infinite ground plane (skip for Structure mode - it gets a checkerboard platform instead)
     if (this.props.viewMode !== VolumeEditorViewMode.Structure) {
@@ -2376,6 +2381,16 @@ export default class VolumeEditor extends Component<IVolumeEditorProps, IVolumeE
   }
 
   /**
+   * Model meshes put geometry +X at scene -X, and the default model camera views the model's
+   * front and +X side, so in ModelPreview the sun moves across X to keep lighting that side.
+   */
+  private _mirrorModelPreviewSun(light?: BABYLON.DirectionalLight, sunMesh?: BABYLON.Mesh) {
+    if (this.props.viewMode !== VolumeEditorViewMode.ModelPreview) return;
+    if (light) light.direction.x = -light.direction.x;
+    if (sunMesh) sunMesh.position.x = -sunMesh.position.x;
+  }
+
+  /**
    * Creates a minimal isolated environment for headless rendering.
    * Uses simple solid colors without loading any external textures.
    * Creates a checkerboard platform for both Structure and ModelPreview modes.
@@ -2385,7 +2400,7 @@ export default class VolumeEditor extends Component<IVolumeEditorProps, IVolumeE
     MinecraftEnvironment.createSkyDome(scene);
 
     // Add basic isolated lighting (no vanilla textures needed)
-    MinecraftEnvironment.createIsolatedLighting(scene);
+    this._mirrorModelPreviewSun(MinecraftEnvironment.createIsolatedLighting(scene).sun);
 
     // Create checkerboard platform using shared utility
     if (this.props.viewMode === VolumeEditorViewMode.Structure) {
@@ -2610,10 +2625,10 @@ export default class VolumeEditor extends Component<IVolumeEditorProps, IVolumeE
         cameraDistance = 12.0; // Default distance for typical mob, pulled back significantly
       }
 
-      // Position camera at isometric angle from the model
-      // Use isometric-style positioning similar to MCP preview
+      // Position camera at isometric angle from the model's front and +X (east) side, the
+      // same side as the presentation three-quarter view (models put +X at scene -X).
       this._camera.position = new BABYLON.Vector3(
-        targetX + cameraDistance * 0.7,
+        targetX - cameraDistance * 0.7,
         Math.max(targetY + cameraDistance * 0.3, 0.5), // Slightly above center for isometric view
         targetZ + cameraDistance * 0.7
       );

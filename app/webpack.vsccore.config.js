@@ -22,9 +22,12 @@ const webExtensionConfig = {
   target: "node",
   entry: {
     extension: "./src/vscode/extension.ts",
+    server: "./src/lsp/server.ts",
+    // Child process for "Validate Project Including World Data"; see src/vscode/WorldValidationProcess.ts.
+    worldValidationWorker: "./src/vscode/worldValidationWorker.ts",
   },
   output: {
-    filename: "core/extension.js",
+    filename: "core/[name].js",
     path: path.join(__dirname, "toolbuild", "vsc"),
     libraryTarget: "commonjs",
     devtoolModuleFilenameTemplate: "../../[resource-path]",
@@ -34,12 +37,33 @@ const webExtensionConfig = {
     extensions: [".ts", ".js"], // support ts-files and js-files
     alias: {
       // provides alternate implementation for node module and source files
+      // The UMD builds (picked by "main") use dynamic requires webpack cannot follow; use the ESM builds.
+      "jsonc-parser$": path.join(__dirname, "node_modules", "jsonc-parser", "lib", "esm", "main.js"),
+      "vscode-languageserver-types$": path.join(
+        __dirname,
+        "node_modules",
+        "vscode-languageserver-types",
+        "lib",
+        "esm",
+        "main.js"
+      ),
+      // esbuild-wasm's Node entry can't be bundled and spawns `node`, so esbuildLazy.ts runs the browser build instead.
+      "esbuild-wasm$": path.join(__dirname, "src", "vscode", "esbuildLazy.ts"),
     },
   },
   // Directory patterns use [\\/] so every platform excludes the same files (Windows paths use "\").
   module: {
+    // exifr loads Node built-ins (fs, zlib, http) through a computed require(name). Webpack turns that into an
+    // empty context that throws, so every load logged "Couldn't load fs". Leave it unparsed so the bundle's
+    // native require resolves the built-ins.
+    noParse: /[\\/]node_modules[\\/]exifr[\\/]dist[\\/]/,
     rules: [
       knowledgeJsonRule,
+      {
+        // esbuildLazy.ts evaluates this text itself, with `self` scoped instead of global.
+        test: /[\\/]esbuild-wasm[\\/]lib[\\/]browser\.js$/,
+        type: "asset/source",
+      },
       {
         test: /\.node$/,
         use: [
@@ -150,7 +174,6 @@ const webExtensionConfig = {
     vscode: "commonjs vscode",
     playwright: "commonjs playwright",
     "playwright-core": "commonjs playwright-core",
-    "esbuild-wasm": "commonjs esbuild-wasm",
     "@resvg/resvg-js": "commonjs @resvg/resvg-js",
   },
   performance: {

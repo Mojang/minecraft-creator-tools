@@ -54,17 +54,17 @@ const EXPECTED_COUNTS = {
   content3Platform: {
     testCompleteFail: 2,
     testCompleteSuccess: 2,
-    error: 15,
+    error: 11,
     featureAggregate: 4,
     testCompleteNoApplicableItemsFound: 1,
   },
 
   // Comprehensive Content (comprehensive / defaultInDevelopment)
   comprehensive: {
-    testCompleteFail: 1,
-    testCompleteSuccess: 39,
-    error: 2,
-    warning: 16,
+    testCompleteFail: 0,
+    testCompleteSuccess: 40,
+    error: 0,
+    warning: 18,
     recommendation: 15,
     featureAggregate: 65,
     testCompleteNoApplicableItemsFound: 10,
@@ -73,9 +73,9 @@ const EXPECTED_COUNTS = {
 
   // Behavior Pack Only (behavior_pack_only / defaultInDevelopment)
   behaviorPackOnly: {
-    testCompleteFail: 1,
-    testCompleteSuccess: 36,
-    error: 1,
+    testCompleteFail: 0,
+    testCompleteSuccess: 37,
+    error: 0,
     recommendation: 2,
     featureAggregate: 33,
     testCompleteNoApplicableItemsFound: 13,
@@ -83,14 +83,14 @@ const EXPECTED_COUNTS = {
 
   // Resource Pack Only (resource_pack_only / defaultInDevelopment)
   resourcePackOnly: {
-    error: 1,
+    error: 0,
   },
 
   // Spawn Rules (spawnRulesDependency / defaultInDevelopment)
   spawnRules: {
-    testCompleteFail: 1,
-    testCompleteSuccess: 37,
-    error: 1,
+    testCompleteFail: 0,
+    testCompleteSuccess: 38,
+    error: 0,
     recommendation: 3,
     featureAggregate: 34,
     testCompleteNoApplicableItemsFound: 12,
@@ -320,7 +320,7 @@ describe("Generators - Resource Pack Only", () => {
   });
 
   it("should validate resource pack only content", () => {
-    // resource_pack_only has 1 known error: missing pack_icon .png file
+    // resource_pack_only has no pack_icon.png, which is a warning rather than an error
     const errors = pis.items.filter((item) => item.itemType === InfoItemType.error);
     expect(errors.length).to.equal(
       EXPECTED_COUNTS.resourcePackOnly.error,

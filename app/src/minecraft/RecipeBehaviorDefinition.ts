@@ -149,21 +149,13 @@ export default class RecipeBehaviorDefinition implements IDefinition {
       }
     }
 
-    let blockTypeItems: ProjectItem[] | undefined;
-
     // Check each dependent item ID against project items
     for (const dependentItemId of new Set(dependentItemIds)) {
       let foundMatch = false;
-      let isVanilla: boolean | undefined;
 
-      // Use index for O(1) lookup when available. A block is also an item, so a custom block
-      // can be a recipe ingredient.
+      // Use index for O(1) lookup when available.
       if (index) {
-        let matchingItems = index.getItemsById(index.itemTypesById, dependentItemId);
-
-        if (matchingItems.length === 0) {
-          matchingItems = index.getItemsById(index.blockTypesById, dependentItemId);
-        }
+        const matchingItems = index.getItemsById(index.itemTypesById, dependentItemId);
 
         for (const matchItem of matchingItems) {
           recipeItem.addChildItem(matchItem);
@@ -187,37 +179,18 @@ export default class RecipeBehaviorDefinition implements IDefinition {
             }
           }
         }
+      }
 
-        if (!foundMatch) {
-          isVanilla = await Database.isVanillaItemOrBlock(dependentItemId);
-        }
-
-        // A block is also an item, so scan custom blocks for unresolved, non-vanilla ingredients.
-        if (!foundMatch && !isVanilla) {
-          if (!blockTypeItems) {
-            blockTypeItems = project.getItemsByType(ProjectItemType.blockTypeBehavior);
-          }
-
-          for (const candItem of blockTypeItems) {
-            if (!candItem.isContentLoaded) {
-              await candItem.loadContent();
-            }
-
-            if (candItem.primaryFile) {
-              const btd = await BlockTypeDefinition.ensureOnFile(candItem.primaryFile);
-
-              if (btd && btd.id === dependentItemId) {
-                recipeItem.addChildItem(candItem);
-                foundMatch = true;
-                break;
-              }
-            }
-          }
+      if (!foundMatch) {
+        const blockItem = await BlockTypeDefinition.findAvailableBlock(recipeItem, dependentItemId, index);
+        if (blockItem) {
+          recipeItem.addChildItem(blockItem);
+          foundMatch = true;
         }
       }
 
       // Vanilla items and blocks are expected in recipes, so only unknown IDs are reported.
-      if (!foundMatch && !(isVanilla ?? (await Database.isVanillaItemOrBlock(dependentItemId)))) {
+      if (!foundMatch && !(await Database.isVanillaItemOrBlock(dependentItemId))) {
         recipeItem.addUnfulfilledRelationship(dependentItemId, ProjectItemType.itemTypeBehavior, false);
       }
     }

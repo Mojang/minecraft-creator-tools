@@ -1,0 +1,82 @@
+[
+  {
+    "query": "show me what my moss golem mob looks like",
+    "should_trigger": true
+  },
+  {
+    "query": "render the marble fountain block in my bedrock add-on so I can see it",
+    "should_trigger": true
+  },
+  {
+    "query": "what does the icon for my jade dagger item look like?",
+    "should_trigger": true
+  },
+  {
+    "query": "preview the ruined tower .mcstructure in my behavior pack",
+    "should_trigger": true
+  },
+  {
+    "query": "I'm on a Mac, how can I see my custom mob without opening Minecraft?",
+    "should_trigger": true
+  },
+  {
+    "query": "get me front and side pictures of the owl entity in my resource pack",
+    "should_trigger": true
+  },
+  {
+    "query": "check that the scarecrow model I just made looks right",
+    "should_trigger": true
+  },
+  {
+    "query": "compare my custom horse with the vanilla horse side by side",
+    "should_trigger": true
+  },
+  {
+    "query": "can I get a png of the mushroom stool block from my add-on?",
+    "should_trigger": true
+  },
+  {
+    "query": "createMinecraftSessionWithContent failed on my Mac, I only wanted to see my new mob",
+    "should_trigger": true
+  },
+  {
+    "query": "make my moss golem look mossier, with more green on its back",
+    "should_trigger": false
+  },
+  {
+    "query": "my custom mob is invisible in game, why?",
+    "should_trigger": false
+  },
+  {
+    "query": "create a new jellyfish mob that glows in the dark",
+    "should_trigger": false
+  },
+  {
+    "query": "start a bedrock dedicated server with my add-on so my friends can join",
+    "should_trigger": false
+  },
+  {
+    "query": "render my Java Edition resource pack model in Blockbench",
+    "should_trigger": false
+  },
+  {
+    "query": "make a Blender render of a minecraft castle for my thumbnail",
+    "should_trigger": false
+  },
+  {
+    "query": "package my add-on as a .mcaddon so I can share it",
+    "should_trigger": false
+  },
+  {
+    "query": "add a walking animation to my owl entity",
+    "should_trigger": false
+  },
+  {
+    "query": "preview my website's landing page on a phone",
+    "should_trigger": false
+  },
+  {
+    "query": "draw a new pixel-art icon for my jade dagger",
+    "should_trigger": false
+  }
+]

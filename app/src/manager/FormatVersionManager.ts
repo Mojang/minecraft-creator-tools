@@ -28,7 +28,11 @@ import ProjectItemUtilities from "../app/ProjectItemUtilities";
 import { isMinorVersionTooOld, shouldReplaceManifestVersion } from "../core/versioning/MinecraftVersionRules";
 import StorageUtilities from "../storage/StorageUtilities";
 import { IValidationRuleProvider, ValidationRuleDefinition } from "../info/tests/ValidationRuleDefinition";
-import { FormatVersionValidationRules } from "./FormatVersionManagerData";
+import { FormatVersionFamilies, FormatVersionValidationRules } from "./FormatVersionManagerData";
+
+const ResourceAnimationOldestAcceptedVersion = FormatVersionFamilies.find(
+  (family) => family.key === "resourceAnimation"
+)?.oldestAcceptedVersion;
 
 /**
  * Validates and updates format versions across various Minecraft definition types.
@@ -216,7 +220,16 @@ export default class FormatVersionManager implements IProjectInfoGenerator, IPro
           if (ardef) {
             const ver = ardef.getFormatVersion();
 
-            this.checkVersions(ver, ["1", "10", "0"], infoItems, pi, "Resource animation", 210);
+            this.checkVersions(
+              ver,
+              ["1", "10", "0"],
+              infoItems,
+              pi,
+              "Resource animation",
+              210,
+              false,
+              ResourceAnimationOldestAcceptedVersion
+            );
 
             infoItems.push(
               new ProjectInfoItem(
@@ -366,7 +379,8 @@ export default class FormatVersionManager implements IProjectInfoGenerator, IPro
     pi: ProjectItem,
     typeString: string,
     identifierOffset: number,
-    allowHigherVersions?: boolean
+    allowHigherVersions?: boolean,
+    oldestAcceptedVersion?: readonly number[]
   ) {
     const verShort = currentVersion[0] + "." + currentVersion[1] + "." + currentVersion[2];
 
@@ -413,7 +427,10 @@ export default class FormatVersionManager implements IProjectInfoGenerator, IPro
           )
         );
         return true;
-      } else if (isMinorVersionTooOld(parseInt(currentVersion[0]), parseInt(currentVersion[1]), ver[1])) {
+      } else if (
+        isMinorVersionTooOld(parseInt(currentVersion[0]), parseInt(currentVersion[1]), ver[1]) &&
+        !(oldestAcceptedVersion && ver[0] === oldestAcceptedVersion[0] && ver[1] >= oldestAcceptedVersion[1])
+      ) {
         infoItems.push(
           new ProjectInfoItem(
             this.performPlatformVersionValidations ? InfoItemType.error : InfoItemType.recommendation,

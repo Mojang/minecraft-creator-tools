@@ -194,8 +194,8 @@ interface IVersionCase {
   readonly suite: ProjectInfoSuite;
   readonly severity: ValidationResultExpectation["severity"];
   readonly message: string;
-  readonly rejectVersion: (expected: readonly number[]) => readonly number[] | undefined;
-  readonly acceptVersion: (expected: readonly number[]) => readonly number[];
+  readonly rejectVersion: (expected: readonly number[], family: IFormatVersionFamily) => readonly number[] | undefined;
+  readonly acceptVersion: (expected: readonly number[], family: IFormatVersionFamily) => readonly number[];
   /** Whether this check exists for the family. */
   readonly applies: (family: IFormatVersionFamily) => boolean;
 }
@@ -251,9 +251,14 @@ const formatVersionCases: readonly IVersionCase[] = [
     suite: ProjectInfoSuite.currentPlatformVersions,
     severity: InfoItemType.error,
     message: "has a lower minor version number",
-    rejectVersion: VersionBoundaries.minorTooOld,
-    // Boundary: the newest minor still inside the supported N-1 window.
-    acceptVersion: VersionBoundaries.previousMinor,
+    rejectVersion: (expected, family) =>
+      family.oldestAcceptedVersion
+        ? [family.oldestAcceptedVersion[0], family.oldestAcceptedVersion[1] - 1, 0]
+        : VersionBoundaries.minorTooOld(expected),
+    // Boundary: the oldest minor still accepted (the N-1 window, or the
+    // family's oldestAcceptedVersion when it reaches further back).
+    acceptVersion: (expected, family) =>
+      family.oldestAcceptedVersion ? [...family.oldestAcceptedVersion] : VersionBoundaries.previousMinor(expected),
     applies: () => true,
   },
   {
@@ -305,8 +310,8 @@ const formatVersionPairs: ValidationRuleCoveragePair[] = FormatVersionFamilies.f
     .filter((versionCase) => versionCase.applies(family))
     .map((versionCase) => {
       const stem = `formatver-${kebab(family.key)}-${versionCase.slug}`;
-      const rejectVersion = versionCase.rejectVersion(expected);
-      const acceptVersion = versionCase.acceptVersion(expected);
+      const rejectVersion = versionCase.rejectVersion(expected, family);
+      const acceptVersion = versionCase.acceptVersion(expected, family);
 
       return coveragePairFromBase({
         ruleKey: `FORMATVER:${family.offset + versionCase.delta}` as ValidationRuleKey,

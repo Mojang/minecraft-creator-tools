@@ -99,6 +99,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({ status, startTime, inputAc
     } else if (status.uptimeSeconds !== undefined) {
       setUptime(status.uptimeSeconds);
     }
+    return undefined;
   }, [status.state, status.uptimeSeconds, startTime]);
 
   const stateColor = getStateColor(status.state);

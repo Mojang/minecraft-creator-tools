@@ -7,9 +7,10 @@
  * Test-runner names turn up in real paths, and Jest and Vitest set NODE_ENV=test by default, which
  * `mct` inherits when a test starts it.
  *
- * Each case validates its own copy of a sample add-on and must give the same exit code and the same
- * report items as a copy in an ordinary folder. One sample fails validation, so a skipped run can't
- * pass by matching an exit code of 0.
+ * One run validates a copy of an add-on that fails validation in a folder whose name contains every
+ * test-runner name, with NODE_ENV=test. Any one of those used to skip the command, so one run covers
+ * them all. It must give the same exit code and report items as a copy in an ordinary folder; a
+ * skipped run exits 0 and writes no report.
  */
 
 import { assert } from "chai";
@@ -40,16 +41,14 @@ interface IValidateRun {
   output: string;
 }
 
-const SAMPLES: ISample[] = [
-  { name: "simple", failsValidation: false },
-  { name: "platform_version_errors", failsValidation: true },
-];
+const SAMPLES: ISample[] = [{ name: "platform_version_errors", failsValidation: true }];
 
 const VARIANTS: IVariant[] = [
-  { description: "a folder name containing 'jest'", folderName: "my-jest-addon" },
-  { description: "a folder name containing 'mocha'", folderName: "my-mocha-addon" },
-  { description: "a folder name containing 'vitest'", folderName: "my-vitest-addon" },
-  { description: "NODE_ENV=test", folderName: "node-env-addon", env: { NODE_ENV: "test" } },
+  {
+    description: "a folder name containing 'jest', 'mocha', and 'vitest', with NODE_ENV=test",
+    folderName: "my-jest-mocha-vitest-addon",
+    env: { NODE_ENV: "test" },
+  },
 ];
 
 async function validateCopy(sampleName: string, folderName: string, env?: NodeJS.ProcessEnv): Promise<IValidateRun> {

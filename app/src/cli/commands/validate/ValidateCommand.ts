@@ -14,6 +14,8 @@
  * - main (default): Most common validations
  * - addon: Add-on specific checks
  * - currentplatform: Platform-specific checks
+ * - marketplace: Marketplace submission packaging (zip layout, Store Art,
+ *   real image formats); pair it with --offer-type
  * - all: All available validators
  *
  * OUTPUT MODES:
@@ -34,7 +36,7 @@
  * - info/generators/*: Individual validator implementations
  */
 
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { ICommandMetadata, CommandBase } from "../../core/ICommand";
 import { ICommandContext, ErrorCodes, IWorkerTask } from "../../core/ICommandContext";
 import { TaskType, OutputType } from "../../ClUtils";
@@ -50,6 +52,14 @@ import ContentIndex from "../../../core/ContentIndex";
 import DistributedContentIndex from "../../../storage/DistributedContentIndex";
 import IIndexJson from "../../../storage/IIndexJson";
 import Utilities from "../../../core/Utilities";
+import { MarketplaceOfferTypeNames } from "../../../info/packaging/MarketplaceOfferType";
+import {
+  ValidationProjectResult,
+  validationDisplayText,
+  writeValidationFindings,
+  writeValidationArtifacts,
+} from "./ValidationOutput";
+import ValidationTaskResult from "./ValidationTaskResult";
 
 /**
  * Arguments specific to validation tasks sent to workers.
@@ -58,9 +68,11 @@ interface IValidateTaskArgs {
   project: IProjectStartInfo;
   arguments: {
     suite?: string;
+    offerType?: string;
     exclusionList?: string;
     outputMci: boolean;
     outputType: number;
+    displayValidationDetails: boolean;
   };
   outputFolder?: string;
   inputFolder?: string;
@@ -93,6 +105,10 @@ export class ValidateCommand extends CommandBase {
         command: "mct validate addon -i ./my-project --json",
       },
       { description: "Skip specific checks", command: "mct validate main PATHLENGTH,PACKSIZE -i ./my-project" },
+      {
+        description: "Check a Marketplace submission zip for a world offer",
+        command: "mct validate marketplace --if ./submission.zip --offer-type world",
+      },
     ],
     arguments: [
       {
@@ -102,11 +118,12 @@ export class ValidateCommand extends CommandBase {
           "'main' (default, most common checks), " +
           "'addon' (add-on packaging and structure checks), " +
           "'currentplatform' (platform-specific compatibility checks), " +
+          "'marketplace' (Marketplace submission zip layout, Store Art, and image formats), " +
           "'all' (every available validator), " +
           "'default' (alias for main)",
         required: false,
         defaultValue: "main",
-        choices: ["all", "default", "addon", "currentplatform", "main"],
+        choices: ["all", "default", "addon", "currentplatform", "main", "marketplace"],
         contextField: "suite",
       },
       {
@@ -126,13 +143,30 @@ export class ValidateCommand extends CommandBase {
   };
 
   configure(cmd: Command): void {
-    // Arguments are configured via metadata.arguments
+    cmd.addOption(
+      new Option(
+        "--offer-type <type>",
+        "The Marketplace offer the package is for. The marketplace suite needs it for offer-specific layout and Store Art checks."
+      ).choices([...MarketplaceOfferTypeNames])
+    );
   }
 
   async execute(context: ICommandContext): Promise<void> {
-    this.logStart(context);
+    const offerType = context.commandOptions?.offerType as string | undefined;
+
+    if (offerType !== undefined && context.validation.suite !== "marketplace") {
+      context.log.error(
+        `--offer-type only applies to the marketplace suite. Use 'mct validate marketplace --if <zip> --offer-type ${offerType}', or remove --offer-type.`
+      );
+      context.setExitCode(ErrorCodes.INIT_ERROR);
+      return;
+    }
+
+    if (!context.quiet || context.json) this.logStart(context);
 
     const projectList: IProjectMetaState[] = [];
+    const presentationResults: ValidationProjectResult[] = [];
+    const aggregatedArtifacts: string[] = [];
 
     if (context.projects.length === 0) {
       if (context.json) {
@@ -154,49 +188,67 @@ export class ValidateCommand extends CommandBase {
 
     // Use sequential processing if threads=1, otherwise use worker pool
     if (context.threads === 1) {
-      await this.processSequentially(context, projectList);
+      await this.processSequentially(context, projectList, presentationResults);
     } else {
-      await this.processWithWorkers(context, projectList);
+      await this.processWithWorkers(context, projectList, presentationResults);
     }
 
-    // Aggregate reports if requested
-    if (context.validation.aggregateReports) {
-      if (!context.json) {
-        context.log.info(`Aggregating reports across ${projectList.length} projects.`);
+    let aggregationCompleted = !context.validation.aggregateReports;
+    try {
+      if (context.validation.aggregateReports) {
+        if (!context.json) {
+          context.log.info(
+            `Aggregating ${projectList.length} suite results across ${context.projectCount} project(s).`
+          );
+        }
+        await this.saveAggregatedReports(context, projectList, aggregatedArtifacts);
+        aggregationCompleted = true;
       }
-      await this.saveAggregatedReports(context, projectList);
+
+      if (context.json) {
+        this.outputJson(context, projectList);
+      }
+    } finally {
+      // Preserve the original failure/exit while reporting saves completed before aggregation failed.
+      // A missing worker result is unknown provenance, not proof that no files were written.
+      if (!context.json) {
+        writeValidationFindings(context, presentationResults);
+        writeValidationArtifacts(context, presentationResults, aggregatedArtifacts, !aggregationCompleted);
+      }
     }
 
-    if (context.json) {
-      this.outputJson(context, projectList);
-    }
-
-    this.logComplete(context);
+    if (!context.quiet || context.json) this.logComplete(context);
   }
 
   /**
    * Process projects sequentially, using one worker at a time.
    */
-  private async processSequentially(context: ICommandContext, projectList: IProjectMetaState[]): Promise<void> {
+  private async processSequentially(
+    context: ICommandContext,
+    projectList: IProjectMetaState[],
+    presentationResults: ValidationProjectResult[]
+  ): Promise<void> {
     for (let i = 0; i < context.projects.length; i++) {
       const project = context.projects[i];
       const projectStart = this.getProjectStartInfo(project);
 
-      if (!context.json) {
-        context.log.info(`Processing project ${i + 1}/${context.projectCount}: ${project.name}`);
+      if (!context.json && !context.quiet) {
+        context.log.verbose(
+          `Processing project ${i + 1}/${context.projectCount}: ${validationDisplayText(project.name)}`
+        );
       }
 
       try {
         const taskArgs = this.buildTaskArgs(context, projectStart);
 
         // Execute via worker pool (which handles single-threaded case too)
-        const result = await context.workerPool.execute<IValidateTaskArgs, IProjectMetaState[]>({
+        const result = await context.workerPool.execute<IValidateTaskArgs, ValidationTaskResult[]>({
           taskType: TaskType.validate,
           args: taskArgs,
         });
 
         if (result.success) {
-          await this.processValidationResult(context, result.result, projectStart, projectList);
+          await this.processValidationResult(context, result.result, projectStart, projectList, presentationResults);
         } else if (!result.success) {
           context.log.error(`Validation failed for ${project.name}: ${result.error}`);
           context.setExitCode(ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR);
@@ -220,9 +272,13 @@ export class ValidateCommand extends CommandBase {
   /**
    * Process projects in parallel using worker pool.
    */
-  private async processWithWorkers(context: ICommandContext, projectList: IProjectMetaState[]): Promise<void> {
+  private async processWithWorkers(
+    context: ICommandContext,
+    projectList: IProjectMetaState[],
+    presentationResults: ValidationProjectResult[]
+  ): Promise<void> {
     // Build tasks for all projects
-    const tasks: IWorkerTask<IValidateTaskArgs, IProjectMetaState[]>[] = [];
+    const tasks: IWorkerTask<IValidateTaskArgs, ValidationTaskResult[]>[] = [];
     const projectStarts: IProjectStartInfo[] = [];
 
     for (const project of context.projects) {
@@ -237,7 +293,7 @@ export class ValidateCommand extends CommandBase {
 
     // Execute all tasks via worker pool
     const results = await context.workerPool.executeBatch(tasks, (completed, total) => {
-      context.log.progress(completed, total, "projects validated");
+      if (context.verbose) context.log.progress(completed, total, "projects validated");
     });
 
     // Process results
@@ -246,7 +302,7 @@ export class ValidateCommand extends CommandBase {
       const projectStart = projectStarts[i];
 
       if (result.success) {
-        await this.processValidationResult(context, result.result, projectStart, projectList);
+        await this.processValidationResult(context, result.result, projectStart, projectList, presentationResults);
       } else if (!result.success) {
         context.log.error(`Worker process error for ${projectStart.ctorProjectName}: ${result.error}`);
         context.setExitCode(ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR);
@@ -262,17 +318,21 @@ export class ValidateCommand extends CommandBase {
       project: projectStart,
       arguments: {
         suite: context.validation.suite,
+        offerType: context.commandOptions?.offerType as string | undefined,
         exclusionList: context.validation.exclusionList,
         outputMci:
           context.validation.outputMci ||
           context.validation.aggregateReports ||
           context.outputType === OutputType.noReports,
         outputType: context.outputType,
+        // Keep displayInfo unchanged: the worker also uses it to decide whether to reuse reports.
+        // Human details are emitted once in the parent, in a deterministic order.
+        displayValidationDetails: context.json,
       },
       outputFolder: context.outputFolder !== context.inputFolder ? context.outputFolder : undefined,
       inputFolder: context.inputFolder,
       displayInfo: context.localEnv.displayInfo,
-      displayVerbose: context.verbose,
+      displayVerbose: context.verbose && (context.json || !context.quiet),
       logToStdError: context.localEnv.logToStdError,
       force: context.force,
     };
@@ -295,9 +355,10 @@ export class ValidateCommand extends CommandBase {
    */
   private async processValidationResult(
     context: ICommandContext,
-    result: IProjectMetaState[] | string | undefined,
+    result: ValidationTaskResult[] | string | undefined,
     projectStart: IProjectStartInfo,
-    projectList: IProjectMetaState[]
+    projectList: IProjectMetaState[],
+    presentationResults: ValidationProjectResult[]
   ): Promise<void> {
     if (!Array.isArray(result)) {
       context.log.error(`${projectStart.ctorProjectName} error: ${result ?? "Validation did not return a result."}`);
@@ -305,6 +366,7 @@ export class ValidateCommand extends CommandBase {
       return;
     }
 
+    presentationResults.push({ project: projectStart, results: result });
     for (const metaState of result) {
       // Clear icons to save memory for aggregation
       if (metaState.infoSetData?.info?.["defaultIcon"]) {
@@ -318,39 +380,14 @@ export class ValidateCommand extends CommandBase {
 
       for (const item of infoSet.items) {
         if (item.iTp === InfoItemType.internalProcessingError) {
-          if (!context.json) {
-            const errorMessage =
-              "Internal Processing Error: " + ProjectInfoSet.getExtendedMessageFromData(infoSet, item);
-            if (context.validation.warnOnly) {
-              context.log.warn(errorMessage);
-            } else {
-              context.log.error(errorMessage);
-            }
-          }
           if (!context.validation.warnOnly) {
             context.setExitCode(ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR);
           }
         } else if (item.iTp === InfoItemType.testCompleteFail) {
-          if (!context.json) {
-            const failMessage = "Test Fail: " + ProjectInfoSet.getExtendedMessageFromData(infoSet, item);
-            if (context.validation.warnOnly) {
-              context.log.warn(failMessage);
-            } else {
-              context.log.error(failMessage);
-            }
-          }
           if (!context.validation.warnOnly) {
             context.setExitCode(ErrorCodes.VALIDATION_TESTFAIL);
           }
         } else if (item.iTp === InfoItemType.error) {
-          if (!context.json) {
-            const itemMessage = ProjectInfoSet.getExtendedMessageFromData(infoSet, item);
-            if (context.validation.warnOnly) {
-              context.log.warn(itemMessage);
-            } else {
-              context.log.error(itemMessage);
-            }
-          }
           if (!context.validation.warnOnly) {
             context.setExitCode(ErrorCodes.VALIDATION_ERROR);
           }
@@ -449,7 +486,11 @@ export class ValidateCommand extends CommandBase {
    *
    * Ported from the legacy saveAggregatedReports in index.ts.
    */
-  private async saveAggregatedReports(context: ICommandContext, projectList: IProjectMetaState[]): Promise<void> {
+  private async saveAggregatedReports(
+    context: ICommandContext,
+    projectList: IProjectMetaState[],
+    writtenArtifacts: string[]
+  ): Promise<void> {
     if (projectList.length === 0) {
       context.log.info("No projects to aggregate.");
       return;
@@ -585,7 +626,7 @@ export class ValidateCommand extends CommandBase {
       projectsProcessedTwo++;
     }
 
-    context.log.info(`Saving aggregated content for ${projectList.length} projects.`);
+    context.log.info(`Saving aggregated content for ${projectList.length} suite results.`);
 
     // Write output files
     if (outputStorage) {
@@ -601,6 +642,7 @@ export class ValidateCommand extends CommandBase {
 
             allCsvFile.setContent(allCsvContent);
             await allCsvFile.saveContent();
+            writtenArtifacts.push(allCsvFile.fullPath);
           }
         }
       }
@@ -611,6 +653,7 @@ export class ValidateCommand extends CommandBase {
         mciFileList.files.sort();
         mciIndexFile.setContent(JSON.stringify(mciFileList));
         await mciIndexFile.saveContent();
+        writtenArtifacts.push(mciIndexFile.fullPath);
       }
 
       context.log.info("Saving summary lines.");
@@ -645,16 +688,20 @@ export class ValidateCommand extends CommandBase {
           }
 
           await (projectsCsvFile as NodeFile).writeContent(allLines);
+          writtenArtifacts.push(projectsCsvFile.fullPath);
         }
       }
 
       // Write content index
       if (indexFolder) {
         await DistributedContentIndex.saveContentIndexToFolder(megaContentIndex, indexFolder);
+        writtenArtifacts.push(NodeStorage.ensureEndsWithDelimiter(indexFolder.fullPath));
       }
     }
 
-    context.log.info(`\n=== Aggregated Results for ${projectList.length} project(s) ===`);
+    if (!context.quiet) {
+      context.log.verbose(`\n=== Aggregated Results for ${projectList.length} suite result(s) ===`);
+    }
 
     // Also print summary counts
     let totalErrors = 0;
@@ -675,9 +722,11 @@ export class ValidateCommand extends CommandBase {
       }
     }
 
-    context.log.info(`  Total errors:   ${totalErrors}`);
-    context.log.info(`  Total warnings: ${totalWarnings}`);
-    context.log.info(`  Total info:     ${totalInfo}`);
+    if (!context.quiet) {
+      context.log.verbose(`  Error records (including check summaries): ${totalErrors}`);
+      context.log.verbose(`  Warning records: ${totalWarnings}`);
+      context.log.verbose(`  Info records: ${totalInfo}`);
+    }
   }
 }
 

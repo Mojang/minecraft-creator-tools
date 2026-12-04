@@ -1,0 +1,11 @@
+{
+  "resource_pack_name": "pond",
+  "texture_name": "atlas.terrain",
+  "padding": 8,
+  "num_mip_levels": 4,
+  "texture_data": {
+    "pond_stone_birdbath": {
+      "textures": "textures/blocks/stone_birdbath"
+    }
+  }
+}

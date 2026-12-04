@@ -60,8 +60,10 @@ export function resolveRenderPresentationOptions(
     renderTimes,
     "--time-of-day"
   );
-  if (environment === "neutral" && input.timeOfDay !== undefined) {
-    throw new Error("--time-of-day requires --environment plains, desert, or snowy; neutral uses white light.");
+  if ((environment === "neutral" || environment === "transparent") && input.timeOfDay !== undefined) {
+    throw new Error(
+      "--time-of-day requires --environment plains, desert, or snowy; neutral and transparent use white light."
+    );
   }
   const replacesCamera = camera || explicitView || explicitSheet;
   return {
@@ -69,7 +71,7 @@ export function resolveRenderPresentationOptions(
     skeleton,
     appearance,
     environment,
-    timeOfDay: environment === "neutral" ? "noon" : timeOfDay,
+    timeOfDay: environment === "neutral" || environment === "transparent" ? "noon" : timeOfDay,
     allViews: replacesCamera ? input.allViews === true : (inherited?.allViews ?? false),
     view: camera
       ? undefined

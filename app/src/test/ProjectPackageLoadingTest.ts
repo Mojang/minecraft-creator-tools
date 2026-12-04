@@ -21,6 +21,8 @@ import FileBase from "../storage/FileBase";
 import FolderBase from "../storage/FolderBase";
 import StorageUtilities from "../storage/StorageUtilities";
 import ZipStorage from "../storage/ZipStorage";
+import ProjectInfoSet from "../info/ProjectInfoSet";
+import { ProjectInfoSuite } from "../info/IProjectInfoData";
 import { createTestDataDir } from "./TestDataDir";
 import TestPaths, { ITestEnvironment } from "./TestPaths";
 
@@ -659,5 +661,70 @@ describe("explicit project package loading", function () {
       expect(file.errorStateMessage).to.equal(result);
     }
     expect(savedStorageAccesses).to.equal(0);
+  });
+
+  it("finds each pack of an .mcaddon of .mcpack files opened as the project", async () => {
+    const packBytes = (moduleType: string, uuidSuffix: string) =>
+      new JSZip()
+        .file(
+          "manifest.json",
+          JSON.stringify({
+            format_version: 2,
+            header: {
+              name: `Demo ${moduleType}`,
+              description: "Pack inside an .mcaddon",
+              uuid: `e58f1a6e-4b2d-4c6a-8f5e-1a2b3c4d5e${uuidSuffix}`,
+              version: [1, 0, 0],
+              min_engine_version: [1, 21, 100],
+            },
+            modules: [
+              { type: moduleType, uuid: `e58f1a6e-4b2d-4c6a-8f5e-1a2b3c4d5f${uuidSuffix}`, version: [1, 0, 0] },
+            ],
+          })
+        )
+        .generateAsync({ type: "uint8array" });
+    const project = createProject("addon.mcaddon");
+    project.localFilePath = path.join(root, project.name);
+    fs.writeFileSync(
+      project.localFilePath,
+      await new JSZip()
+        .file("demo_bp.mcpack", await packBytes("data", "a1"))
+        .file("demo_rp.mcpack", await packBytes("resources", "a2"))
+        .generateAsync({ type: "nodebuffer" })
+    );
+
+    await project.inferProjectItemsFromFiles();
+    const infoSet = new ProjectInfoSet(project, ProjectInfoSuite.currentPlatformVersions);
+    await infoSet.generateForProject();
+
+    expect(project.packs.map((pack) => pack.getManifest()?.projectPath).sort()).to.deep.equal([
+      "/demo_bp.mcpack#/manifest.json",
+      "/demo_rp.mcpack#/manifest.json",
+    ]);
+    expect(infoSet.items.filter((item) => item.generatorId === "CHKMANIF" && item.generatorIndex === 103)).to.be.empty;
+    expect(savedStorageAccesses).to.equal(0);
+  });
+
+  it("gives archives on disk, and archives inside them, paths relative to the project folder", async () => {
+    fs.writeFileSync(
+      path.join(root, "demo.mcaddon"),
+      await new JSZip()
+        .file("demo_bp.mcpack", await new JSZip().file("manifest.json", "{}").generateAsync({ type: "uint8array" }))
+        .generateAsync({ type: "nodebuffer" })
+    );
+    const projectFolder = new NodeStorage(root, "").rootFolder;
+
+    const addonRoot = await StorageUtilities.getFileStorageFolder(projectFolder.ensureFile("demo.mcaddon"));
+    assert(addonRoot && typeof addonRoot !== "string");
+    const packFile = addonRoot.files["demo_bp.mcpack"];
+    assert(packFile);
+    const packRoot = await StorageUtilities.getFileStorageFolder(packFile);
+    assert(packRoot && typeof packRoot !== "string");
+
+    // Never the absolute OS path of the .mcaddon, which on-disk files report as their fullPath.
+    expect(addonRoot.storage.storagePath).to.equal("/demo.mcaddon#");
+    expect(packRoot.storage.storagePath).to.equal("/demo.mcaddon#/demo_bp.mcpack#");
+    expect(packRoot.getFolderRelativePath(projectFolder)).to.equal("/demo.mcaddon#/demo_bp.mcpack#/");
+    expect(packRoot.files["manifest.json"]?.extendedPath).to.equal("/demo.mcaddon#/demo_bp.mcpack#/manifest.json");
   });
 });

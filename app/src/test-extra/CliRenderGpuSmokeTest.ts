@@ -130,7 +130,8 @@ describe("CLI GPU rendering smoke", function () {
     for (const mode of ["auto", "software", "auto-quiet"]) {
       const file = `model-${mode}.png`;
       const result = await run([
-        "rendermodel",
+        "render",
+        "model",
         "biceson.geo.json",
         path.join(results, file),
         ...(mode === "software" ? ["--no-gpu"] : []),
@@ -151,7 +152,7 @@ describe("CLI GPU rendering smoke", function () {
     const invalid = manifest("invalid", ["must-not-exist.png"], "missing.geo.json");
     const first = manifest("valid-first", ["batch-first.png", "batch-second.png"]);
     const second = manifest("valid-next", ["batch-third.png"]);
-    const result = await run(["renderbatch", invalid, "--stdin"], first + "\n" + second + "\n");
+    const result = await run(["render", "batch", invalid, "--stdin"], first + "\n" + second + "\n");
     assert.equal(result.code, 0, result.stderr + result.stdout);
     assert.deepEqual(result.stdout.match(/^RENDER_(?:DONE|ERROR)$/gm), ["RENDER_ERROR", "RENDER_DONE", "RENDER_DONE"]);
     assert.equal((result.stdout.match(/HeadlessRenderer: Using/g) ?? []).length, 1);
@@ -160,7 +161,7 @@ describe("CLI GPU rendering smoke", function () {
 
     const empty = manifest("ready", []);
     const valid = manifest("software", ["batch-software.png"]);
-    const softwareRun = await run(["renderbatch", empty, "--stdin", "--no-gpu"], valid + "\n");
+    const softwareRun = await run(["render", "batch", empty, "--stdin", "--no-gpu"], valid + "\n");
     assert.equal(softwareRun.code, 0, softwareRun.stderr + softwareRun.stdout);
     assert.deepEqual(softwareRun.stdout.match(/^RENDER_(?:DONE|ERROR)$/gm), ["RENDER_DONE", "RENDER_DONE"]);
     assert.equal((softwareRun.stdout.match(/HeadlessRenderer: Using/g) ?? []).length, 1);
@@ -175,7 +176,7 @@ describe("CLI GPU rendering smoke", function () {
 
   it("ends the stream with one error frame if browser initialization fails", async () => {
     const valid = manifest("failed-launch", ["must-not-render.png"]);
-    const result = await run(["renderbatch", valid, "--stdin"], valid + "\n", true);
+    const result = await run(["render", "batch", valid, "--stdin"], valid + "\n", true);
     assert.equal(result.code, 0, result.stderr + result.stdout);
     assert.deepEqual(result.stdout.match(/^RENDER_(?:DONE|ERROR)$/gm), ["RENDER_ERROR"]);
     assert.include(result.stderr, "Could not initialize headless renderer");

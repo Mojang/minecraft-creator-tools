@@ -1,6 +1,6 @@
 /**
  * CliJsonContractTest - Asserts the --json contract of the commands that write a single JSON
- * document: `version`, `info`, `validate`, `profileValidation`, `eula`, and single-project `deploy`.
+ * document: `version`, `info`, `validate`, `profileValidation`, `eula`, `upgrade`, and single-project `deploy`.
  *
  * CI tooling and downstream scripts depend on three things:
  * - Shape: schemaVersion "1.0.0", the command name, and each command's own fields.
@@ -12,11 +12,29 @@
  *   If the reader stops early, as `| head` does, the command still exits with its own code.
  *
  * The tests spawn the real built CLI (toolbuild/jsn/cli/index.mjs), read its stdout through a
- * pipe, and parse all of it. One `validate` case adds --verbose, which makes the worker log every
- * validation item, so it fails if worker logs reach stdout even where validation has nothing else
- * to log. Without --json, `profileValidation` keeps printing its status lines to stdout, and the
- * last tests here check that too. Deployment tests use copied projects and disposable destination
- * folders. A child-process preload records OS launches without starting Minecraft; the real
+ * pipe, and parse all of it. Every run costs a Node.js start-up, so there is one case per output
+ * shape and process guarantee, and each case starts the CLI once and makes several assertions about
+ * that run (see "Process (CLI) tests" in docs/Testing.md):
+ * - each command's success document, and `info` with --psw and --single;
+ * - `validate` on a project whose document is larger than a pipe buffer, both plain and with
+ *   --verbose --threads 2, which makes the workers log every validation item, so the case fails if
+ *   worker logs reach stdout even where validation has nothing else to log;
+ * - one failure document each from `validate` and `profileValidation`, with a fault injected into the
+ *   real built TaskWorker, and one failure without --json;
+ * - a reader that closes stdout early, with exit codes 0 and 4.
+ *
+ * Variations on those runs are tested at lower levels, not here:
+ * - how a normalized worker failure is reported by each command branch and output mode:
+ *   ValidationWorkerResultReportingTest (in process, with a mock worker pool);
+ * - which result each worker fault produces, and that the worker prints no stack trace:
+ *   CliWorkerPoolTest (real workers, including the real built TaskWorker);
+ * - LocalTools' default launch logger and opener failure: LocalToolsLaunchTest.
+ * A command that adds or changes --json output still adds a case to `cases`. Add its variations below
+ * this level.
+ *
+ * Without --json, `profileValidation` keeps printing its status lines to stdout, and the last tests
+ * here check that too. Deployment tests use copied projects and disposable destination folders. A
+ * child-process preload records OS launches without starting Minecraft; the real
  * LocalTools.launchWorld and open package still run, so their output is captured too.
  */
 
@@ -26,6 +44,7 @@ import * as fs from "fs";
 import * as path from "path";
 import "../app/Project";
 import { ErrorCodes } from "../cli/core/ICommandContext";
+import { COMMAND_CHANGES_REVIEWED_THROUGH } from "../upgrade/CommandVersionChanges";
 import TestPaths from "./TestPaths";
 import { applyTestDataDir, cliEnv, createTestDataDir, DATA_DIR_ENV } from "./TestDataDir";
 import { workerTaskFailures } from "./CliWorkerTestCases";
@@ -36,19 +55,13 @@ applyTestDataDir();
 const cliPath = path.resolve(TestPaths.appRoot, "toolbuild/jsn/cli/index.mjs");
 const resultsRoot = path.resolve(TestPaths.testRoot, "results", "cliJsonContract");
 const simpleProject = path.resolve(TestPaths.sampleContentPath("simple"));
+const comprehensiveProject = path.resolve(TestPaths.sampleContentPath("comprehensive"));
 const selectionProjects = path.join(resultsRoot, "selection");
 const launchProject = path.join(resultsRoot, "simple");
 const launchRecorder = path.resolve(TestPaths.testRoot, "scenarios", "cliJsonContract", "recordLaunch.cjs");
 const worldName = "simple Test World";
 const launchNotice = "Running minecraft://mode/?load=" + worldName;
-const workerInjector = path.resolve(TestPaths.testRoot, "scenarios", "workerPool", "injectTaskWorker.cjs");
 const taskFaultInjector = path.resolve(TestPaths.testRoot, "scenarios", "workerPool", "injectTaskFault.cjs");
-const workerFailures = [
-  { mode: "exit-zero", error: "Worker exited with code 0 without returning a result" },
-  { mode: "exit-nonzero", error: "Worker exited with code 7" },
-  { mode: "throw", error: "Worker fixture threw" },
-  { mode: "error-result", error: "Error: Worker fixture task failed" },
-];
 
 /**
  * A copy of samplecontent/addon, whose altdiffs/ folder holds partial packs that fail validation.
@@ -332,68 +345,34 @@ function deployJsonCase(name: string, ...flags: string[]): IJsonCase {
  */
 const pipeBufferBytes = 64 * 1024;
 
-function workerFailureCase(threads: number, failure: (typeof workerFailures)[number]): IJsonCase {
+/**
+ * A run whose validation fails inside the real built TaskWorker, from one of the producer faults in
+ * CliWorkerTestCases.ts. One run per output shape is enough here; branch-specific reporting of
+ * normalized results is tested in ValidationWorkerResultReportingTest.
+ */
+function taskFaultCase(command: "validate" | "profileValidation", mode: string, json = true): IJsonCase {
+  const failure = workerTaskFailures.find((fault) => fault.mode === mode && fault.producer);
+  if (!failure) {
+    throw new Error(`${mode} isn't a producer fault in CliWorkerTestCases.ts`);
+  }
+  const cwd = path.join(resultsRoot, `caught-task-${command}-${json ? "json" : "text"}-${failure.mode}`);
   return {
-    name: `validate --json --threads ${threads} when its worker reports ${failure.mode}`,
-    args: validateArgs(
-      simpleProject,
-      `worker-${threads}-${failure.mode}`,
-      "--threads",
-      String(threads),
-      "--warn-only"
-    ),
-    env: () => ({ ...cliEnv(), MCT_TEST_WORKER_MODE: failure.mode }),
-    nodeArgs: ["--require", workerInjector],
-    exitCode: ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR,
-    check: (doc) => {
-      assert.equal(doc.command, "validate");
-      assert.deepEqual(doc.projects, []);
-      // Terminal failures use the existing stderr/exit contract, not a new JSON envelope.
-      assert.deepEqual(Object.keys(doc).sort(), [
-        "command",
-        "errors",
-        "projects",
-        "recommendations",
-        "schemaVersion",
-        "warnings",
-      ]);
-    },
-    checkStderr: (stderr) => {
-      assert.include(stderr, failure.error);
-      assert.include(stderr, threads === 1 ? "Validation failed for " : "Worker process error for ");
-      assert.notMatch(stderr, /\n\s+at /, "Default diagnostics must not include a stack trace");
-    },
-  };
-}
-
-function caughtTaskFailureCase(
-  command: "validate" | "profileValidation",
-  threads: number,
-  failure: (typeof workerTaskFailures)[number]
-): IJsonCase {
-  const name = `caught-task-${command}-${threads}-${failure.mode}`;
-  const cwd = path.join(resultsRoot, name);
-  return {
-    name: `${command} --json --threads ${threads} caught task outcome (${failure.mode})`,
+    name: `${command}${json ? " --json" : ""} --threads 1 caught task outcome (${failure.mode})`,
     cwd,
     args: [
       command,
-      "--json",
+      ...(json ? ["--json"] : []),
       "--isolated",
       "--threads",
-      String(threads),
+      "1",
       "-i",
       simpleProject,
       "-o",
       path.join(cwd, "out"),
       ...(command === "profileValidation" ? ["--profile-mode", "cpu"] : ["--warn-only"]),
     ],
-    env: () => ({
-      ...cliEnv(),
-      MCT_TEST_WORKER_MODE: failure.mode,
-      MCT_TEST_WORKER_FAULT: failure.mode,
-    }),
-    nodeArgs: ["--require", failure.producer ? taskFaultInjector : workerInjector],
+    env: () => ({ ...cliEnv(), MCT_TEST_WORKER_FAULT: failure.mode }),
+    nodeArgs: ["--require", taskFaultInjector],
     exitCode: ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR,
     check: (doc) => {
       if (command === "profileValidation") {
@@ -418,11 +397,7 @@ function caughtTaskFailureCase(
     checkStderr: (stderr) => {
       assert.include(stderr, failure.error);
       const prefix =
-        command === "profileValidation"
-          ? "Validation failed during profiling: "
-          : threads === 1
-          ? "Validation failed for "
-          : "Worker process error for ";
+        command === "profileValidation" ? "Validation failed during profiling: " : "Validation failed for ";
       assert.include(stderr, "Error: " + prefix);
       assert.notMatch(stderr, /\n\s+at /);
       assert.notMatch(stderr, /Profiling (?:complete|\(cpu\) complete)/);
@@ -505,14 +480,49 @@ const cases: IJsonCase[] = [
     },
   },
   {
-    name: "validate --json",
-    args: validateArgs(simpleProject, "simple"),
+    name: "upgrade --json --dry-run",
+    args: [
+      "upgrade",
+      "--json",
+      "--dry-run",
+      "--quiet",
+      "--to",
+      COMMAND_CHANGES_REVIEWED_THROUGH,
+      "-i",
+      comprehensiveProject,
+    ],
     exitCode: ErrorCodes.SUCCESS,
-    check: checkValidate(false),
+    check: (doc) => {
+      assert.equal(doc.schemaVersion, "1.0.0");
+      assert.equal(doc.command, "upgrade");
+      assert.isTrue(doc.dryRun);
+      assert.equal(doc.output, undefined, "a dry run has no output folder");
+      assert.equal(doc.report.target.latestSource, "bundled", "a dry run doesn't use the network");
+      assert.isAbove(doc.report.fileCount, 0);
+      const path = "behavior_packs/comprehensive_bp/functions/complex_function.mcfunction";
+      const lines = doc.report.findings
+        .filter((f: { path: string }) => f.path === path)
+        .map((f: { line?: number }) => f.line);
+      assert.include(lines, 2, "function findings name the line, counting from 1");
+    },
   },
   {
-    name: "validate --json --threads 2",
-    args: validateArgs(simpleProject, "simpleThreads", "--threads", "2"),
+    name: "upgrade --list --json --offline",
+    args: ["upgrade", "--list", "--json", "--offline", "--quiet"],
+    exitCode: ErrorCodes.SUCCESS,
+    check: (doc) => {
+      assert.equal(doc.schemaVersion, "1.0.0");
+      assert.equal(doc.command, "upgrade");
+      assert.equal(doc.latestSource, "bundled");
+      assert.deepEqual(
+        doc.areas.map((area: { id: string }) => area.id),
+        ["manifests", "scripts", "formatversions", "functions", "structures"]
+      );
+    },
+  },
+  {
+    name: "validate --json",
+    args: validateArgs(simpleProject, "simple"),
     exitCode: ErrorCodes.SUCCESS,
     check: checkValidate(false),
   },
@@ -523,14 +533,6 @@ const cases: IJsonCase[] = [
     check: checkValidate(true),
     exceedsPipeBuffer: true,
   },
-  // --warn-only reports the same problems but exits 0.
-  {
-    name: "validate --json --warn-only on a project with errors",
-    args: validateArgs(projectWithErrors, "errorsWarnOnly", "--warn-only"),
-    exitCode: ErrorCodes.SUCCESS,
-    check: checkValidate(true),
-    exceedsPipeBuffer: true,
-  },
   {
     name: "validate --json --verbose --threads 2 on a project with errors",
     args: validateArgs(projectWithErrors, "errorsVerboseThreads", "--verbose", "--threads", "2"),
@@ -538,10 +540,10 @@ const cases: IJsonCase[] = [
     check: checkValidate(true),
     exceedsPipeBuffer: true,
   },
-  ...[1, 3].flatMap((threads) => workerFailures.map((failure) => workerFailureCase(threads, failure))),
-  ...(["validate", "profileValidation"] as const).flatMap((command) =>
-    [1, 3].flatMap((threads) => workerTaskFailures.map((failure) => caughtTaskFailureCase(command, threads, failure)))
-  ),
+  // A worker failure keeps each command's usual document; stderr and exit code 5 report it.
+  taskFaultCase("validate", "producer-outer-type-error"),
+  // The task fails while the CPU profiler runs in the worker.
+  taskFaultCase("profileValidation", "producer-outer-type-error"),
   // The profiler runs in the validation worker and prints where it saved each profile.
   {
     name: "profileValidation --json --profile-mode cpu",
@@ -618,126 +620,58 @@ describe("cliJsonContract", () => {
     });
   }
 
-  for (const threads of [1, 3]) {
-    for (const failure of workerFailures) {
-      it(`validate human output reports ${failure.mode} with threads=${threads}`, async function () {
-        this.timeout(60000);
-        const c = workerFailureCase(threads, failure);
-        const run = await runCli(c.args.filter((arg) => arg !== "--json"), undefined, c.env?.(), c.nodeArgs);
-        assert.equal(run.exitCode, ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR, run.stderr);
-        c.checkStderr!(run.stderr);
-      });
-    }
-  }
-
-  it("profileValidation reports a terminal worker failure through stderr and its exit code", async function () {
+  // The second run fails if it writes a report, so passing proves it used the first run's cached
+  // result. ValidationWorkerResultReportingTest checks that --threads 3 reports a cached result the same way.
+  it("validate --json preserves a cached worker result", async function () {
     this.timeout(60000);
-    const { args, cwd } = profileRun("profileWorkerFailure", "--profile-mode", "cpu");
-    const run = await runCli(
-      args,
-      cwd,
-      { ...cliEnv(), MCT_TEST_WORKER_MODE: "exit-zero" },
-      ["--require", workerInjector]
-    );
-    assert.equal(run.exitCode, ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR, run.stderr);
-    assert.include(
-      run.stderr,
-      "Validation failed during profiling: Worker exited with code 0 without returning a result"
-    );
+    const args = validateArgs(simpleProject, "cached", "--threads", "1", "--quiet");
+    const first = await runCli(args);
+    const cached = await runCli(args, undefined, { ...cliEnv(), MCT_TEST_WORKER_FAULT: "producer-report-failure" }, [
+      "--require",
+      taskFaultInjector,
+    ]);
+    assert.equal(first.exitCode, ErrorCodes.SUCCESS, first.stderr);
+    assert.equal(cached.exitCode, ErrorCodes.SUCCESS, cached.stderr);
+    const firstDocument = JSON.parse(first.stdout);
+    const cachedDocument = JSON.parse(cached.stdout);
+    checkValidate(false)(firstDocument);
+    checkValidate(false)(cachedDocument);
+    assert.lengthOf(cachedDocument.projects, 1);
+    assert.equal(firstDocument.projects[0].path, "/");
+    // Cache hits return before project-folder hydration, so their existing JSON omits this path.
+    assert.notProperty(cachedDocument.projects[0], "path");
+    assert.equal(cachedDocument.projects[0].name, firstDocument.projects[0].name);
+    assert.deepEqual(cachedDocument.projects[0].items, firstDocument.projects[0].items);
+    for (const field of ["errors", "warnings", "recommendations"]) {
+      assert.equal(cachedDocument[field], firstDocument[field]);
+    }
   });
 
-  for (const command of ["validate", "profileValidation"] as const) {
-    for (const threads of [1, 3]) {
-      for (const failure of workerTaskFailures) {
-        it(`${command} human caught task outcome (${failure.mode}, threads=${threads})`, async function () {
-          this.timeout(60000);
-          const c = caughtTaskFailureCase(command, threads, failure);
-          const run = await runCli(c.args.filter((arg) => arg !== "--json"), c.cwd, c.env?.(), c.nodeArgs);
-          assert.equal(run.exitCode, ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR, run.stderr + run.stdout);
-          c.checkStderr!(run.stderr);
-          assert.notMatch(run.stdout, /Profiling (?:complete|\(cpu\) complete)/);
-        });
-      }
-    }
-  }
-
-  for (const threads of [1, 3]) {
-    it(`validate --json preserves a cached worker result with threads=${threads}`, async function () {
-      this.timeout(60000);
-      const args = validateArgs(simpleProject, `cached-${threads}`, "--threads", String(threads), "--quiet");
-      const first = await runCli(args);
-      const cached = await runCli(
-        args,
-        undefined,
-        { ...cliEnv(), MCT_TEST_WORKER_FAULT: "producer-report-failure" },
-        ["--require", taskFaultInjector]
-      );
-      assert.equal(first.exitCode, ErrorCodes.SUCCESS, first.stderr);
-      assert.equal(cached.exitCode, ErrorCodes.SUCCESS, cached.stderr);
-      const firstDocument = JSON.parse(first.stdout);
-      const cachedDocument = JSON.parse(cached.stdout);
-      checkValidate(false)(firstDocument);
-      checkValidate(false)(cachedDocument);
-      assert.lengthOf(cachedDocument.projects, 1);
-      assert.equal(firstDocument.projects[0].path, "/");
-      // Cache hits return before project-folder hydration, so their existing JSON omits this path.
-      assert.notProperty(cachedDocument.projects[0], "path");
-      assert.equal(cachedDocument.projects[0].name, firstDocument.projects[0].name);
-      assert.deepEqual(cachedDocument.projects[0].items, firstDocument.projects[0].items);
-      for (const field of ["errors", "warnings", "recommendations"]) {
-        assert.equal(cachedDocument[field], firstDocument[field]);
-      }
-    });
-  }
-
+  // LocalToolsLaunchTest covers LocalTools.launchWorld's default launch logger, which other hosts use.
   const humanDeployment = deployRun("deployLaunchText", "--launch");
-  const defaultLaunch = deployRun("defaultLaunchText");
-  const humanLaunchCases = [
-    {
-      name: "deploy --test-world --launch without --json",
-      ...humanDeployment,
-      args: [...humanDeployment.nodeArgs, cliPath, ...humanDeployment.args],
-      launchError: "Error executing deploy: Test launch failure",
-    },
-    {
-      name: "LocalTools.launchWorld with the default launch logger",
-      ...defaultLaunch,
-      args: [
-        ...defaultLaunch.nodeArgs,
-        "--require",
-        require.resolve("ts-node/register"),
-        path.resolve(TestPaths.appRoot, "src/test/LocalToolsLaunchFixture.ts"),
-        worldName,
-      ],
-      launchError: "Test launch failure",
-    },
-  ];
-  for (const deployment of humanLaunchCases) {
-    for (const rejectsLaunch of [false, true]) {
-      describe(deployment.name + (rejectsLaunch ? " when launch rejects" : ""), () => {
-        let run: ICliRun;
+  for (const rejectsLaunch of [false, true]) {
+    describe("deploy --test-world --launch without --json" + (rejectsLaunch ? " when launch rejects" : ""), () => {
+      let run: ICliRun;
 
-        before(async function () {
-          this.timeout(60000);
-          fs.rmSync(deployment.launchFile, { force: true });
-          run = await runNode(deployment.args, deployment.cwd, {
-            ...deployment.env(),
-            MCT_TEST_LAUNCH_ERROR: rejectsLaunch ? "true" : undefined,
-            TS_NODE_PROJECT: path.resolve(TestPaths.appRoot, "tsconfig.test.json"),
-          });
-        });
-
-        it("keeps the launch notice on stdout and preserves the launch outcome", () => {
-          assert.equal(run.exitCode, rejectsLaunch ? ErrorCodes.INIT_ERROR : ErrorCodes.SUCCESS, run.stderr);
-          assert.include(run.stdout, launchNotice + "\n");
-          assert.notInclude(run.stderr, "Running minecraft://");
-          if (rejectsLaunch) {
-            assert.include(run.stderr, deployment.launchError);
-          }
-          checkLaunch(deployment.launchFile, true);
+      before(async function () {
+        this.timeout(60000);
+        fs.rmSync(humanDeployment.launchFile, { force: true });
+        run = await runNode([...humanDeployment.nodeArgs, cliPath, ...humanDeployment.args], humanDeployment.cwd, {
+          ...humanDeployment.env(),
+          MCT_TEST_LAUNCH_ERROR: rejectsLaunch ? "true" : undefined,
         });
       });
-    }
+
+      it("keeps the launch notice on stdout and preserves the launch outcome", () => {
+        assert.equal(run.exitCode, rejectsLaunch ? ErrorCodes.INIT_ERROR : ErrorCodes.SUCCESS, run.stderr);
+        assert.include(run.stdout, launchNotice + "\n");
+        assert.notInclude(run.stderr, "Running minecraft://");
+        if (rejectsLaunch) {
+          assert.include(run.stderr, "Error executing deploy: Test launch failure");
+        }
+        checkLaunch(humanDeployment.launchFile, true);
+      });
+    });
   }
 
   // A reader can stop before the document ends, as `mct validate --json | head -c 100` does. The
@@ -822,5 +756,30 @@ describe("cliJsonContract", () => {
         });
       });
     }
+
+    // The only failure run without --json. The fault fails the final heap snapshot after profiling
+    // ran, so the error has to reach stderr without a stack trace, and stdout must not announce a
+    // finished profile.
+    const failed = taskFaultCase("profileValidation", "producer-snapshot-failure", false);
+    describe(failed.name, () => {
+      let run: ICliRun;
+
+      before(async function () {
+        this.timeout(60000);
+        run = await runCli(failed.args, failed.cwd, failed.env?.(), failed.nodeArgs);
+      });
+
+      it(`should exit with code ${failed.exitCode}`, () => {
+        assert.equal(run.exitCode, failed.exitCode, "stderr: " + run.stderr);
+      });
+
+      it("should report the failure on stderr, without a stack trace", () => {
+        failed.checkStderr!(run.stderr);
+      });
+
+      it("should not announce a finished profile", () => {
+        assert.notMatch(run.stdout, /Profiling (?:complete|\(cpu\) complete)/);
+      });
+    });
   });
 });

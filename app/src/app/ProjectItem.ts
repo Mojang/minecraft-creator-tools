@@ -1397,7 +1397,7 @@ export default class ProjectItem {
                 if (!zipFile.fileContainerStorage) {
                   const zipStorage = new ZipStorage();
 
-                  zipStorage.storagePath = zipFile.storageRelativePath + "#";
+                  zipStorage.storagePath = StorageUtilities.getContainerStoragePath(zipFile);
 
                   await zipStorage.loadFromUint8Array(zipFile.content, zipFile.name);
 
@@ -1559,7 +1559,7 @@ export default class ProjectItem {
               if (!zipFile.fileContainerStorage) {
                 const zipStorage = new ZipStorage();
 
-                zipStorage.storagePath = zipFile.storageRelativePath + "#";
+                zipStorage.storagePath = StorageUtilities.getContainerStoragePath(zipFile);
 
                 await zipStorage.loadFromUint8Array(zipFile.content, zipFile.name);
 

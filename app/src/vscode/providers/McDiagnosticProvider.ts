@@ -2,34 +2,42 @@
 // Licensed under the MIT License.
 
 /**
- * McDiagnosticProvider - Bridges MCTools validators to VS Code's Problems panel
+ * McDiagnosticProvider - Shows MCTools validation results in VS Code's Problems panel.
  *
- * This provider watches Minecraft JSON files and runs the MCTools validation
- * infrastructure (ProjectInfoSet, InfoGenerators) to produce diagnostics that
- * appear in VS Code's native Problems panel.
+ * Validation runs over the whole project (ProjectInfoSet), which can take minutes on
+ * large add-ons, so it never runs on the edit path:
+ * - Results come from the project's indevInfoSet through the shared ValidationCache,
+ *   which runs one validation at a time per project and reuses finished results.
+ *   @minecraft /validate and the validateProject LM tool share the same cache.
+ * - Opening a Minecraft JSON file publishes cached results for it, or starts a
+ *   background run and publishes when it finishes.
+ * - ExtensionManager calls scheduleRefresh(folder) when a workspace folder's storage
+ *   reports a changed file that can affect validation (see affectsValidation), and when
+ *   that folder's project finishes adding or removing items after files
+ *   are created or deleted (Project re-infers those on a delay, so the raw storage
+ *   event would be too early). Saves reach the storage through its file
+ *   watcher; unsaved edits aren't validated because the project reads from disk.
+ * - Only the changed folder is refreshed, only when it has open Minecraft files, and
+ *   only open files get diagnostics.
+ * - The resource-scoped "mctools.diagnostics.enable" setting turns this automatic reporting
+ *   off: those files get no diagnostics, and a folder with no enabled files isn't validated.
+ *   The setting is checked again after validation finishes, so a run already in progress
+ *   can't refill Problems, and turning it back on republishes. Validation the user asks for
+ *   (@minecraft /validate, the validateProject tool) doesn't depend on it.
+ * - Each diagnostic carries McDiagnosticData for McCodeActionProvider.
  *
- * Architecture:
- * - Listens to document changes and workspace events
- * - Creates a lightweight Project for each workspace folder
- * - Runs validation through ProjectInfoSet
- * - Converts ProjectInfoItem results to VS Code Diagnostics
- * - Attaches updater metadata to diagnostics for CodeActionProvider to use
- *
- * @see ProjectInfoSet for the validation infrastructure
+ * @see ValidationCache for run sharing and staleness
  * @see McCodeActionProvider for the corresponding quick-fix provider
  */
 
 import * as vscode from "vscode";
 import Project from "../../app/Project";
-import ProjectInfoSet from "../../info/ProjectInfoSet";
 import ProjectInfoItem from "../../info/ProjectInfoItem";
 import { InfoItemType } from "../../info/IInfoItemData";
-import { ProjectInfoSuite } from "../../info/IProjectInfoData";
-import IStorage from "../../storage/IStorage";
 import Log from "../../core/Log";
-import CreatorToolsHost from "../../app/CreatorToolsHost";
-import VsFsStorage from "../../vscode/VsFsStorage";
 import InfoGeneratorTopicUtilities from "../../info/InfoGeneratorTopicUtilities";
+import ValidationCache, { isItemForFile } from "../ValidationCache";
+import { getFolderCaseSensitivity } from "../FolderCaseSensitivity";
 
 /**
  * Data attached to each diagnostic for use by CodeActionProvider
@@ -43,103 +51,91 @@ export interface McDiagnosticData {
   fixData?: any;
 }
 
-/**
- * Debounce helper for validation
- */
-function debounce<T extends (...args: any[]) => any>(func: T, wait: number): (...args: Parameters<T>) => void {
-  let timeout: NodeJS.Timeout | null = null;
-  return (...args: Parameters<T>) => {
-    if (timeout) {
-      clearTimeout(timeout);
-    }
-    timeout = setTimeout(() => func(...args), wait);
-  };
+const REFRESH_DELAY_MS = 1000;
+const NEVER = new Promise<void>(() => {});
+const DIAGNOSTICS_ENABLE_SETTING = "mctools.diagnostics.enable";
+
+function isDiagnosticsEnabled(uri: vscode.Uri): boolean {
+  return vscode.workspace.getConfiguration("mctools", uri).get<boolean>("diagnostics.enable", true);
 }
 
 export default class McDiagnosticProvider implements vscode.Disposable {
   private diagnosticCollection: vscode.DiagnosticCollection;
   private disposables: vscode.Disposable[] = [];
-  private projectCache: Map<string, Project> = new Map();
-  private storageProvider: (uri: vscode.Uri) => IStorage | undefined;
-  private validationInProgress: Set<string> = new Set();
-  private context: vscode.ExtensionContext | undefined;
+  private projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>;
+  private validationCache: ValidationCache;
+  private refreshing = new Set<string>();
+  private refreshAgain = new Set<string>();
+  private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  private pendingFolders = new Set<string>();
+  private pendingAllFolders = false;
 
-  // File patterns for Minecraft content
-  private static readonly MINECRAFT_PATTERNS = [
-    "**/behavior_packs/**/*.json",
-    "**/resource_packs/**/*.json",
-    "**/BP/**/*.json",
-    "**/RP/**/*.json",
-    "**/entities/*.json",
-    "**/entity/*.json",
-    "**/blocks/*.json",
-    "**/items/*.json",
-    "**/loot_tables/**/*.json",
-    "**/spawn_rules/*.json",
-    "**/trading/**/*.json",
-    "**/recipes/*.json",
-    "**/animations/*.json",
-    "**/animation_controllers/*.json",
-    "**/attachables/*.json",
-    "**/render_controllers/*.json",
-    "**/models/**/*.json",
-    "**/particles/*.json",
-    "**/fogs/*.json",
-    "**/manifest.json",
-  ];
-
-  constructor(storageProvider: (uri: vscode.Uri) => IStorage | undefined) {
-    this.storageProvider = storageProvider;
+  constructor(projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>, validationCache: ValidationCache) {
+    this.projectProvider = projectProvider;
+    this.validationCache = validationCache;
     this.diagnosticCollection = vscode.languages.createDiagnosticCollection("mctools");
     this.disposables.push(this.diagnosticCollection);
 
-    // Debounced validation to avoid excessive processing
-    const debouncedValidate = debounce((doc: vscode.TextDocument) => this.validateDocument(doc), 500);
-
-    // Watch for document changes
-    this.disposables.push(
-      vscode.workspace.onDidChangeTextDocument((e) => {
-        if (this.isMinecraftFile(e.document)) {
-          debouncedValidate(e.document);
-        }
-      })
-    );
-
-    // Watch for document opens
     this.disposables.push(
       vscode.workspace.onDidOpenTextDocument((doc) => {
-        if (this.isMinecraftFile(doc)) {
-          this.validateDocument(doc);
+        const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
+        if (folder && this.isMinecraftFile(doc) && isDiagnosticsEnabled(doc.uri)) {
+          void this.refreshFolder(folder);
         }
-      })
-    );
-
-    // Watch for document saves - validate immediately
-    this.disposables.push(
-      vscode.workspace.onDidSaveTextDocument((doc) => {
-        if (this.isMinecraftFile(doc)) {
-          this.validateDocument(doc);
-        }
-      })
-    );
-
-    // Clear diagnostics when document closes
-    this.disposables.push(
+      }),
       vscode.workspace.onDidCloseTextDocument((doc) => {
         this.diagnosticCollection.delete(doc.uri);
-      })
+      }),
+      vscode.workspace.onDidChangeConfiguration((event) => this.onConfigurationChanged(event))
     );
 
-    // Validate all open Minecraft documents on activation
-    this.validateOpenDocuments();
+    this.refreshOpenFolders();
   }
 
   /**
-   * Activate the diagnostic provider with extension context.
-   * Called by ExtensionManager after construction.
+   * Revalidates (debounced) the given workspace folder, identified by its URI string, if it has open Minecraft
+   * files. Without a folder, every folder with open Minecraft files is refreshed.
    */
-  public activate(context: vscode.ExtensionContext): void {
-    this.context = context;
+  public scheduleRefresh(folderUri?: string): void {
+    if (folderUri === undefined) {
+      this.pendingAllFolders = true;
+    } else {
+      this.pendingFolders.add(folderUri);
+    }
+
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+    }
+
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = undefined;
+      const only = this.pendingAllFolders ? undefined : this.pendingFolders;
+      this.pendingAllFolders = false;
+      this.pendingFolders = new Set<string>();
+      this.refreshOpenFolders(only);
+    }, REFRESH_DELAY_MS);
+  }
+
+  /** Clears files where "mctools.diagnostics.enable" was turned off, and republishes where it was turned on. */
+  private onConfigurationChanged(event: vscode.ConfigurationChangeEvent): void {
+    const disabled: vscode.Uri[] = [];
+    this.diagnosticCollection.forEach((uri) => {
+      if (event.affectsConfiguration(DIAGNOSTICS_ENABLE_SETTING, uri) && !isDiagnosticsEnabled(uri)) {
+        disabled.push(uri);
+      }
+    });
+    disabled.forEach((uri) => this.diagnosticCollection.delete(uri));
+
+    const enabledFolders = new Map<string, vscode.WorkspaceFolder>();
+    for (const doc of this.getOpenMinecraftDocuments()) {
+      const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
+      if (folder && event.affectsConfiguration(DIAGNOSTICS_ENABLE_SETTING, doc.uri) && isDiagnosticsEnabled(doc.uri)) {
+        enabledFolders.set(folder.uri.toString(), folder);
+      }
+    }
+    for (const folder of enabledFolders.values()) {
+      void this.refreshFolder(folder);
+    }
   }
 
   /**
@@ -170,85 +166,93 @@ export default class McDiagnosticProvider implements vscode.Disposable {
     );
   }
 
-  /**
-   * Validate all currently open Minecraft documents
-   */
-  private async validateOpenDocuments(): Promise<void> {
-    for (const doc of vscode.workspace.textDocuments) {
-      if (this.isMinecraftFile(doc)) {
-        await this.validateDocument(doc);
+  private getOpenMinecraftDocuments(folder?: vscode.WorkspaceFolder): vscode.TextDocument[] {
+    return vscode.workspace.textDocuments.filter(
+      (doc) =>
+        this.isMinecraftFile(doc) &&
+        (!folder || vscode.workspace.getWorkspaceFolder(doc.uri)?.uri.toString() === folder.uri.toString())
+    );
+  }
+
+  private refreshOpenFolders(only?: Set<string>): void {
+    const folders = new Map<string, vscode.WorkspaceFolder>();
+
+    for (const doc of this.getOpenMinecraftDocuments()) {
+      const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
+      if (folder && (!only || only.has(folder.uri.toString()))) {
+        folders.set(folder.uri.toString(), folder);
       }
+    }
+
+    for (const folder of folders.values()) {
+      void this.refreshFolder(folder);
     }
   }
 
   /**
-   * Main validation entry point for a document
+   * Waits for current validation results for a folder's project and publishes them
+   * for its open Minecraft files. A request that arrives mid-run reruns afterwards,
+   * which revalidates if content changed and otherwise just republishes.
    */
-  public async validateDocument(document: vscode.TextDocument): Promise<void> {
-    const uriString = document.uri.toString();
+  private async refreshFolder(folder: vscode.WorkspaceFolder): Promise<void> {
+    const key = folder.uri.toString();
 
-    // Prevent concurrent validation of the same file
-    if (this.validationInProgress.has(uriString)) {
+    if (this.refreshing.has(key)) {
+      this.refreshAgain.add(key);
       return;
     }
 
-    this.validationInProgress.add(uriString);
+    if (!this.getOpenMinecraftDocuments(folder).some((doc) => isDiagnosticsEnabled(doc.uri))) {
+      return;
+    }
+
+    this.refreshing.add(key);
 
     try {
-      const diagnostics = await this.generateDiagnostics(document);
-      this.diagnosticCollection.set(document.uri, diagnostics);
-    } catch (error) {
-      Log.debug(`Validation error for ${document.uri.fsPath}: ${error}`);
-    } finally {
-      this.validationInProgress.delete(uriString);
-    }
-  }
+      const project = await this.projectProvider(folder.uri);
+      if (!project) {
+        return;
+      }
 
-  /**
-   * Generate diagnostics for a document using MCTools validation
-   */
-  private async generateDiagnostics(document: vscode.TextDocument): Promise<vscode.Diagnostic[]> {
-    const diagnostics: vscode.Diagnostic[] = [];
+      const infoSet = project.indevInfoSet;
+      // "cancelled" means the project was released while it validated (its folder was removed); don't publish it.
+      if ((await this.validationCache.waitForResults(infoSet, undefined, NEVER)) !== "ready") {
+        return;
+      }
+      const caseSensitive = await getFolderCaseSensitivity(folder.uri);
 
-    // Try to parse the JSON first - if it fails, show parse error
-    try {
-      JSON.parse(document.getText());
-    } catch (e) {
-      // JSON parse error - let the built-in JSON extension handle this
-      return diagnostics;
-    }
+      for (const doc of this.getOpenMinecraftDocuments(folder)) {
+        if (!isDiagnosticsEnabled(doc.uri)) {
+          continue;
+        }
 
-    // Get or create project for this workspace
-    const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri);
-    if (!workspaceFolder) {
-      return diagnostics;
-    }
+        const relativePath = vscode.workspace.asRelativePath(doc.uri, false);
+        const diagnostics: vscode.Diagnostic[] = [];
 
-    const project = await this.getOrCreateProject(workspaceFolder);
-    if (!project) {
-      return diagnostics;
-    }
+        for (const item of infoSet.items) {
+          if (isItemForFile(item, relativePath, caseSensitive)) {
+            const diagnostic = await this.createDiagnostic(doc, item);
+            if (diagnostic) {
+              diagnostics.push(diagnostic);
+            }
+          }
+        }
 
-    // Run validation
-    const infoSet = new ProjectInfoSet(project, ProjectInfoSuite.defaultInDevelopment);
-    await infoSet.generateForProject();
-
-    // Filter items for this specific file
-    const relativePath = vscode.workspace.asRelativePath(document.uri, false);
-
-    for (const item of infoSet.items) {
-      // Match items to this document
-      if (item.projectItem?.projectPath?.includes(relativePath) || item.projectItemPath?.includes(relativePath)) {
-        const diagnostic = await this.createDiagnostic(document, item);
-        if (diagnostic) {
-          diagnostics.push(diagnostic);
+        // Creating diagnostics awaits, so check again; the setting may have been turned off meanwhile.
+        if (isDiagnosticsEnabled(doc.uri)) {
+          this.diagnosticCollection.set(doc.uri, diagnostics);
         }
       }
+    } catch (error) {
+      Log.debug(`Validation error for ${folder.name}: ${error}`);
+    } finally {
+      this.refreshing.delete(key);
+
+      if (this.refreshAgain.delete(key)) {
+        void this.refreshFolder(folder);
+      }
     }
-
-    return diagnostics;
   }
-
   /**
    * Convert a ProjectInfoItem to a VS Code Diagnostic
    */
@@ -307,7 +311,7 @@ export default class McDiagnosticProvider implements vscode.Disposable {
 
   /**
    * Try to find the source location for an info item.
-   * 
+   *
    * Uses suggestedLineToken from form.json files when available, falling back
    * to heuristics based on generator ID.
    */
@@ -398,111 +402,13 @@ export default class McDiagnosticProvider implements vscode.Disposable {
     return new vscode.Range(0, 0, 0, 0);
   }
 
-  /**
-   * Get or create a Project for a workspace folder.
-   * Creates storage on-demand if the storageProvider doesn't have it yet.
-   */
-  private async getOrCreateProject(workspaceFolder: vscode.WorkspaceFolder): Promise<Project | undefined> {
-    const key = workspaceFolder.uri.toString();
-
-    if (this.projectCache.has(key)) {
-      return this.projectCache.get(key);
-    }
-
-    // Try to get storage from the provider first
-    let storage = this.storageProvider(workspaceFolder.uri);
-
-    // If storage not available (extension still initializing), create it on-demand
-    if (!storage) {
-      if (!this.context) {
-        Log.debug(`Cannot create on-demand storage: extension context not available for ${workspaceFolder.name}`);
-        return undefined;
-      }
-      try {
-        // Create storage for the workspace folder directly using VsFsStorage
-        storage = new VsFsStorage(this.context, workspaceFolder.uri.fsPath, workspaceFolder.name);
-        await storage.rootFolder.load();
-      } catch (error) {
-        Log.debug(`Failed to create on-demand storage for ${workspaceFolder.name}: ${error}`);
-        return undefined;
-      }
-    }
-
-    try {
-      const creatorTools = CreatorToolsHost.getCreatorTools();
-      if (!creatorTools) {
-        Log.debug(`Failed to get CreatorTools instance for ${workspaceFolder.name}`);
-        return undefined;
-      }
-      const project = new Project(creatorTools, workspaceFolder.name, null);
-      const rootFolder = storage.rootFolder;
-      await project.setProjectFolder(rootFolder);
-      await project.inferProjectItemsFromFiles();
-
-      this.projectCache.set(key, project);
-      return project;
-    } catch (error) {
-      Log.debug(`Failed to create project for ${workspaceFolder.name}: ${error}`);
-      return undefined;
-    }
-  }
-
-  /**
-   * Clear the project cache (e.g., when workspace changes)
-   */
-  public clearCache(): void {
-    this.projectCache.clear();
-  }
-
-  /**
-   * Validate all files in a workspace folder
-   */
-  public async validateWorkspace(workspaceFolder: vscode.WorkspaceFolder): Promise<void> {
-    const project = await this.getOrCreateProject(workspaceFolder);
-    if (!project) {
-      return;
-    }
-
-    const infoSet = new ProjectInfoSet(project, ProjectInfoSuite.defaultInDevelopment);
-    await infoSet.generateForProject();
-
-    // Group diagnostics by file
-    const diagnosticsByUri = new Map<string, vscode.Diagnostic[]>();
-
-    for (const item of infoSet.items) {
-      if (!item.projectItemPath) {
-        continue;
-      }
-
-      const fileUri = vscode.Uri.joinPath(workspaceFolder.uri, item.projectItemPath);
-      const uriString = fileUri.toString();
-
-      if (!diagnosticsByUri.has(uriString)) {
-        diagnosticsByUri.set(uriString, []);
-      }
-
-      // We need the document to create proper diagnostics
-      try {
-        const doc = await vscode.workspace.openTextDocument(fileUri);
-        const diagnostic = await this.createDiagnostic(doc, item);
-        if (diagnostic) {
-          diagnosticsByUri.get(uriString)!.push(diagnostic);
-        }
-      } catch {
-        // File might not exist or be readable
-      }
-    }
-
-    // Update all diagnostics
-    for (const [uriString, diags] of diagnosticsByUri) {
-      this.diagnosticCollection.set(vscode.Uri.parse(uriString), diags);
-    }
-  }
-
   public dispose(): void {
+    if (this.refreshTimer) {
+      clearTimeout(this.refreshTimer);
+    }
+
     for (const disposable of this.disposables) {
       disposable.dispose();
     }
-    this.projectCache.clear();
   }
 }

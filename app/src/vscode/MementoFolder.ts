@@ -183,6 +183,8 @@ export default class MementoFolder extends FolderBase implements IFolder {
     }
 
     const listingContent = this.storage.memento.get<string>(this.fullPath + StorageBase.slashFolderDelimiter);
+    // A stored listing that doesn't parse may be missing content (IFolder.loadFailed).
+    let listingFailed = false;
 
     if (listingContent != null) {
       this._lastSavedContent = listingContent;
@@ -217,9 +219,12 @@ export default class MementoFolder extends FolderBase implements IFolder {
           newFolder.modifiedAtLoad = folderMeta.modified;
           newFolder.lastSavedFileCount = folderMeta.fileCount;
         }
-      } catch (e) {}
+      } catch (e) {
+        listingFailed = true;
+      }
     }
 
+    this.loadFailed = listingFailed;
     this.updateLastLoadedOrSaved();
 
     return this.lastLoadedOrSaved as Date;

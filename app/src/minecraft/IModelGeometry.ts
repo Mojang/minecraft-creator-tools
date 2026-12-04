@@ -60,6 +60,7 @@ export interface IGeometryPolyMesh {
 export interface IGeometryBone {
   name: string;
   pivot: number[];
+  mirror?: boolean;
   rotation?: number[];
   parent?: string;
   binding?: string;

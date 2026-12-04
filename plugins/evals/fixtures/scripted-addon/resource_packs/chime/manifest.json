@@ -1,0 +1,29 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Chime",
+    "description": "Resources for Chime",
+    "uuid": "3b6f2d64-7a1e-4c55-9f0e-5d2b8c41a7e2",
+    "version": [
+      1,
+      0,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      26,
+      60
+    ]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "8e5b1f3d-2a4c-4b6e-9d70-3c1a7e9b5f26",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ]
+}

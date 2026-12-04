@@ -12,6 +12,8 @@ export enum ProjectInfoSuite {
   cooperativeAddOn = 2,
   sharing = 3,
   sharingStrict = 4,
+  /** Marketplace submission packaging: zip layout, Store Art, and real image formats. */
+  marketplace = 5,
 }
 
 export default interface IProjectInfoData {

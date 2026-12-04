@@ -26,7 +26,8 @@ export interface StubProjectOptions {
 
 /**
  * Creates a minimal Project stub for unit testing.
- * Pass items to populate the project for generators that call getItemsCopy() or getItemsByType().
+ * Pass items to populate the project for generators that call getItemsCopy(), getItemsByType(), or
+ * getItemByProjectPath().
  * Pass packs for generators that iterate project.packs.
  * Expand options as generators under test require additional Project behaviour.
  */
@@ -40,12 +41,15 @@ export function createStubProject(
     packs,
     getItemsCopy: () => items,
     getItemsByType: (itemType: ProjectItemType) => items.filter((item) => item.itemType === itemType),
+    getItemByProjectPath: (projectPath: string) =>
+      items.find((item) => item.projectPath?.toLowerCase() === projectPath.toLowerCase()),
     unknownFiles: options.unknownFiles ?? [],
     isMinecraftCreator: options.isMinecraftCreator ?? false,
     getItemByExtendedOrProjectPath: () => undefined,
     getDefaultBehaviorPackFolder: options.getDefaultBehaviorPackFolder ?? (async () => null),
     getDefaultResourcePackFolder: options.getDefaultResourcePackFolder ?? (async () => null),
     projectFolder: options.projectFolder ?? undefined,
+    projectCabinetFile: null,
     ensureProjectFolder: options.ensureProjectFolder ?? (async () => createStubFolder()),
     variants: {},
   } as unknown as Project;

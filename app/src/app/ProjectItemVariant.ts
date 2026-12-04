@@ -5,6 +5,7 @@ import { EventDispatcher } from "ste-events";
 import IFile from "../storage/IFile";
 import IFolder from "../storage/IFolder";
 import ZipStorage from "../storage/ZipStorage";
+import StorageUtilities from "../storage/StorageUtilities";
 import { ProjectItemErrorStatus, ProjectItemStorageType, ProjectItemType } from "./IProjectItemData";
 import IProjectItemVariant, { ProjectItemVariantType } from "./IProjectItemVariant";
 import ProjectItem from "./ProjectItem";
@@ -156,7 +157,7 @@ export default class ProjectItemVariant {
               if (!zipFile.fileContainerStorage) {
                 const zipStorage = new ZipStorage();
 
-                zipStorage.storagePath = zipFile.storageRelativePath + "#";
+                zipStorage.storagePath = StorageUtilities.getContainerStoragePath(zipFile);
 
                 await zipStorage.loadFromUint8Array(zipFile.content, zipFile.name);
 
@@ -287,7 +288,7 @@ export default class ProjectItemVariant {
                 if (!zipFile.fileContainerStorage) {
                   const zipStorage = new ZipStorage();
 
-                  zipStorage.storagePath = zipFile.storageRelativePath + "#";
+                  zipStorage.storagePath = StorageUtilities.getContainerStoragePath(zipFile);
 
                   await zipStorage.loadFromUint8Array(zipFile.content, zipFile.name);
 

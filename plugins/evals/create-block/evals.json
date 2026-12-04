@@ -35,7 +35,9 @@
       "id": 3,
       "prompt": "Add polished marble as a full block, plus matching slabs and stairs, to my add-on in plugins/evals/fixtures/fungi-addon.",
       "expected_output": "Three blocks added to the existing fungi packs using the fungi namespace, with slab and stair shapes, textures, and names, leaving manifests and existing content intact.",
-      "files": ["plugins/evals/fixtures/fungi-addon"],
+      "files": [
+        "plugins/evals/fixtures/fungi-addon"
+      ],
       "expectations": [
         "Three new block identifiers use the existing fungi namespace",
         "One block is a slab and one is stairs (slab/stairs traits, geometry, or placement states)",
@@ -50,11 +52,109 @@
       "id": 4,
       "prompt": "Make the glowing mushroom block in plugins/evals/fixtures/fungi-addon face the player when placed.",
       "expected_output": "The agent adds the placement_direction trait and rotation permutations to the existing block.",
-      "files": ["plugins/evals/fixtures/fungi-addon"],
+      "files": [
+        "plugins/evals/fixtures/fungi-addon"
+      ],
       "expectations": [
         "The block's description has a minecraft:placement_direction trait enabling minecraft:cardinal_direction",
         "The block has four permutations that set minecraft:transformation rotation per cardinal direction",
         "Validation reports 0 errors"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "add-block-to-scripted-pack",
+      "prompt": "Add a lavender tile block, a plain decorative full block, to my add-on in plugins/evals/fixtures/scripted-addon.",
+      "expected_output": "A new chime block, added without disturbing the pack's existing script setup: both manifests keep their script module, @minecraft/server dependency, header names, and min_engine_version, and the chime block and its script are unchanged.",
+      "files": [
+        "plugins/evals/fixtures/scripted-addon"
+      ],
+      "expectations": [
+        "A new block using the chime namespace exists",
+        "The behavior pack manifest still has its script module with entry scripts/main.js and its @minecraft/server dependency",
+        "Both manifests keep header.name Chime and min_engine_version [1, 26, 60], and the behavior pack still depends on the resource pack",
+        "The existing chime block, its script, and the cow loot table are unchanged",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "behavior_packs/chime/blocks/*.json",
+          "min": 2
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/chime/manifest.json",
+          "path": [
+            "modules",
+            "*",
+            "entry"
+          ],
+          "op": "eq",
+          "value": "scripts/main.js"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/chime/manifest.json",
+          "key": "module_name",
+          "contains": "^@minecraft/server$"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "*_packs/chime/manifest.json",
+          "path": [
+            "header",
+            "name"
+          ],
+          "op": "eq",
+          "value": "Chime",
+          "all": true
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "*_packs/chime/manifest.json",
+          "path": [
+            "header",
+            "min_engine_version"
+          ],
+          "op": "eq",
+          "value": [
+            1,
+            26,
+            60
+          ],
+          "all": true
+        },
+        {
+          "expectation": 2,
+          "type": "pack_dependencies"
+        },
+        {
+          "expectation": 3,
+          "type": "unchanged",
+          "globs": [
+            "behavior_packs/chime/blocks/chime_block.json",
+            "behavior_packs/chime/scripts/**",
+            "behavior_packs/chime/loot_tables/**"
+          ]
+        },
+        {
+          "expectation": 4,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
       ]
     }
   ]

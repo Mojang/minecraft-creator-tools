@@ -9,6 +9,7 @@ import StorageUtilities from "./StorageUtilities";
 import Utilities from "./../core/Utilities";
 import Log from "./../core/Log";
 import FolderBase from "./FolderBase";
+import FolderMoveError from "./FolderMoveError";
 
 export default class FileSystemFolder extends FolderBase implements IFolder {
   private _name: string;
@@ -328,6 +329,48 @@ export default class FileSystemFolder extends FolderBase implements IFolder {
     }
   }
 
+  /**
+   * Points this folder and everything in it back at `parentPath` after a failed move. Drops
+   * cached handles and marks each file to be saved there, since some were only written at
+   * the abandoned location.
+   */
+  private _returnToLocation(parentPath: string) {
+    this._parentPath = parentPath;
+    this._handle = undefined;
+    this._writeHandle = undefined;
+
+    for (const fileName in this.files) {
+      const file = this.files[fileName];
+
+      if (file) {
+        file.handle = undefined;
+        file.writeHandle = undefined;
+
+        if (file.content !== null) {
+          file.modified = new Date();
+        }
+      }
+    }
+
+    for (const folderName in this.folders) {
+      this.folders[folderName]?._returnToLocation(this.fullPath);
+    }
+  }
+
+  /** Whether `parent` has an entry named `name`. Counts as yes when that can't be checked. */
+  private static async _hasEntry(parent: FileSystemDirectoryHandle | undefined, name: string) {
+    if (!parent) {
+      return true;
+    }
+
+    try {
+      await parent.getDirectoryHandle(name, { create: false });
+      return true;
+    } catch (e) {
+      return (e as { name?: string })?.name !== "NotFoundError";
+    }
+  }
+
   async moveTo(newStorageRelativePath: string, ignoreParentSave?: boolean): Promise<boolean> {
     const newFolderPath = StorageUtilities.getFolderPath(newStorageRelativePath);
     const newFolderName = StorageUtilities.getLeafName(newStorageRelativePath);
@@ -359,6 +402,12 @@ export default class FileSystemFolder extends FolderBase implements IFolder {
     oldParentHandle = await this._parentFolder.ensureWriteHandle();
     oldChildFolderName = this._name;
 
+    const oldParentFolder = this._parentFolder;
+    const oldParentPath = this._parentPath;
+    const oldName = this._name;
+    const newParentHandle = await (newParentFolder as FileSystemFolder).ensureWriteHandle();
+    const destinationExisted = await FileSystemFolder._hasEntry(newParentHandle, newFolderName);
+
     this._parentFolder._removeExistingFolderFromParent(this);
 
     this._parentFolder = newParentFolder as FileSystemFolder;
@@ -373,7 +422,25 @@ export default class FileSystemFolder extends FolderBase implements IFolder {
       this._parentFolder.saveAndGetDate(true);
     }
 
-    this.resaveAfterMove(newParentFolder.fullPath);
+    // Finish writing the new copy before deleting the old folder, and before callers
+    // save files in it.
+    try {
+      await this.resaveAfterMove(newParentFolder.fullPath);
+    } catch (e) {
+      // Undo the move in memory so the folder is the only copy again, at its original path.
+      (newParentFolder as FileSystemFolder)._removeExistingFolderFromParent(this);
+      this._parentFolder = oldParentFolder;
+      this._name = oldName;
+      oldParentFolder._addExistingFolderToParent(this);
+      this._returnToLocation(oldParentPath);
+
+      // Remove the partly written new folder, but only if this move created it.
+      if (!destinationExisted && newParentHandle) {
+        await newParentHandle.removeEntry(newFolderName, { recursive: true }).catch(() => undefined);
+      }
+
+      throw new FolderMoveError(this.storageRelativePath, e);
+    }
 
     if (oldChildFolderName && oldParentHandle) {
       for await (const [key, value] of oldParentHandle.entries()) {
@@ -441,9 +508,7 @@ export default class FileSystemFolder extends FolderBase implements IFolder {
               create: true,
             });
           } catch (e) {
-            Log.error(
-              "Could not obtain write handle for folder '" + this.fullPath + "': " + e
-            );
+            Log.error("Could not obtain write handle for folder '" + this.fullPath + "': " + e);
             throw e;
           }
         }
@@ -474,12 +539,15 @@ export default class FileSystemFolder extends FolderBase implements IFolder {
             canonFileNames.push(nameCanon);
           } else if (value.kind === "directory") {
             canonFolderNames.push(nameCanon);
-            if (!StorageUtilities.isIgnorableFolder(key)) {
+            if (!StorageUtilities.isIgnorableChildFolder(this, key)) {
               this.ensureFolder(key, value as FileSystemDirectoryHandle);
             }
           }
         }
+        this.loadFailed = false;
       } catch (e) {
+        // The listing may be missing entries; callers such as EngineVersionCommandGuard check this.
+        this.loadFailed = true;
         Log.debug("Could not enumerate folder '" + this.fullPath + "': " + e);
       }
 

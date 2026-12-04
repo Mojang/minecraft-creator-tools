@@ -21,8 +21,8 @@
  * verbatim and --format is ignored for that case.
  *
  * USAGE:
- * npx mct exportaddon -i <project-folder> -o <output-folder>
- * npx mct exportaddon -i <project-folder> -o <output-folder> --format mcaddon
+ * npx mct export addon -i <project-folder> -o <output-folder>
+ * npx mct export addon -i <project-folder> -o <output-folder> --format mcaddon
  */
 
 import { Command } from "commander";
@@ -37,10 +37,15 @@ import * as path from "path";
 
 type AddonFormat = "auto" | "mcpack" | "mcaddon";
 
+/**
+ * Starts every --json record. Schema 2.0.0 changed `command` to the grouped command name; a change that could stop
+ * scripts reading these records, such as a renamed or removed field, needs the next major version.
+ */
+const JSON_RECORD = { schemaVersion: "2.0.0", command: "export addon" } as const;
+
 export class ExportAddonCommand extends CommandBase {
   readonly metadata: ICommandMetadata = {
-    name: "exportaddon",
-    route: ["export", "addon"],
+    name: "export addon",
     description:
       "Package your project's packs for sharing. Produces .mcaddon when both a behavior and resource pack are present, .mcpack for single-pack projects.",
     taskType: TaskType.exportAddon,
@@ -59,7 +64,7 @@ export class ExportAddonCommand extends CommandBase {
         command: "mct export addon -i ./myproj -o ./out --of ./out/myproj.mcpack --json",
       },
     ],
-    learnMore: ["JSON results retain the command name exportaddon, with one record per project."],
+    learnMore: [`JSON results use schema ${JSON_RECORD.schemaVersion}, with one record per project.`],
   };
 
   configure(cmd: Command): void {
@@ -122,8 +127,7 @@ export class ExportAddonCommand extends CommandBase {
           if (context.json) {
             context.log.data(
               JSON.stringify({
-                schemaVersion: "1.0.0",
-                command: "exportaddon",
+                ...JSON_RECORD,
                 project: project.name,
                 dryRun: true,
                 success: true,
@@ -141,8 +145,7 @@ export class ExportAddonCommand extends CommandBase {
           if (context.json) {
             context.log.data(
               JSON.stringify({
-                schemaVersion: "1.0.0",
-                command: "exportaddon",
+                ...JSON_RECORD,
                 project: project.name,
                 success: false,
                 error: "Failed to generate addon package — the project may have script build errors.",
@@ -203,8 +206,7 @@ export class ExportAddonCommand extends CommandBase {
         if (context.json) {
           context.log.data(
             JSON.stringify({
-              schemaVersion: "1.0.0",
-              command: "exportaddon",
+              ...JSON_RECORD,
               project: project.name,
               success: true,
               outputPath: StorageUtilities.joinPath(folderPath, filePath),
@@ -220,8 +222,7 @@ export class ExportAddonCommand extends CommandBase {
         if (context.json) {
           context.log.data(
             JSON.stringify({
-              schemaVersion: "1.0.0",
-              command: "exportaddon",
+              ...JSON_RECORD,
               success: false,
               error: err instanceof Error ? err.message : String(err),
             })

@@ -793,57 +793,6 @@ export default class FormMarkdownDocumentationGenerator {
       "- name: Particle List\n  href: ../ParticleList.md"
     );
 
-    // Commands documentation
-    await this.exportCommandMarkdownCatalogDocs(
-      formsByPath,
-      outputFolder,
-      "/CommandsReference/Examples/Commands/",
-      "/command/cmd_"
-    );
-
-    await this.exportCommandListPage(
-      formsByPath,
-      outputFolder,
-      "/CommandsReference/Examples/CommandList.md",
-      "/command/cmd_"
-    );
-
-    await this.exportListYml(
-      formsByPath,
-      outputFolder,
-      ExportMode.commands,
-      "/CommandsReference/Examples/Commands/TOC.yml",
-      "/command/cmd_",
-      "- name: Command List\n  href: ../CommandList.md"
-    );
-
-    // Command Types documentation (argument types for commands)
-    await this.exportCommandTypeMarkdownCatalogDocs(
-      formsByPath,
-      outputFolder,
-      "/CommandsReference/Examples/CommandTypes/",
-      "/command/type_"
-    );
-
-    await this.exportMarkdownDocListPage(
-      formsByPath,
-      outputFolder,
-      ExportMode.commands,
-      "/CommandsReference/Examples/CommandTypeList.md",
-      "/command/type_",
-      "Command Argument Types",
-      "CommandTypes"
-    );
-
-    await this.exportListYml(
-      formsByPath,
-      outputFolder,
-      ExportMode.commands,
-      "/CommandsReference/Examples/CommandTypes/TOC.yml",
-      "/command/type_",
-      "- name: Command Type List\n  href: ../CommandTypeList.md"
-    );
-
     // Jigsaw Structures documentation. Only the four top-level form types
     // (jigsaw_structure, processor_list, template_pool, structure_set) emit
     // pages; the remaining ~26 form files in /jigsaw/ are sub-forms that get

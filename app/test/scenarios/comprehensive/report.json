@@ -893,16 +893,16 @@
         "count": 1
       }
     },
-    "errorCount": 2,
+    "errorCount": 0,
     "internalProcessingErrorCount": 0,
-    "warningCount": 11,
-    "testSuccessCount": 41,
-    "testFailCount": 1,
+    "warningCount": 13,
+    "testSuccessCount": 42,
+    "testFailCount": 0,
     "testNotApplicableCount": 12,
-    "errorSummary": "ERROR: [CPACKICON101] pack_icon image file not found for comprehensive_bp. It must use the .png extension.\nERROR: [CPACKICON101] pack_icon image file not found for comprehensive_rp. It must use the .png extension.",
+    "errorSummary": "",
     "internalProcessingErrorSummary": "",
-    "warningSummary": "WARNING: [COMJSON134] (/resource_packs/comprehensive_rp/render_controllers/sample_entity.json) JSON structure error: (format_version) does not have a value in the enumeration 1.8.0, 1.10.0\nWARNING: [COMJSON139] (/behavior_packs/comprehensive_bp/dialogue/sample_dialogue.json) JSON structure error: () The property minecraft:dialogue is not defined in the schema and the schema does not allow additional properties\nWARNING: [COMJSON144] (/behavior_packs/comprehensive_bp/spawn_rules/sample_entity.json) JSON structure error: (format_version) does not have a value in the enumeration 1.8.0, 1.10.0, 1.12.0\nWARNING: [COMJSON145] (/behavior_packs/comprehensive_bp/trading/sample_trading.json) JSON structure error: () The property minecraft:trading is not defined in the schema and the schema does not allow additional properties\nWARNING: [FORMATVER178] (/behavior_packs/comprehensive_bp/animations/sample_entity_animations.json) Behavior animation version (1.20.10) has a higher minor version number compared to the expected version (1.10.0)\nWARNING: [FORMATVER198] (/behavior_packs/comprehensive_bp/animation_controllers/sample_entity_controller.json) Behavior animation controller version (1.20.10) has a higher minor version number compared to the expected version (1.10.0)\nWARNING: [FORMATVER218] (/resource_packs/comprehensive_rp/animations/sample_entity_resource.json) Resource animation version (1.20.10) has a higher minor version number compared to the expected version (1.10.0)\nWARNING: [FORMATVER238] (/resource_packs/comprehensive_rp/animation_controllers/sample_entity_resource.json) Resource animation controller version (1.20.10) has a higher minor version number compared to the expected version (1.10.0)\nWARNING: [FORMATVER258] (/behavior_packs/comprehensive_bp/spawn_rules/sample_entity.json) Spawn rules version (1.20.10) has a higher minor version number compared to the expected version (1.12.0)\nWARNING: [UNLINK399] (/resource_packs/comprehensive_rp/entity/sample_entity.json) Link to texture is not found in this pack: /resource_packs/comprehensive_rp/entity/sample_entity.json to `textures/entity/sample_entity`\nWARNING: [UNLINK399] (/resource_packs/comprehensive_rp/particles/sample_particle.json) Link to texture is not found in this pack: /resource_packs/comprehensive_rp/particles/sample_particle.json to `textures/particle/sample_particle`",
-    "testFailSummary": "TESTFAIL: [CPACKICON000] Found 2 errors in Pack Icon check",
+    "warningSummary": "WARNING: [COMJSON134] (/resource_packs/comprehensive_rp/render_controllers/sample_entity.json) JSON structure error: (format_version) does not have a value in the enumeration 1.8.0, 1.10.0\nWARNING: [COMJSON139] (/behavior_packs/comprehensive_bp/dialogue/sample_dialogue.json) JSON structure error: () The property minecraft:dialogue is not defined in the schema and the schema does not allow additional properties\nWARNING: [COMJSON144] (/behavior_packs/comprehensive_bp/spawn_rules/sample_entity.json) JSON structure error: (format_version) does not have a value in the enumeration 1.8.0, 1.10.0, 1.12.0\nWARNING: [COMJSON145] (/behavior_packs/comprehensive_bp/trading/sample_trading.json) JSON structure error: () The property minecraft:trading is not defined in the schema and the schema does not allow additional properties\nWARNING: [CPACKICON101] pack_icon image file not found for comprehensive_bp. It must use the .png extension.\nWARNING: [CPACKICON101] pack_icon image file not found for comprehensive_rp. It must use the .png extension.\nWARNING: [FORMATVER178] (/behavior_packs/comprehensive_bp/animations/sample_entity_animations.json) Behavior animation version (1.20.10) has a higher minor version number compared to the expected version (1.10.0)\nWARNING: [FORMATVER198] (/behavior_packs/comprehensive_bp/animation_controllers/sample_entity_controller.json) Behavior animation controller version (1.20.10) has a higher minor version number compared to the expected version (1.10.0)\nWARNING: [FORMATVER218] (/resource_packs/comprehensive_rp/animations/sample_entity_resource.json) Resource animation version (1.20.10) has a higher minor version number compared to the expected version (1.10.0)\nWARNING: [FORMATVER238] (/resource_packs/comprehensive_rp/animation_controllers/sample_entity_resource.json) Resource animation controller version (1.20.10) has a higher minor version number compared to the expected version (1.10.0)\nWARNING: [FORMATVER258] (/behavior_packs/comprehensive_bp/spawn_rules/sample_entity.json) Spawn rules version (1.20.10) has a higher minor version number compared to the expected version (1.12.0)\nWARNING: [UNLINK399] (/resource_packs/comprehensive_rp/entity/sample_entity.json) Link to texture is not found in this pack: /resource_packs/comprehensive_rp/entity/sample_entity.json to `textures/entity/sample_entity`\nWARNING: [UNLINK399] (/resource_packs/comprehensive_rp/particles/sample_particle.json) Link to texture is not found in this pack: /resource_packs/comprehensive_rp/particles/sample_particle.json to `textures/particle/sample_particle`",
+    "testFailSummary": "",
     "reds": 11004,
     "summary": {
       "BASEGAMEVER": {
@@ -981,15 +981,15 @@
         }
       },
       "CPACKICON": {
-        "0": {
+        "1": {
           "title": "Pack Icon",
-          "defaultMessage": "Found 2 errors in Pack Icon check",
-          "testCompleteFails": 1
+          "defaultMessage": "Pack Icon completed successfully",
+          "testCompleteSuccesses": 1
         },
         "101": {
           "title": "Missing Icon",
           "defaultMessage": "pack_icon image file not found for comprehensive_bp. It must use the .png extension.",
-          "errors": 2
+          "warnings": 2
         }
       },
       "CPARTI": {
@@ -1468,7 +1468,7 @@
         },
         "120": {
           "title": "BP Minor Low",
-          "defaultMessage": "Behavior pack manifest (1.20.10) has a lower minor version number compared to the expected version (1.26.50) or its previous minor version",
+          "defaultMessage": "Behavior pack manifest (1.20.10) has a lower minor version number compared to the expected version (1.26.50) or its previous minor version. This pack has commands (in dialogue/sample_dialogue.json), and min_engine_version also sets the command version they run at, so raising it can change what they do. Update the commands for the new version and raise min_engine_version by hand in the same change, since commands written for one command version may not load at another, then playtest them.",
           "recommendations": 1
         },
         "220": {
@@ -1935,17 +1935,17 @@
       "p": "/resource_packs/comprehensive_rp/animation_controllers/sample_entity_resource.json"
     },
     {
-      "iTp": 0,
+      "iTp": 1,
       "gId": "CPACKICON",
-      "gIx": 0
+      "gIx": 1
     },
     {
-      "iTp": 3,
+      "iTp": 4,
       "gId": "CPACKICON",
       "gIx": 101
     },
     {
-      "iTp": 3,
+      "iTp": 4,
       "gId": "CPACKICON",
       "gIx": 101,
       "m": "pack_icon image file not found for comprehensive_rp. It must use the .png extension."
@@ -3128,7 +3128,8 @@
       "iTp": 6,
       "gId": "MINENGINEVER",
       "gIx": 120,
-      "p": "/behavior_packs/comprehensive_bp/manifest.json"
+      "p": "/behavior_packs/comprehensive_bp/manifest.json",
+      "c": "dialogue/sample_dialogue.json"
     },
     {
       "iTp": 6,

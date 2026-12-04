@@ -36,11 +36,12 @@ export default class LocalTools {
   static async launchWorld(
     creatorTools: creatorTools,
     worldFolderName: string,
-    log: (message: string) => void = console.log
+    log: (message: string) => void = console.log,
+    opener: (target: string) => Promise<unknown> = open
   ): Promise<void> {
     const commandLine = "minecraft://mode/?load=" + worldFolderName;
     log("Running " + commandLine);
-    await open(commandLine);
+    await opener(commandLine);
   }
 
   static async ensureFlatPackRefWorldTo(

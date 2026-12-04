@@ -13,6 +13,9 @@ USAGE
 AVAILABLE COMMANDS
   model:      Render a model from your project to an image.
   batch:      Render model images from a JSON manifest in one process.
+  skin:       Render one skin from a skin-pack project to an image.
+  skinpack:   Render every skin in a skin-pack catalog while reusing one browser
+              session.
   vanilla:    Render vanilla blocks, entities, or items to images.
   structure:  Render a structure from your project to an image.
 

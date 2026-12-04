@@ -185,7 +185,8 @@ describe("Render skeleton transforms", () => {
     assert.isUndefined(transformed.bones![1].parent);
     const root = render(transformed, authored);
     assert.equal(joint(root, "leg0").parent, "body");
-    assert.deepEqual(joint(root, "leg0").position, [2 / 16, 4 / 16, 2 / 16]);
+    // Left-handed scenes turn geometry 180° about Y: (x, y, z) -> (-x, y, -z).
+    assert.deepEqual(joint(root, "leg0").position, [-2 / 16, 4 / 16, 2 / 16]);
   });
 
   it("keeps missing-parent roots and does not introduce unsupported bone rotation semantics", () => {
@@ -202,7 +203,7 @@ describe("Render skeleton transforms", () => {
       ],
     };
     const root = render(model);
-    assert.deepEqual(joint(root, "tip").position, [1, 2, 3]);
+    assert.deepEqual(joint(root, "tip").position, [-1, 2, 3]);
     assert.equal(joint(root, "tip").parent, "missing");
   });
 });

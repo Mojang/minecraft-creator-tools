@@ -254,6 +254,9 @@ export default class ElectronFolder extends FolderBase implements IFolder {
     // Log.debug("Reading details on folder '" + this.fullPath + "'");
     const strResult = await AppServiceProxy.sendAsync(AppServiceProxyCommands.fsReaddir, this.fullPath);
 
+    // No listing for a folder that exists means it couldn't be read; a missing folder isn't a failure.
+    let listingFailed = strResult === undefined && (await this.exists());
+
     if (strResult !== undefined) {
       const results = JSON.parse(strResult);
 
@@ -283,7 +286,7 @@ export default class ElectronFolder extends FolderBase implements IFolder {
           }
 
           if (stat) {
-            if (stat.isDirectory && !StorageUtilities.isIgnorableFolder(fileOrFolderName)) {
+            if (stat.isDirectory && !StorageUtilities.isIgnorableChildFolder(this, fileOrFolderName)) {
               this.ensureFolder(fileOrFolderName);
             } else if (stat.isFile && StorageUtilities.isUsableFile(filePath)) {
               const file = this.ensureFile(fileOrFolderName);
@@ -293,11 +296,15 @@ export default class ElectronFolder extends FolderBase implements IFolder {
                 file.modifiedAtLoad = new Date(stat.mtime);
               }
             }
+          } else {
+            listingFailed = true;
           }
         }
       }
     }
 
+    // Callers such as EngineVersionCommandGuard check this; it clears after a complete listing.
+    this.loadFailed = listingFailed;
     this.updateLastLoadedOrSaved();
 
     return this.lastLoadedOrSaved as Date;

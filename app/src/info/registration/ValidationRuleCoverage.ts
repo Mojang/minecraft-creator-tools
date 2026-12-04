@@ -26,6 +26,9 @@ const comJsonLootStructureRuleKey: ValidationRuleKey = `COMJSON:${
   CommunitySchemaErrorBase + ProjectItemType.lootTableBehavior
 }`;
 
+/** UNLINK's "link to an item type is not found" key (base + the ProjectItemType of the link target). */
+const unlinkItemTypeRuleKey: ValidationRuleKey = `UNLINK:${UnlinkedItemNotFoundByType + ProjectItemType.itemTypeBehavior}`;
+
 /**
  * Kinds of validation fixtures. Only "fullPipelineE2E" fixtures — sample
  * content run through a real ProjectInfoSet.generateForProject() by a test —
@@ -109,7 +112,7 @@ const ExplicitValidationFixtures: readonly ValidationFixtureDefinition[] = [
 const HarnessCoverage: readonly ValidationRuleCoverageReference[] = [
   { ruleKey: "MINENGINEVER:120", acceptingFixtureIds: ["harness-minenginever-current", "harness-multipack-minenginever-accept"], rejectingFixtureIds: ["harness-minenginever-minor-low", "harness-multipack-minenginever-reject"] },
   { ruleKey: "CHKMANIF:102", acceptingFixtureIds: ["harness-chkmanif-manifest-schema-accept"], rejectingFixtureIds: ["harness-chkmanif-manifest-schema-reject"] },
-  { ruleKey: "CHKMANIF:103", acceptingFixtureIds: ["harness-chkmanif-manifest-count-accept"], rejectingFixtureIds: ["harness-chkmanif-manifest-count-reject"] },
+  { ruleKey: "CHKMANIF:103", acceptingFixtureIds: ["harness-chkmanif-manifest-count-accept", "harness-chkmanif-manifest-count-packaged-copy-accept", "harness-chkmanif-manifest-count-packaged-addon-accept"], rejectingFixtureIds: ["harness-chkmanif-manifest-count-reject", "harness-chkmanif-manifest-count-packaged-copy-reject", "harness-chkmanif-manifest-count-packaged-addon-reject"] },
   { ruleKey: "CHKMANIF:104", acceptingFixtureIds: ["harness-chkmanif-missing-description-accept"], rejectingFixtureIds: ["harness-chkmanif-missing-description-reject"] },
   { ruleKey: "CHKMANIF:105", acceptingFixtureIds: ["harness-chkmanif-header-property-required-accept"], rejectingFixtureIds: ["harness-chkmanif-header-property-required-reject"] },
   { ruleKey: "CHKMANIF:106", acceptingFixtureIds: ["harness-chkmanif-mev-too-high-for-v1-accept"], rejectingFixtureIds: ["harness-chkmanif-mev-too-high-for-v1-reject"] },
@@ -314,14 +317,19 @@ const HarnessCoverage: readonly ValidationRuleCoverageReference[] = [
   { ruleKey: "CWI:102", acceptingFixtureIds: ["harness-cwi-single-icon-accept"], rejectingFixtureIds: ["harness-cwi-single-icon-reject"] },
   { ruleKey: "CWI:103", acceptingFixtureIds: ["harness-cwi-icon-image-accept"], rejectingFixtureIds: ["harness-cwi-icon-image-reject"] },
   { ruleKey: "CWI:104", acceptingFixtureIds: ["harness-cwi-icon-size-accept"], rejectingFixtureIds: ["harness-cwi-icon-size-reject"] },
+  // Marketplace-suite real image format checks (MarketplaceArtRulePairs.ts).
+  { ruleKey: "CPACKICON:105", acceptingFixtureIds: ["harness-cpackicon-real-png-accept"], rejectingFixtureIds: ["harness-cpackicon-real-png-reject"] },
+  { ruleKey: "CWI:105", acceptingFixtureIds: ["harness-cwi-real-jpeg-accept"], rejectingFixtureIds: ["harness-cwi-real-jpeg-reject"] },
+  { ruleKey: "CSPJ:121", acceptingFixtureIds: ["harness-cspj-real-png-accept"], rejectingFixtureIds: ["harness-cspj-real-png-reject"] },
   // Generic item and file families (ItemFileRulePairs.ts; UNKJSON:101 and
   // NOBOM:101 reference the original representative pairs in
   // ValidationRuleHarnessPairs.ts).
-  { ruleKey: "UNKJSON:101", acceptingFixtureIds: ["harness-unkjson-recognized"], rejectingFixtureIds: ["harness-unkjson-unknown"] },
+  { ruleKey: "UNKJSON:101", acceptingFixtureIds: ["harness-unkjson-recognized", "harness-unkjson-creator-tools-folders-accept", "harness-unkjson-archive-creator-tools-folders-accept", "harness-unkjson-packaged-pack-creator-tools-folders-accept"], rejectingFixtureIds: ["harness-unkjson-unknown", "harness-unkjson-creator-tools-folders-reject", "harness-unkjson-archive-creator-tools-folders-reject", "harness-unkjson-packaged-pack-creator-tools-folders-reject"] },
   { ruleKey: "UNLINK:191", acceptingFixtureIds: ["harness-unlink-unused-texture-accept"], rejectingFixtureIds: ["harness-unlink-unused-texture-reject"] },
   { ruleKey: "UNLINK:205", acceptingFixtureIds: ["harness-unlink-vanilla-loot-accept"], rejectingFixtureIds: ["harness-unlink-vanilla-loot-reject"] },
+  { ruleKey: unlinkItemTypeRuleKey, acceptingFixtureIds: ["harness-unlink-loot-own-block-accept", "harness-unlink-recipe-own-block-accept", "harness-unlink-loot-packaged-block-accept", "harness-unlink-recipe-packaged-block-accept", "harness-unlink-loot-dependency-block-accept", "harness-unlink-recipe-dependency-block-accept"], rejectingFixtureIds: ["harness-unlink-loot-own-block-reject", "harness-unlink-recipe-own-block-reject", "harness-unlink-loot-packaged-block-reject", "harness-unlink-recipe-packaged-block-reject", "harness-unlink-loot-dependency-block-reject", "harness-unlink-recipe-dependency-block-reject"] },
   { ruleKey: "UNLINK:324", acceptingFixtureIds: ["harness-unlink-loot-missing-accept"], rejectingFixtureIds: ["harness-unlink-loot-missing-reject"] },
-  { ruleKey: "VALFILE:102", acceptingFixtureIds: ["harness-valfile-compliant-accept"], rejectingFixtureIds: ["harness-valfile-compliant-reject"] },
+  { ruleKey: "VALFILE:102", acceptingFixtureIds: ["harness-valfile-compliant-accept", "harness-valfile-archived-accept"], rejectingFixtureIds: ["harness-valfile-compliant-reject", "harness-valfile-archived-reject"] },
   { ruleKey: "VALFILE:103", acceptingFixtureIds: ["harness-valfile-empty-accept"], rejectingFixtureIds: ["harness-valfile-empty-reject"] },
   { ruleKey: "NOBOM:101", acceptingFixtureIds: ["harness-nobom-clean"], rejectingFixtureIds: ["harness-nobom-bom"] },
   { ruleKey: "PATHLENGTH:102", acceptingFixtureIds: ["harness-pathlength-segments-accept"], rejectingFixtureIds: ["harness-pathlength-segments-reject"] },
@@ -360,7 +368,7 @@ const HarnessCoverage: readonly ValidationRuleCoverageReference[] = [
   { ruleKey: "VANDUPES:102", acceptingFixtureIds: ["harness-vandupes-partial-accept"], rejectingFixtureIds: ["harness-vandupes-partial-reject"] },
   { ruleKey: "VANPRO:101", acceptingFixtureIds: ["harness-vanpro-override-accept"], rejectingFixtureIds: ["harness-vanpro-override-reject"] },
   { ruleKey: "PRJINT:101", acceptingFixtureIds: ["harness-prjint-orphan-accept"], rejectingFixtureIds: ["harness-prjint-orphan-reject"] },
-  { ruleKey: "PRJINT:102", acceptingFixtureIds: ["harness-prjint-manifest-accept"], rejectingFixtureIds: ["harness-prjint-manifest-reject"] },
+  { ruleKey: "PRJINT:102", acceptingFixtureIds: ["harness-prjint-manifest-accept", "harness-prjint-manifest-packaged-copy-accept"], rejectingFixtureIds: ["harness-prjint-manifest-reject", "harness-prjint-manifest-packaged-copy-reject"] },
   // Manager-backed families: script modules, blocks catalog, and the entity/
   // item type managers (ScriptModuleRulePairs.ts, BlocksCatalogRulePairs.ts,
   // EntityTypeRulePairs.ts, ItemTypeRulePairs.ts). VSCODEFILE has no rules at
@@ -444,10 +452,11 @@ const uncoveredStructureKeys = (
   generatorId: string,
   base: number,
   itemTypes: readonly ProjectItemType[],
-  reasonForType: (typeName: string) => string
+  reasonForType: (typeName: string) => string,
+  pairedItemTypes: readonly ProjectItemType[] = [ProjectItemType.lootTableBehavior]
 ): KnownUncoveredValidationRule[] =>
   itemTypes
-    .filter((itemType) => itemType !== ProjectItemType.lootTableBehavior)
+    .filter((itemType) => !pairedItemTypes.includes(itemType))
     .map((itemType) => ({
       ruleKey: `${generatorId}:${base + itemType}` as ValidationRuleKey,
       reason: reasonForType(ProjectItemType[itemType]),
@@ -481,7 +490,8 @@ export const KnownUncoveredValidationRules: readonly KnownUncoveredValidationRul
     UnlinkedItemNotFoundByType,
     UnlinkedItemTargetTypes,
     (typeName) =>
-      `Unfulfilled-link key for ${typeName} targets; loot tables are the paired representative of the family.`
+      `Unfulfilled-link key for ${typeName} targets; loot table and item type targets are the paired representatives of the family.`,
+    [ProjectItemType.lootTableBehavior, ProjectItemType.itemTypeBehavior]
   ),
   {
     ruleKey: "GEOFMT:102",

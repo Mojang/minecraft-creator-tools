@@ -66,7 +66,7 @@ EXAMPLES
   $ mct export addon -i ./myproj -o ./out --of ./out/myproj.mcpack --json
 
 LEARN MORE
-  JSON results retain the command name exportaddon, with one record per project.
+  JSON results use schema 2.0.0, with one record per project.
   Use `mct help` to see all commands.
   Read the documentation at
   https://learn.microsoft.com/minecraft/creator/documents/mctoolsoverview

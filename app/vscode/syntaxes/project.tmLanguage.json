@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Minecraft Project File",
+  "scopeName": "source.minecraft-project",
+  "patterns": [
+    { "match": "^\\s*(#.*)$", "captures": { "1": { "name": "comment.line.number-sign.minecraft-project" } } },
+    {
+      "match": "^\\s*([^=\\s]+)\\s*(=)\\s*(!)?(.*)$",
+      "captures": {
+        "1": { "name": "variable.other.key.minecraft-project" },
+        "2": { "name": "keyword.operator.assignment.minecraft-project" },
+        "3": { "name": "keyword.operator.negation.minecraft-project" },
+        "4": { "patterns": [{ "match": "\\b(true|false)\\b", "name": "constant.language.boolean.minecraft-project" }, { "match": ".+", "name": "string.unquoted.value.minecraft-project" }] }
+      }
+    },
+    {
+      "match": "^\\s*(!)?(\\S.*)$",
+      "captures": {
+        "1": { "name": "keyword.operator.negation.minecraft-project" },
+        "2": { "name": "string.unquoted.glob.minecraft-project" }
+      }
+    }
+  ]
+}

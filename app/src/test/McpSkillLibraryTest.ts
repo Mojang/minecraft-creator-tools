@@ -22,12 +22,17 @@ import TestPaths from "./TestPaths";
 
 const SKILLS_ROOT = path.join(TestPaths.repoRoot, "plugins", "minecraft", "skills");
 const EXPECTED_SKILLS = [
+  "add-script",
   "create-block",
   "create-item",
   "create-mob",
   "creator-tools-cli",
   "debug-addon",
   "design-model",
+  "override-vanilla",
+  "particles",
+  "preview-content",
+  "upgrade-content",
 ];
 
 /** Skill folder paths are rendered with forward slashes on every platform. */
@@ -271,7 +276,7 @@ describe("McpSkillLibrary", () => {
           }
         }
 
-        expect(scriptCommands, "script commands found").to.equal(6);
+        expect(scriptCommands, "script commands found").to.equal(7);
       });
     }
   });
@@ -325,7 +330,7 @@ describe("McpSkillLibrary", () => {
         }
       }
 
-      expect(filesWithPlaceholders, "files with placeholders").to.equal(4);
+      expect(filesWithPlaceholders, "files with placeholders").to.equal(5);
     });
 
     it("resolves every script command to a script that starts, in a copied skills folder", () => {
@@ -361,12 +366,12 @@ describe("McpSkillLibrary", () => {
         fs.rmSync(tempRoot, { recursive: true, force: true });
       }
 
-      expect(scriptCommands, "script commands found").to.equal(6);
+      expect(scriptCommands, "script commands found").to.equal(7);
     });
 
     const renderedDefinitions: { skill: string; expected: string }[] = [
       { skill: "debug-addon", expected: `\`${debugAddonFolder}\` is the folder that contains this SKILL.md` },
-      ...["create-block", "create-item", "create-mob"].map((skill) => ({
+      ...["create-block", "create-item", "create-mob", "upgrade-content"].map((skill) => ({
         skill,
         expected: `\`${debugAddonFolder}\` is the debug-addon skill's folder, next to this skill's folder`,
       })),
@@ -441,6 +446,37 @@ describe("McpSkillLibrary", () => {
       );
       expect(text).not.to.match(/<[a-z-]+-skill-folder>/);
       expect(text).not.to.match(/^---\nname:/m);
+    });
+
+    it("getSkill connects create-only custom art to the existing item and block atlas entries", async () => {
+      for (const { name, atlases } of [
+        { name: "design-model", atlases: ["item_texture.json", "terrain_texture.json"] },
+        { name: "create-item", atlases: ["item_texture.json"] },
+        { name: "create-block", atlases: ["terrain_texture.json"] },
+      ]) {
+        const result = await client.callTool({ name: "getSkill", arguments: { name } });
+        const text = textOf(result);
+
+        expect(result.isError, name).to.equal(false);
+        expect(text, name).to.match(/unused (?:output )?(?:path|filename)/i);
+        for (const atlas of atlases) {
+          expect(text, name).to.include(atlas);
+        }
+        expect(text, name).to.include("texture_data");
+        expect(text, name).to.include("textures");
+        expect(text, name).to.match(/(?:keep|preserve)[^.]*atlas key/i);
+        expect(text, name).to.match(/(?:keep|preserve)[^.]*unrelated entr/i);
+        expect(text, name).to.match(/(?:keep|retain)[^.]*old image/i);
+        expect(text, name).not.to.match(/save over the existing texture|keep the file path[^.]*unchanged/i);
+      }
+
+      const armor = await client.callTool({
+        name: "getSkill",
+        arguments: { name: "create-item", file: "references/armor.md" },
+      });
+      expect(armor.isError).to.equal(false);
+      expect(textOf(armor)).to.match(/unused (?:output )?(?:path|filename)/i);
+      expect(textOf(armor)).to.include("description.textures.default");
     });
 
     it("getSkill reads reference files and reports unknown ones", async () => {

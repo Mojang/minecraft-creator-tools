@@ -12,6 +12,7 @@
  * - Tool listing
  * - Model design export functionality
  * - Model design preview functionality (if browser available)
+ * - Rendering existing project content with renderProjectContent (if browser available)
  *
  * NOTE: These tests are in test-extra/ because they:
  * - Require a built CLI tool (npm run jsncorebuild)
@@ -29,6 +30,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import * as path from "path";
 import * as fs from "fs";
+import { PNG } from "pngjs";
 import { McpTestFixtures } from "../test/McpToolsTest";
 import { testFolders, assertValidPng, assertPngMatchesBaseline } from "../test/PngTestUtilities";
 
@@ -442,6 +444,143 @@ describe("MCP Server Integration Tests", function () {
       // The tool should run without throwing, even if it finds validation issues
       // The actual validation results are returned in the content
       expect(result.content).to.not.be.undefined;
+    });
+  });
+
+  describe("Render Project Content Tool", function () {
+    // renderProjectContent draws content that already exists in a project. These tests render
+    // copies of samplecontent/ projects, because the tool saves each image under <project>/.mct/.
+
+    const RENDER_SCENARIO = "mcpRenderProjectContent";
+    let renderAvailable = false;
+    let addonPath = "";
+    let worldPath = "";
+    let firstRender: any;
+
+    const textOf = (result: any) =>
+      (result.content as any[])
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("\n");
+
+    /** Decodes the returned image and checks its size. */
+    function readImage(result: any, width: number, height: number): PNG {
+      const image = (result.content as any[]).find((part) => part.type === "image");
+      expect(image?.mimeType).to.equal("image/png");
+      const png = PNG.sync.read(Buffer.from(image.data, "base64"));
+      expect([png.width, png.height]).to.deep.equal([width, height]);
+      return png;
+    }
+
+    /** Share of strongly colored pixels; an untextured model on the gray stage has almost none. */
+    function coloredShare(png: PNG): number {
+      let colored = 0;
+      for (let i = 0; i < png.data.length; i += 4) {
+        const [r, g, b] = [png.data[i], png.data[i + 1], png.data[i + 2]];
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 60) {
+          colored++;
+        }
+      }
+      return colored / (png.width * png.height);
+    }
+
+    async function render(args: { [name: string]: unknown }) {
+      return client!.callTool({ name: "renderProjectContent", arguments: args }, undefined, { timeout: 180000 });
+    }
+
+    before(async function () {
+      if (!serverAvailable || !client) {
+        return;
+      }
+
+      testFolders.removeResultFolder(RENDER_SCENARIO);
+      testFolders.ensureResultFolder(RENDER_SCENARIO);
+      const resultsPath = testFolders.getResultsPath(RENDER_SCENARIO);
+      const sampleContent = path.resolve("..", "samplecontent");
+
+      addonPath = path.join(resultsPath, "addon");
+      for (const folder of ["behavior_packs", "resource_packs"]) {
+        fs.cpSync(path.join(sampleContent, "addon", folder), path.join(addonPath, folder), { recursive: true });
+      }
+      worldPath = path.join(resultsPath, "comprehensive_world");
+      fs.cpSync(path.join(sampleContent, "comprehensive_world"), worldPath, { recursive: true });
+
+      firstRender = await render({ projectPath: addonPath, contentType: "entity", name: "aop_mobs:biceson" });
+      const text = textOf(firstRender);
+      renderAvailable =
+        !firstRender.isError ||
+        !(text.includes("Couldn't start a headless browser") || text.includes("couldn't start the local HTTP server"));
+
+      if (!renderAvailable) {
+        console.log("Rendering isn't available here - skipping renderProjectContent renders:", text);
+      }
+    });
+
+    it("should list renderProjectContent", async function () {
+      if (!serverAvailable || !client) {
+        this.skip();
+        return;
+      }
+
+      const tool = (await client.listTools()).tools.find((candidate) => candidate.name === "renderProjectContent");
+      expect(tool?.inputSchema.required).to.deep.equal(["projectPath", "contentType"]);
+    });
+
+    it("should render a sample add-on mob with its texture", async function () {
+      if (!serverAvailable || !client || !renderAvailable) {
+        this.skip();
+        return;
+      }
+
+      expect(firstRender.isError, textOf(firstRender)).to.not.equal(true);
+      expect(textOf(firstRender)).to.include("resource_packs/aop_mobsrp/textures/aop/moremobs/biceson.png");
+      const png = readImage(firstRender, 768, 768);
+      fs.writeFileSync(path.join(testFolders.getResultsPath(RENDER_SCENARIO), "biceson.png"), PNG.sync.write(png));
+
+      expect(coloredShare(png), "share of textured (colored) pixels").to.be.greaterThan(0.05);
+      expect(fs.existsSync(firstRender.structuredContent.previewImagePath)).to.equal(true);
+    });
+
+    it("should render all four views in one image", async function () {
+      if (!serverAvailable || !client || !renderAvailable) {
+        this.skip();
+        return;
+      }
+
+      const result = await render({
+        projectPath: addonPath,
+        contentType: "entity",
+        name: "sheepomelon",
+        allViews: true,
+      });
+
+      expect(result.isError, textOf(result)).to.not.equal(true);
+      readImage(result, 1024, 1024);
+    });
+
+    it("should render a sample structure", async function () {
+      if (!serverAvailable || !client || !renderAvailable) {
+        this.skip();
+        return;
+      }
+
+      const result = await render({ projectPath: worldPath, contentType: "structure" });
+
+      expect(result.isError, textOf(result)).to.not.equal(true);
+      readImage(result, 768, 768);
+    });
+
+    it("should return a tool error for content that doesn't exist, and keep serving", async function () {
+      if (!serverAvailable || !client) {
+        this.skip();
+        return;
+      }
+
+      const result = await render({ projectPath: addonPath, contentType: "entity", name: "dragon" });
+
+      expect(result.isError).to.equal(true);
+      expect(textOf(result)).to.include("aop_mobs:biceson");
+      expect((await client.listTools()).tools.length).to.be.greaterThan(0);
     });
   });
 

@@ -31,6 +31,7 @@ import TypeScriptDefinition from "./TypeScriptDefinition";
 import { IBlockTypeCreationData } from "./IBlockTypeCreationData";
 import { ITerrainTextureDataItem } from "./ITerrainTextureCatalog";
 import ProjectUtilities from "../app/ProjectUtilities";
+import ProjectItemUtilities from "../app/ProjectItemUtilities";
 
 export enum BlockStateType {
   string = 0,
@@ -96,7 +97,8 @@ export default class BlockTypeDefinition implements IManagedComponentSetItem, ID
    *
    * A block is considered a unit cube if:
    * 1. It has minecraft:unit_cube component (legacy)
-   * 2. It has geometry = "minecraft:geometry.full_block" or "geometry.full_block"
+   * 2. Its geometry is minecraft:geometry.full_block, or full_block_v1, which format 1.26.0 and later
+   *    use for the same cube (with or without the "minecraft:" prefix)
    * 3. It has no geometry component at all (defaults to unit cube)
    */
   public get isUnitCube(): boolean {
@@ -113,8 +115,13 @@ export default class BlockTypeDefinition implements IManagedComponentSetItem, ID
       return true;
     }
 
-    // Explicit full_block geometry
-    if (geoId === "minecraft:geometry.full_block" || geoId === "geometry.full_block") {
+    // Explicit full_block geometry. An unfinished definition can hold a non-string identifier.
+    if (typeof geoId !== "string") {
+      return false;
+    }
+
+    const unprefixed = geoId.replace(/^minecraft:/, "");
+    if (unprefixed === "geometry.full_block" || unprefixed === "geometry.full_block_v1") {
       return true;
     }
 
@@ -1312,6 +1319,49 @@ export default class BlockTypeDefinition implements IManagedComponentSetItem, ID
     }
 
     return bt;
+  }
+
+  /**
+   * Finds the block named by `id` that the pack holding `item` (a loot table or recipe) can use as an
+   * item. Every block also exists as an item with the same identifier, so a loot table or recipe can
+   * name a block as an item even though no item file defines it, as long as the block's pack is
+   * always loaded with the item's pack: the same pack, a pack it depends on, or a pack its world
+   * applies, in the same package (see ProjectItemUtilities.isAlwaysLoadedWith). A block in an
+   * unrelated pack, or one that only a separate package defines, such as a packaged copy saved in the
+   * project, doesn't count. Uses the relations index when one is available, and otherwise scans the
+   * project's blocks by the same rule. Recipes retain an edge to the matching block; loot tables
+   * avoid that edge because the block can already depend on its loot table.
+   */
+  static async findAvailableBlock(
+    item: ProjectItem,
+    id: string,
+    index?: RelationsIndex
+  ): Promise<ProjectItem | undefined> {
+    if (index) {
+      for (const blockItem of index.getItemsById(index.blockTypesById, id)) {
+        if (await ProjectItemUtilities.isAlwaysLoadedWith(blockItem, item)) {
+          return blockItem;
+        }
+      }
+
+      return undefined;
+    }
+
+    for (const candItem of item.project.getItemsByType(ProjectItemType.blockTypeBehavior)) {
+      if (!candItem.isContentLoaded) {
+        await candItem.loadContent();
+      }
+
+      if (candItem.primaryFile) {
+        const blockType = await BlockTypeDefinition.ensureOnFile(candItem.primaryFile);
+
+        if (blockType?.id === id && (await ProjectItemUtilities.isAlwaysLoadedWith(candItem, item))) {
+          return candItem;
+        }
+      }
+    }
+
+    return undefined;
   }
 
   async addCustomComponent(blockTypeItem: ProjectItem, componentName: string) {

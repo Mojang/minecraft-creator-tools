@@ -1,8 +1,9 @@
 import { test, expect, ConsoleMessage } from "@playwright/test";
 import { promises as fs } from "fs";
-import path from "path";
+import JSZip from "jszip";
 import {
   fillRequiredProjectDialogFields,
+  getTemplateCreateButton,
   preferBrowserStorageInProjectDialog,
   processMessage,
   selectEditMode,
@@ -16,32 +17,14 @@ test.describe("MCTools Web Editor - Download and Export Tests @focused", () => {
   function getDashboardAddonExportButton(page: Parameters<typeof selectEditMode>[0]) {
     return page
       .locator("button")
-      .filter({ hasText: /Install in Minecraft \(\.mcaddon\)/i })
-      .first();
-  }
-
-  function getDashboardFolderExportButton(page: Parameters<typeof selectEditMode>[0]) {
-    return page
-      .locator("button")
-      .filter({ hasText: /Save project files to a folder/i })
-      .first();
-  }
-
-  function getDashboardFlatWorldButton(page: Parameters<typeof selectEditMode>[0]) {
-    return page
-      .locator("button")
-      .filter({ hasText: /flat test world/i })
-      .first();
-  }
-
-  function getDashboardProjectWorldButton(page: Parameters<typeof selectEditMode>[0]) {
-    return page
-      .locator("button")
-      .filter({ hasText: /regular project world/i })
+      .filter({ hasText: /Download \.mcaddon/i })
       .first();
   }
 
   test.beforeEach(async ({ page }) => {
+    consoleErrors.length = 0;
+    consoleWarnings.length = 0;
+
     await page.goto("/");
     await page.locator("#root > *").first().waitFor({ state: "attached", timeout: 15000 });
 
@@ -123,105 +106,56 @@ test.describe("MCTools Web Editor - Download and Export Tests @focused", () => {
   });
 
   test("should test download functionality from within editor context", async ({ page }) => {
-    // Create project and get into editor using correct workflow
-    const addOnStarterNewButton = page.getByRole("button", { name: "Create New" }).first();
+    const createNew = getTemplateCreateButton(page, "addonStarter");
+    await expect(createNew).toBeVisible({ timeout: 30000 });
+    await createNew.click();
 
-    if ((await addOnStarterNewButton.count()) > 0) {
-      console.log("Creating project to test download functionality");
-      await addOnStarterNewButton.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel("Title").fill("automated_test_proj");
+    await dialog.getByLabel("Creator Name").fill("automated_test_creator");
 
-      await page.getByLabel("Title").fill("automated_test_proj");
-      await page.getByLabel("Creator Name").fill("automated_test_creator");
+    // Folder Name sits under Advanced Options.
+    await dialog.getByText("Advanced Options").click();
+    await dialog.getByLabel("Folder Name").fill("automated_test_sn");
+    await dialog.getByLabel("Description").fill("automated_test_desc");
 
-      // Expand Advanced Options to access Folder Name and Description fields
-      const advancedToggle = page.getByText("Advanced Options");
-      if (await advancedToggle.isVisible({ timeout: 2000 })) {
-        await advancedToggle.click();
-        await page.waitForTimeout(300);
-      }
+    await preferBrowserStorageInProjectDialog(page);
+    await dialog.getByTestId("submit-button").click();
+    await expect(dialog).toBeHidden();
+    expect(await waitForEditorReady(page, 60000)).toBe(true);
+    expect(await selectEditMode(page)).toBe(true);
 
-      await page.getByLabel("Folder Name").fill("automated_test_sn");
-      await page.getByLabel("Description").fill("automated_test_desc");
+    const exportAddonButton = getDashboardAddonExportButton(page);
+    await expect(exportAddonButton).toBeVisible();
 
-      const okButton = await page.getByTestId("submit-button").first();
-      await preferBrowserStorageInProjectDialog(page);
-      await okButton.click();
-      expect(await waitForEditorReady(page, 60000)).toBe(true);
+    const downloadPromise = page.waitForEvent("download");
+    await exportAddonButton.click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe("automated_test_proj.mcaddon");
 
-      // Select Focused mode to dismiss welcome panel and hide Inspector
-      expect(await selectEditMode(page)).toBe(true);
+    // The add-on holds the built packs, each folder with its manifest at the top: one behavior
+    // pack and one resource pack. A zip of the raw project folder would have behavior_packs/,
+    // package.json and .ts sources instead.
+    const zip = await JSZip.loadAsync(await fs.readFile(await download.path()));
+    const entries = Object.keys(zip.files);
+    expect(entries).not.toContainEqual(expect.stringMatching(/(^|\/)(package\.json|behavior_packs\/)|\.ts$/));
 
-      await page.screenshot({ path: "debugoutput/screenshots/editor-download-context.png", fullPage: true });
+    const manifestPaths = entries.filter((entry) => /^[^/]+\/manifest\.json$/.test(entry));
+    const packModuleTypes: string[][] = [];
+    for (const manifestPath of manifestPaths) {
+      const manifest = JSON.parse(await zip.file(manifestPath)!.async("string"));
+      packModuleTypes.push(manifest.modules.map((module: { type: string }) => module.type).sort());
     }
-
-    // Look for actual export/download buttons in the editor
-    const exportZipButton = getDashboardAddonExportButton(page);
-    const exportFolderButton = getDashboardFolderExportButton(page);
-    const downloadFlatWorldButton = getDashboardFlatWorldButton(page);
-    const downloadProjectWorldButton = getDashboardProjectWorldButton(page);
-
-    await page.screenshot({ path: "debugoutput/screenshots/editor-export-buttons.png", fullPage: true });
-
-    if ((await exportZipButton.count()) > 0) {
-      console.log("Found 'Download & Install in Minecraft (.mcaddon)' button, testing download");
-      await expect(exportZipButton).toBeVisible();
-
-      try {
-        // Set up download monitoring BEFORE clicking the button
-        const downloadPromise = page.waitForEvent("download", { timeout: 30000 });
-        await exportZipButton.click();
-
-        // Wait for download to start
-        const download = await downloadPromise;
-        console.log(`Download started: ${download.suggestedFilename()}`);
-
-        // Validate the download
-        const downloadPath = `debugoutput/playwright-test-downloads/dl-export-${download.suggestedFilename()}`;
-        await fs.mkdir(path.dirname(downloadPath), { recursive: true });
-        await download.saveAs(downloadPath);
-
-        const stats = await fs.stat(downloadPath);
-        expect(stats.size).toBeGreaterThan(0);
-        console.log(`Downloaded file size: ${stats.size} bytes`);
-
-        // Verify it's a valid zip file
-        const buffer = await fs.readFile(downloadPath);
-        const zipSignature = buffer.slice(0, 4);
-        expect(zipSignature[0]).toBe(0x50);
-        expect(zipSignature[1]).toBe(0x4b);
-        console.log("Download is a valid ZIP file");
-      } catch (error) {
-        console.log("Download test failed or timed out:", error);
-        await page.screenshot({ path: "debugoutput/screenshots/download-failed.png", fullPage: true });
-      }
-    }
-
-    // Verify other download options are available
-    if ((await exportFolderButton.count()) > 0) {
-      console.log("Found 'Save project files to a folder' button");
-      await expect(exportFolderButton).toBeVisible();
-    }
-
-    if ((await downloadFlatWorldButton.count()) > 0) {
-      console.log("Found 'Download a flat test world' button");
-      await expect(downloadFlatWorldButton).toBeVisible();
-    }
-
-    if ((await downloadProjectWorldButton.count()) > 0) {
-      console.log("Found 'Download a regular project world' button");
-      await expect(downloadProjectWorldButton).toBeVisible();
-    }
-
-    // Count all download-related buttons found
-    const allDownloadButtons = page.locator("button").filter({ hasText: /download|export/i });
-    if ((await allDownloadButtons.count()) > 0) {
-      console.log(`Found ${await allDownloadButtons.count()} download-related buttons`);
-    }
+    expect(packModuleTypes.sort()).toEqual([["data", "script"], ["resources"]]);
 
     expect(consoleErrors.length).toBeLessThanOrEqual(0);
-    // Allow MUI focus trap warnings ("Body element does not contain trap zone element")
+    // Allow MUI focus trap warnings, and the script package check's warning on runners that
+    // can't reach registry.npmjs.org.
     const nonMuiWarnings3 = consoleWarnings.filter(
-      (w) => !w.error.includes("Body element does not contain trap zone element")
+      (w) =>
+        !w.error.includes("Body element does not contain trap zone element") &&
+        !w.error.includes("Latest script package checks are unavailable")
     );
     expect(nonMuiWarnings3.length).toBeLessThanOrEqual(0);
   });

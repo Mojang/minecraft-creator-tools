@@ -10,14 +10,13 @@
  * DEPLOYMENT MODES:
  * - retail:   Minecraft Bedrock GDK retail (%appdata%\Minecraft Bedrock\...\com.mojang)
  * - preview:  Minecraft Bedrock GDK Preview (%appdata%\Minecraft Bedrock Preview\...\com.mojang)
- * - mcuwp:    Legacy alias for retail (UWP-era naming, same path)
- * - mcpreview: Legacy alias for preview
  * - layout:   Flat pack layout to a custom folder (-o). Packs are placed directly as
  *             {name}_bp/ and {name}_rp/ without development_ wrappers. Suitable for
  *             dedicated servers, test automation, or custom deployment targets.
  * - server:   Dedicated server folder (set with --server-path)
  * - folder/output: Use the -o output folder (with development_* pack folders)
- * - Custom path: Any other existing directory is treated as a direct target
+ * - Custom path: Any other existing directory is treated as a direct target. Any other
+ *             value fails with an error that lists DEPLOY_TARGETS.
  *
  * ENVIRONMENT-BASED MODE:
  * - env:      Reads MINECRAFT_PRODUCT from the project's .env file to determine
@@ -46,8 +45,21 @@ import LocalTools from "../../../local/LocalTools";
 import NodeStorage from "../../../local/NodeStorage";
 import ProjectExporter, { FolderDeploy } from "../../../app/ProjectExporter";
 import { IWorldSettings } from "../../../minecraft/IWorldSettings";
+import Utilities from "../../../core/Utilities";
 import * as fs from "fs";
 import * as path from "path";
+
+/** The deploy targets that <mode> names, in the order errors list them. Any other <mode> must be an existing folder. */
+export const DEPLOY_TARGETS: readonly string[] = ["retail", "preview", "env", "layout", "server", "folder", "output"];
+
+/** Whether a path names an existing folder. As with fs.existsSync, a path that can't be checked counts as missing. */
+function isExistingFolder(folderPath: string): boolean {
+  try {
+    return fs.statSync(folderPath, { throwIfNoEntry: false })?.isDirectory() ?? false;
+  } catch {
+    return false;
+  }
+}
 
 export class DeployCommand extends CommandBase {
   readonly metadata: ICommandMetadata = {
@@ -78,7 +90,7 @@ export class DeployCommand extends CommandBase {
           "Deployment target: 'retail' (Minecraft GDK), 'preview' (Minecraft Preview GDK), " +
           "'env' (reads MINECRAFT_PRODUCT from .env), " +
           "'layout' (flat packs to -o folder), 'server' (dedicated server, use --server-path), " +
-          "'folder'/'output' (dev packs to -o folder), 'mcuwp'/'mcpreview' (legacy aliases), or a custom path.",
+          "'folder'/'output' (dev packs to -o folder), or a custom path.",
         required: true,
         contextField: "mode",
       },
@@ -133,7 +145,7 @@ export class DeployCommand extends CommandBase {
 
     if (!ns) {
       context.log.error(
-        `Could not determine target storage for deployment mode '${mode}'. Check the <mode> argument or the output path.`
+        `Could not determine target storage for deployment mode '${Utilities.escapeControlCharacters(mode)}'. Check the <mode> argument or the output path.`
       );
       context.setExitCode(ErrorCodes.INIT_ERROR);
       return;
@@ -190,7 +202,9 @@ export class DeployCommand extends CommandBase {
         }
       } else if (isLayoutMode) {
         if (!context.json) {
-          context.log.info(`Deploying layout for project '${project.name}' to '${ns.rootFolder.fullPath}'...`);
+          context.log.info(
+            `Deploying layout for project '${project.name}' to '${Utilities.escapeControlCharacters(ns.rootFolder.fullPath)}'...`
+          );
         }
 
         await ProjectExporter.deployProject(context.creatorTools, project, ns.rootFolder, FolderDeploy.noFolders);
@@ -213,7 +227,9 @@ export class DeployCommand extends CommandBase {
         }
       } else {
         if (!context.json) {
-          context.log.info(`Deploying project '${project.name}' to '${ns.rootFolder.fullPath}'...`);
+          context.log.info(
+            `Deploying project '${project.name}' to '${Utilities.escapeControlCharacters(ns.rootFolder.fullPath)}'...`
+          );
         }
 
         await LocalTools.deploy(context.creatorTools, project, ns, ns.rootFolder, project.name);
@@ -303,13 +319,11 @@ export class DeployCommand extends CommandBase {
 
     switch (mode) {
       case "retail":
-      case "mcuwp":
       case undefined:
       case "":
         return new NodeStorage(local.minecraftPath, "");
 
       case "preview":
-      case "mcpreview":
         return new NodeStorage(local.minecraftPreviewPath, "");
 
       case "layout":
@@ -337,15 +351,17 @@ export class DeployCommand extends CommandBase {
         return new NodeStorage(context.outputFolder, "");
 
       default:
-        // Treat as a custom folder path — validate it exists
-        if (!fs.existsSync(mode)) {
+        // Treat as a custom folder path, which must be an existing folder rather than a file
+        if (!isExistingFolder(mode)) {
           context.log.error(
-            `'${mode}' is not a recognized deploy target and does not exist as a folder path. ` +
-              `Valid targets: retail, preview, env, layout, server, output, folder`
+            `'${Utilities.escapeControlCharacters(mode)}' is not a recognized deploy target and does not exist as a folder path. ` +
+              `Valid targets: ${DEPLOY_TARGETS.join(", ")}, or the path of an existing folder.`
           );
           return undefined;
         }
-        context.log.warn(`'${mode}' is not a recognized deploy target. Treating as custom folder path.`);
+        context.log.warn(
+          `'${Utilities.escapeControlCharacters(mode)}' is not a recognized deploy target. Treating as custom folder path.`
+        );
         return new NodeStorage(mode, "");
     }
   }

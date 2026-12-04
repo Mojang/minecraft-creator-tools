@@ -8,6 +8,7 @@ import { createStubProject } from "../../../test/stubs/app/projects/StubProject"
 import { createStubProjectItem } from "../../../test/stubs/app/projects/StubProjectItem";
 import { createStubFile } from "../../../test/stubs/app/io/StubFile";
 import { ProjectItemType } from "../../../app/IProjectItemData";
+import { MarketplaceOfferType } from "../../packaging/MarketplaceOfferType";
 
 describe("CheckWorldIconsGenerator", () => {
   let generator: CheckWorldIconsGenerator;
@@ -86,6 +87,21 @@ describe("CheckWorldIconsGenerator", () => {
     expect(results.length).to.equal(0);
   });
 
+  it("uses a declared offer type over an education.json marker for the Education icon size", async () => {
+    const iconFile = createStubFile({ name: "world_icon.jpeg", content: minimalJfifJpeg(480, 270) });
+    const folder = createStubFolderWithFiles([iconFile]);
+    const manifest = createStubProjectItem({
+      itemType: ProjectItemType.worldTemplateManifestJson,
+      getFolder: () => folder,
+    });
+    const marker = createStubProjectItem({ itemType: ProjectItemType.educationJson });
+    generator.marketplaceOfferType = MarketplaceOfferType.world;
+
+    const results = await generator.generate(createStubProject([manifest, marker]));
+    const errors = results.filter((r) => r.generatorIndex === CheckWorldIconsGeneratorTest.IconNotValidSize);
+    expect(errors.length).to.equal(1);
+  });
+
   it("should flag a plain JFIF world icon whose frame size is not the Bedrock size", async () => {
     const iconFile = createStubFile({ name: "world_icon.jpeg", content: minimalJfifJpeg(801, 450) });
     const folder = createStubFolderWithFiles([iconFile]);
@@ -136,10 +152,46 @@ describe("CheckWorldIconsGenerator", () => {
 /** A minimal JFIF JPEG (SOI + APP0 + SOF0 + EOI) with no EXIF segment. */
 function minimalJfifJpeg(width: number, height: number): Uint8Array {
   return new Uint8Array([
-    0xff, 0xd8, // SOI
-    0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, // APP0 "JFIF"
-    0xff, 0xc0, 0x00, 0x11, 0x08, (height >> 8) & 0xff, height & 0xff, (width >> 8) & 0xff, width & 0xff, // SOF0
-    0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
-    0xff, 0xd9, // EOI
+    0xff,
+    0xd8, // SOI
+    0xff,
+    0xe0,
+    0x00,
+    0x10,
+    0x4a,
+    0x46,
+    0x49,
+    0x46,
+    0x00,
+    0x01,
+    0x01,
+    0x00,
+    0x00,
+    0x01,
+    0x00,
+    0x01,
+    0x00,
+    0x00, // APP0 "JFIF"
+    0xff,
+    0xc0,
+    0x00,
+    0x11,
+    0x08,
+    (height >> 8) & 0xff,
+    height & 0xff,
+    (width >> 8) & 0xff,
+    width & 0xff, // SOF0
+    0x03,
+    0x01,
+    0x11,
+    0x00,
+    0x02,
+    0x11,
+    0x01,
+    0x03,
+    0x11,
+    0x01,
+    0xff,
+    0xd9, // EOI
   ]);
 }

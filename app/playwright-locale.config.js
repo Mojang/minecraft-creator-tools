@@ -8,7 +8,7 @@ import { defineConfig, devices } from "@playwright/test";
  * all visible text for strings missing the markers.
  *
  * Prerequisites:
- *   node scripts/generate-pseudo-locale.mjs
+ *   npm run loc:pseudo   (CI fails if pseudo.json is stale, see docs/Localization.md)
  *
  * Usage:
  *   npx playwright test --config playwright-locale.config.js
@@ -27,7 +27,7 @@ export default defineConfig({
 
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
-  retries: 0,
+  retries: process.env.CI ? 2 : 0,
   workers: 1,
 
   reporter: [
@@ -37,6 +37,8 @@ export default defineConfig({
 
   use: {
     baseURL: "http://localhost:3000",
+    // A cold Vite compile on a clean CI runner can exceed the default navigation timeout.
+    navigationTimeout: 90000,
     trace: "on-first-retry",
     screenshot: "only-on-failure",
   },

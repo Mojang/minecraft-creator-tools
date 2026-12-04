@@ -47,6 +47,7 @@ import ClUtils, { TaskType } from "../cli/ClUtils";
 import { getAllCommands } from "../cli/commands/index";
 import { fixCommand } from "../cli/commands/project/FixCommand";
 import { CommandContextFactory, IRawOptions } from "../cli/core/CommandContextFactory";
+import { getCommandPath } from "../cli/core/CommandRegistry";
 import { DRY_RUN_READ_ONLY_REASON, formatDryRunNotSupportedError, isDryRunSupported } from "../cli/core/DryRunGuard";
 import { ICommand } from "../cli/core/ICommand";
 import { ICommandContext } from "../cli/core/ICommandContext";
@@ -108,8 +109,12 @@ const HONORED_RUNS: Record<string, IHonoredRun> = {
     printsInProject: "Dry run: would apply fix 'randomizealluids' to project: out",
   },
   setup: { args: ["setup"], prints: "Dry run: would set up project at: " },
-  exportaddon: { args: ["exportaddon"], prints: "Dry run: would export addon for project: project" },
-  rendervanilla: { args: ["rendervanilla", "block", "stone"], prints: "Dry run: would render stone to ./output" },
+  "export addon": { args: ["export", "addon"], prints: "Dry run: would export addon for project: project" },
+  "render vanilla": {
+    args: ["render", "vanilla", "block", "stone"],
+    prints: "Dry run: would render stone to ./output",
+  },
+  upgrade: { args: ["upgrade"], prints: "Dry run: would upgrade " },
 };
 
 /** Values for the command's required arguments that Commander accepts, so --dry-run is all that's left to reject. */
@@ -324,7 +329,7 @@ describe("cliDryRun", function () {
         rejected.map((command) => () => {
           const sandbox = createSandbox(tempRoot, "rejected-" + command.metadata.name);
           const args = [
-            command.metadata.name,
+            ...getCommandPath(command.metadata.name),
             ...getRequiredArgumentValues(command),
             "-i",
             sandbox.project,
@@ -396,11 +401,11 @@ describe("cliDryRun", function () {
 
     it("doesn't create an -o folder that doesn't exist", async () => {
       const sandbox = createSandbox(tempRoot, "honored-new-output-folder", dataFolderTemplate);
-      const args = ["exportaddon", "-i", sandbox.project, "-o", path.join(sandbox.root, "out"), "--dry-run"];
+      const args = ["export", "addon", "-i", sandbox.project, "-o", path.join(sandbox.root, "out"), "--dry-run"];
       const result = await runCli(sandbox, args);
 
       expect(result.exitCode, result.stderr).to.equal(0);
-      expect(result.stdout).to.include(HONORED_RUNS.exportaddon.prints);
+      expect(result.stdout).to.include(HONORED_RUNS["export addon"].prints);
       expect(result.changes).to.deep.equal([]);
     });
 
@@ -474,8 +479,8 @@ describe("cliDryRun", function () {
         args: (sandbox, file) => [...HONORED_RUNS.fix.args, "-o", path.join(file, "out")],
       },
       {
-        name: "exportaddon with -o a file",
-        args: (sandbox, file) => ["exportaddon", "-i", sandbox.project, "-o", file],
+        name: "export addon with -o a file",
+        args: (sandbox, file) => ["export", "addon", "-i", sandbox.project, "-o", file],
       },
     ];
 
@@ -633,8 +638,8 @@ describe("cliDryRun", function () {
       });
     }
 
-    for (const args of [["setup"], ["exportaddon"], ["validate"], ["info"], ["view"], ["edit"]]) {
-      const name = args[0];
+    for (const args of [["setup"], ["export", "addon"], ["validate"], ["info"], ["view"], ["edit"]]) {
+      const name = args.join(" ");
       const modes = isDryRunSupported(name) ? [false, true] : [false];
 
       for (const dryRun of modes) {
@@ -687,7 +692,8 @@ describe("cliDryRun", function () {
 
         for (const dryRun of [true, false]) {
           const result = await runCli(sandbox, [
-            "exportaddon",
+            "export",
+            "addon",
             "--if",
             packagePath,
             "-o",
@@ -723,14 +729,14 @@ describe("cliDryRun", function () {
       expect(result.changes, "envprefs.json must not be written").to.deep.equal([]);
     });
 
-    it("prints the same JSON as before with --json", async () => {
+    it("prints its dry-run JSON record with --json", async () => {
       const sandbox = createSandbox(tempRoot, "honored-json", dataFolderTemplate);
-      const result = await runCli(sandbox, ["exportaddon", "-i", sandbox.project, "--json", "--dry-run"]);
+      const result = await runCli(sandbox, ["export", "addon", "-i", sandbox.project, "--json", "--dry-run"]);
 
       expect(result.exitCode, result.stderr).to.equal(0);
       expect(JSON.parse(result.stdout)).to.deep.equal({
-        schemaVersion: "1.0.0",
-        command: "exportaddon",
+        schemaVersion: "2.0.0",
+        command: "export addon",
         project: "project",
         dryRun: true,
         success: true,
@@ -767,9 +773,9 @@ describe("cliDryRun", function () {
 
     // With --dry-run, -o stays the output folder, but it isn't created and nothing can be written through it.
     const cases: { name: string; taskType: TaskType; dryRun: boolean; outputFolderExists: boolean }[] = [
-      { name: "exportaddon with --dry-run", taskType: TaskType.exportAddon, dryRun: true, outputFolderExists: false },
+      { name: "export addon with --dry-run", taskType: TaskType.exportAddon, dryRun: true, outputFolderExists: false },
       {
-        name: "exportaddon with --dry-run and an -o that exists",
+        name: "export addon with --dry-run and an -o that exists",
         taskType: TaskType.exportAddon,
         dryRun: true,
         outputFolderExists: true,
@@ -781,7 +787,7 @@ describe("cliDryRun", function () {
         outputFolderExists: false,
       },
       {
-        name: "exportaddon without --dry-run",
+        name: "export addon without --dry-run",
         taskType: TaskType.exportAddon,
         dryRun: false,
         outputFolderExists: false,

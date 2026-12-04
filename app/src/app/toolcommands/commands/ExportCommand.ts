@@ -18,11 +18,10 @@ export class ExportCommand extends ToolCommandBase {
   readonly metadata: IToolCommandMetadata = {
     name: "export",
     description: "Show how to export the current project as a .mcaddon",
-    aliases: ["exportaddon"],
     category: "Project",
     requiresProject: true,
     isWriteCommand: false,
-    examples: ["/export", "/exportaddon"],
+    examples: ["/export"],
   };
 
   async execute(
@@ -42,7 +41,7 @@ export class ExportCommand extends ToolCommandBase {
       `select packs, choose an output folder, and produce .mcaddon / .mcpack files.`;
 
     context.output.info(message);
-    context.output.info("Tip: from the CLI you can also run `npx mct exportaddon -i <project-folder>`.");
+    context.output.info("Tip: from the CLI you can also run `npx mct export addon -i <project-folder>`.");
 
     return this.success("Displayed export instructions", {
       projectName: project.name,

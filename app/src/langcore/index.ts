@@ -75,3 +75,9 @@ export * from "./mcfunction";
 
 // Molang expression language core
 export * from "./molang";
+
+// Localization (.lang) language core
+export * from "./lang";
+
+// Project configuration (.mcattributes, .mcdefinitions, .mcignore, mc-disable)
+export * from "./project";

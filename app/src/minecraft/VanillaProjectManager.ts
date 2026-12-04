@@ -7,6 +7,7 @@ import EntityTypeResourceDefinition from "./EntityTypeResourceDefinition";
 import AttachableResourceDefinition from "./AttachableResourceDefinition";
 import ModelGeometryDefinition from "./ModelGeometryDefinition";
 import { IGeometry, IGeometryBone } from "./IModelGeometry";
+import { findGeometryInData, inheritLegacyGeometry } from "./LegacyGeometryInheritance";
 import Log from "../core/Log";
 import StorageUtilities from "../storage/StorageUtilities";
 import { applyGeometryTransforms } from "./VanillaGeometryTransforms";
@@ -481,33 +482,137 @@ export default class VanillaProjectManager {
     return modelData;
   }
 
-  private static async _loadVanillaGeometry(
+  /**
+   * Loads the vanilla geometry with exactly this identifier (e.g., "geometry.pig.v3"). A 1.8.0
+   * "geometry.child:geometry.parent" key is combined with its parent chain by the same rules as
+   * project geometry (LegacyGeometryInheritance.ts), including parents in other vanilla files.
+   * "neverRender" flags stay on the bones, because a project geometry that inherits this one can
+   * turn them off; callers that draw it directly apply them with applyLegacyBoneFields(). Unlike
+   * _loadVanillaGeometry(), which the viewers use, it never falls back to a geometry with a
+   * different identifier. Used when project content refers to vanilla geometry.
+   */
+  static async getVanillaGeometry(
     geometryId: string
   ): Promise<{ geometry: IGeometry; definition: ModelGeometryDefinition } | null> {
-    // Parse geometry ID to find the file
-    // Format is typically "geometry.mob_name" or "geometry.mob_name.variant"
+    return this._resolveExactVanillaGeometry(geometryId, [geometryId.toLowerCase()]);
+  }
+
+  /** A vanilla geometry with its parent chain combined in. `chain` lists the ids on the way here. */
+  private static async _resolveExactVanillaGeometry(
+    geometryId: string,
+    chain: string[],
+    near?: ModelGeometryDefinition
+  ): Promise<{ geometry: IGeometry; definition: ModelGeometryDefinition } | null> {
+    const found = await this._findExactVanillaGeometry(geometryId, near);
+    if (!found) {
+      return null;
+    }
+
+    const parentId = found.parentId;
+    if (!parentId) {
+      return { geometry: found.geometry, definition: found.definition };
+    }
+
+    const parent = chain.includes(parentId.toLowerCase())
+      ? null
+      : await this._resolveExactVanillaGeometry(parentId, [...chain, parentId.toLowerCase()], found.definition);
+
+    if (!parent) {
+      Log.debug(`Vanilla geometry ${geometryId} inherits from ${parentId}, which wasn't found or loops back to it.`);
+      return { geometry: found.geometry, definition: found.definition };
+    }
+
+    return { geometry: inheritLegacyGeometry(parent.geometry, found.geometry), definition: found.definition };
+  }
+
+  /**
+   * The vanilla file that defines exactly `geometryId`: `near` (the file a child came from) first,
+   * then files named after the identifier, then the few files in models/ and models/blocks/, then
+   * every file in models/entity/.
+   */
+  private static async _findExactVanillaGeometry(
+    geometryId: string,
+    near?: ModelGeometryDefinition
+  ): Promise<{ geometry: IGeometry; parentId?: string; definition: ModelGeometryDefinition } | null> {
+    const inFile = (definition: ModelGeometryDefinition | undefined) => {
+      const match = definition ? findGeometryInData(definition.data, geometryId) : undefined;
+      return match && definition ? { ...match, definition } : null;
+    };
+
+    const nearMatch = inFile(near);
+    if (nearMatch) {
+      return nearMatch;
+    }
+
+    for (const fileName of this._geometryFileNamesFor(geometryId)) {
+      const file = await Database.getPreviewVanillaFile(`/resource_pack/models/entity/${fileName}`);
+      const match = inFile(file ? await ModelGeometryDefinition.ensureOnFile(file) : undefined);
+      if (match) {
+        return match;
+      }
+    }
+
+    const vanillaFolder = await Database.getPreviewVanillaFolder();
+    for (const folderPath of [
+      "/resource_pack/models/",
+      "/resource_pack/models/blocks/",
+      "/resource_pack/models/entity/",
+    ]) {
+      const folder = await vanillaFolder?.getFolderFromRelativePath(folderPath);
+      if (!folder) {
+        continue;
+      }
+
+      await folder.load();
+      for (const fileName in folder.files) {
+        const file = fileName.endsWith(".json") ? folder.files[fileName] : undefined;
+        const match = inFile(file ? await ModelGeometryDefinition.ensureOnFile(file) : undefined);
+        if (match) {
+          return match;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * File names that likely hold a geometry, from its identifier: "geometry.tropicalfish_a" →
+   * tropicalfish_a.geo.json, tropicalfish.geo.json, and their .v2/.v3 versions, among others.
+   */
+  private static _geometryFileNamesFor(geometryId: string): string[] {
     const parts = geometryId.split(".");
-    if (parts.length < 2) return null;
+    if (parts.length < 2) {
+      return [];
+    }
 
     const baseName = parts[1]; // e.g., "pig" from "geometry.pig" or "tropicalfish_a" from "geometry.tropicalfish_a"
 
-    // Generate possible file names to try
     // Some entities use underscores in file names but not in geometry IDs, or vice versa
     const baseNameWithUnderscore = this._addUnderscoreBeforeLastPart(baseName);
     const baseNameWithoutSuffix = baseName.replace(/_[a-z]$/, ""); // Remove _a, _b suffixes
     const baseNameWithUnderscoreNoSuffix = this._addUnderscoreBeforeLastPart(baseNameWithoutSuffix);
 
-    const possibleBaseNames = [baseName, baseNameWithUnderscore, baseNameWithoutSuffix, baseNameWithUnderscoreNoSuffix];
-
-    // Remove duplicates
-    const uniqueBaseNames = [...new Set(possibleBaseNames)];
-
     const possibleFiles: string[] = [];
-    for (const name of uniqueBaseNames) {
+    for (const name of new Set([
+      baseName,
+      baseNameWithUnderscore,
+      baseNameWithoutSuffix,
+      baseNameWithUnderscoreNoSuffix,
+    ])) {
       possibleFiles.push(`${name}.geo.json`);
       possibleFiles.push(`${name}.v3.geo.json`);
       possibleFiles.push(`${name}.v2.geo.json`);
     }
+
+    return possibleFiles;
+  }
+
+  private static async _loadVanillaGeometry(
+    geometryId: string
+  ): Promise<{ geometry: IGeometry; definition: ModelGeometryDefinition } | null> {
+    const possibleFiles = this._geometryFileNamesFor(geometryId);
+    if (possibleFiles.length === 0) return null;
 
     // First pass: look for exact geometry ID match
     for (const fileName of possibleFiles) {

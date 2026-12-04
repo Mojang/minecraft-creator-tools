@@ -1,6 +1,6 @@
 import { Argument, Command, Option } from "commander";
 import { ICommand } from "./ICommand";
-import { CommandRegistry } from "./CommandRegistry";
+import { CommandRegistry, getCommandPath } from "./CommandRegistry";
 import { configureGlobalOptions } from "./GlobalOptions";
 import { formatCommandPath, resolveCommandPath } from "./CommandHelpWriter";
 
@@ -60,25 +60,15 @@ export function generateCliReference(commands: ICommand[]): string {
   for (const group of program.commands.filter((command) => command.commands.length > 0)) {
     lines.push(`- \`${group.name()}\`: ${group.commands.map((command) => `\`${command.name()}\``).join(", ")}.`);
   }
-  lines.push(
-    "",
-    "Existing flat commands and their aliases remain supported; each task command lists them below.",
-    "",
-    "## Commands"
-  );
+  lines.push("", "## Commands");
 
   for (const category of registry.getCategories()) {
     lines.push("", `### ${category}`);
 
     for (const command of registry.getByCategory(category)) {
-      const commanderCommand = resolveCommandPath(program, [
-        ...(command.metadata.route ?? [command.metadata.name]),
-      ]).command;
+      const commanderCommand = resolveCommandPath(program, getCommandPath(command.metadata.name)).command;
       if (commanderCommand) {
-        const compatibility = command.metadata.route
-          ? [command.metadata.name, ...(command.metadata.aliases ?? [])]
-          : [];
-        lines.push("", ...formatCommand(program, commanderCommand, compatibility));
+        lines.push("", ...formatCommand(program, commanderCommand));
       }
     }
   }
@@ -86,7 +76,7 @@ export function generateCliReference(commands: ICommand[]): string {
   return lines.join("\n") + "\n";
 }
 
-function formatCommand(root: Command, command: Command, compatibility: string[]): string[] {
+function formatCommand(root: Command, command: Command): string[] {
   const commandPath = formatCommandPath(root, command).slice(root.name().length + 1);
   const usage = [commandPath, ...command.registeredArguments.map(formatArgumentName)].join(" ");
   const aliases = command.aliases();
@@ -94,12 +84,6 @@ function formatCommand(root: Command, command: Command, compatibility: string[])
 
   if (aliases.length > 0) {
     lines.push(`Aliases: ${aliases.map((alias) => `\`${alias}\``).join(", ")}`, "");
-  }
-  if (compatibility.length > 0) {
-    lines.push(
-      `Compatibility commands: ${compatibility.map((name) => `\`${name}\``).join(", ")}. Same arguments, flags, results, and exit codes.`,
-      ""
-    );
   }
 
   lines.push(oneLine(command.description()));

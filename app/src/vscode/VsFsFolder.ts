@@ -257,6 +257,7 @@ export default class VsFsFolder extends FolderBase implements IFolder {
 
     //Log.debug("Reading details on folder '" + this.fullPath + "' " + this.uri.toString());
     let results: [string, vscode.FileType][] = [];
+    let listingFailed = false;
 
     // this command seems to fail when passed the path to the root of the
     // extension URI. In this case, assume most operations are "ensured" so will
@@ -264,6 +265,9 @@ export default class VsFsFolder extends FolderBase implements IFolder {
     try {
       results = await vscode.workspace.fs.readDirectory(this.uri);
     } catch (e: any) {
+      // A folder that doesn't exist yet isn't a failed listing; callers such as
+      // EngineVersionCommandGuard treat any other failure as possibly missing content.
+      listingFailed = e?.code !== "FileNotFound";
       Log.debug(
         "Could not read details on folder '" +
           this.fullPath +
@@ -277,23 +281,27 @@ export default class VsFsFolder extends FolderBase implements IFolder {
 
     if (results) {
       for (const [name, type] of results) {
-        const canonName = StorageUtilities.canonicalizeName(name);
-        // Log.debug("Considering VSFS file: " + name + "|" + canonName);
-
-        if (type === vscode.FileType.File) {
-          const file = this.ensureFile(canonName);
+        // Pass the real name: ensureFile/ensureFolder canonicalize only the map key, and the name
+        // builds the URI, so a canonical alias (such as "__constructor") would point at a missing path.
+        // FileType is a bit mask: a link is File | SymbolicLink or Directory | SymbolicLink.
+        if (type & vscode.FileType.File) {
+          const file = this.ensureFile(name);
 
           const stat = await vscode.workspace.fs.stat(file.uri);
 
           if (stat.mtime) {
             file.modifiedAtLoad = new Date(stat.mtime);
           }
-        } else if (type === vscode.FileType.Directory) {
-          this.ensureFolder(canonName);
+        } else if (type & vscode.FileType.Directory) {
+          this.ensureFolder(name);
+        } else {
+          // An unknown entry or a link that doesn't resolve may hide content.
+          listingFailed = true;
         }
       }
     }
 
+    this.loadFailed = listingFailed;
     this.updateLastLoadedOrSaved();
 
     // Log.debug("Completed load of folder '" + this.fullPath + "'");

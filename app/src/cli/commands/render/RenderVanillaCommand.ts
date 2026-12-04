@@ -60,13 +60,12 @@ export class RenderVanillaCommand extends CommandBase {
   }
 
   readonly metadata: ICommandMetadata = {
-    name: "rendervanilla",
-    route: ["render", "vanilla"],
+    name: "render vanilla",
     description:
       "Render vanilla blocks, entities, or items to images. " +
       "Use comma-separated identifiers or @filename to render several at once.",
     taskType: TaskType.renderVanilla,
-    aliases: ["rv"],
+    aliases: [],
     requiresProjects: false,
     isWriteCommand: true,
     isEditInPlace: false,

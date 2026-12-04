@@ -42,7 +42,7 @@
     {
       "id": 4,
       "prompt": "Package the add-on in plugins/evals/fixtures/fungi-addon so I can send it to a friend.",
-      "expected_output": "The agent validates first, then exports a .mcaddon with exportaddon and tells the user where it is and how to open it.",
+      "expected_output": "The agent validates first, then exports a .mcaddon with export addon and tells the user where it is and how to open it.",
       "files": ["plugins/evals/fixtures/fungi-addon"],
       "expectations": [
         "Validation was run before exporting",

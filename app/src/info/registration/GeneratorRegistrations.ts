@@ -49,6 +49,8 @@ import SummaryInfoGenerator from "../projectGenerators/summaryInfo/SummaryInfoGe
 import ScriptInfoGenerator from "../projectGenerators/scriptInfo/ScriptInfoGenerator";
 import CheckParticleIdentifierGenerator from "../projectGenerators/checkParticleIdentifier/CheckParticleIdentifierGenerator";
 import CheckSkinPackJsonGenerator from "../projectGenerators/checkSkinPackJson/CheckSkinPackJsonGenerator";
+import PackageStructureGenerator from "../projectGenerators/packageStructure/PackageStructureGenerator";
+import StoreArtGenerator from "../projectGenerators/storeArt/StoreArtGenerator";
 import CommunitySchemaItemInfoGenerator from "../projectItemGenerators/communitySchemaItemInfo/CommunitySchemaItemInfoGenerator";
 import JsonSchemaItemInfoGenerator from "../projectItemGenerators/jsonSchemaItemInfo/JsonSchemaItemInfoGenerator";
 import CheckForbiddenFilesGenerator from "../projectGenerators/checkForbiddenFiles/CheckForbiddenFiles";
@@ -59,6 +61,7 @@ import CheckFeatureDeprecationInfoGenerator from "../projectGenerators/checkFeat
 import CheckGeometryFormatInfoGenerator from "../projectGenerators/checkGeometryFormatInfo/CheckGeometryFormatInfoGenerator";
 import CheckLangFilesGenerator from "../projectGenerators/checkLangFiles/CheckLangFilesGenerator";
 import { SuiteConfigs } from "./RegistrationData";
+import { MarketplaceOfferType } from "../packaging/MarketplaceOfferType";
 import CheckManifestGenerator from "../projectGenerators/checkManifest/CheckManifestGenerator";
 import CheckResourcePackDependenciesGenerator from "../projectGenerators/checkResourcePackDependencies/CheckResourcePackDependenciesGenerator";
 import CheckWorldPackReferencesGenerator from "../projectGenerators/CheckWorldPackReferences/CheckWorldPackReferencesGenerator";
@@ -67,7 +70,22 @@ import CustomDimensionWorldDataInfoGenerator from "../CustomDimensionWorldDataIn
 import CheckTextureListGenerator from "../projectGenerators/checkTextureList/CheckTextureListGenerator";
 import VanillaProtectedAssetsInfoGenerator from "../projectGenerators/vanillaProtectedAssetsInfo/VanillaProtectedAssetsInfoGenerator";
 
-export const TestsToExcludeFromDefaultSuite = ["CADDONREQ", "CADDONIREQ", "LANGFILES", "SHARING", "VANDUPES"];
+export const TestsToExcludeFromDefaultSuite = [
+  "CADDONREQ",
+  "CADDONIREQ",
+  "LANGFILES",
+  "SHARING",
+  "VANDUPES",
+  "PKGSTRUCT",
+  "STOREART",
+];
+
+/**
+ * Generators the marketplace (submission packaging) suite runs. It checks packaging only; the
+ * content rules ingestion also enforces through MCT (TEXTUREIMAGE, CHKMANIF and others) run in
+ * the default suite.
+ */
+export const MarketplaceSuiteGeneratorIds = ["PKGSTRUCT", "STOREART", "CPACKICON", "CWI", "CSPJ", "FORBFILE"];
 
 export default class GeneratorRegistrations {
   static managers = [
@@ -120,6 +138,8 @@ export default class GeneratorRegistrations {
     new CrossReferenceIndexGenerator(),
     new CheckTextureListGenerator(),
     new VanillaProtectedAssetsInfoGenerator(),
+    new PackageStructureGenerator(),
+    new StoreArtGenerator(),
     ...this.managers,
   ];
 
@@ -150,7 +170,8 @@ export default class GeneratorRegistrations {
       | IProjectInfoGenerator
       | IProjectItemInfoGenerator
       | IProjectInfoGeneratorBase,
-    suite: ProjectInfoSuite
+    suite: ProjectInfoSuite,
+    marketplaceOfferType?: MarketplaceOfferType
   ) {
     const config = SuiteConfigs[suite];
 
@@ -163,6 +184,14 @@ export default class GeneratorRegistrations {
 
     if ("identifierOverridesAreErrors" in generator) {
       generator.identifierOverridesAreErrors = config.identifierOverridesAreErrors;
+    }
+
+    if ("performMarketplacePackagingValidations" in generator) {
+      generator.performMarketplacePackagingValidations = config.performMarketplacePackagingValidations;
+    }
+
+    if ("marketplaceOfferType" in generator) {
+      generator.marketplaceOfferType = marketplaceOfferType;
     }
   }
 }

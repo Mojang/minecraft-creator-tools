@@ -527,6 +527,7 @@ export class CommandContextFactory {
       // Input/Output
       inputFolder,
       inputFolderSpecified: options.inputFolder !== undefined,
+      inputFile: hasInputFileOption(options.inputFile) ? String(options.inputFile) : undefined,
       inputFolderAutoDiscovered,
       outputFolder,
       outputFile: options.outputFile,
@@ -1071,7 +1072,7 @@ export class CommandContextFactory {
    */
   private static parseValidationOptions(options: IRawOptions): IValidationOptions {
     // Pass suite as string - TaskWorker will convert to ProjectInfoSuite
-    const validSuites = ["all", "default", "addon", "currentplatform", "main"];
+    const validSuites = ["all", "default", "addon", "currentplatform", "main", "marketplace"];
     const rawSuite = options.suite || "main";
     if (rawSuite && !validSuites.includes(rawSuite)) {
       Log.message(

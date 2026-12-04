@@ -477,7 +477,7 @@ export default function CommandBar({ onSearchQueryChange, onSetProject, onProjec
             inputRef={commandInputRef}
             inputProps={{
               ...params.inputProps,
-              "aria-label": "search and command bar",
+              "aria-label": intl.formatMessage({ id: "home.command_bar.aria_label" }),
             }}
             onKeyDown={handleInputKeyDown}
           />

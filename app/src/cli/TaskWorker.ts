@@ -15,12 +15,12 @@ import CreatorTools from "../app/CreatorTools";
 import NodeFile from "../local/NodeFile";
 import StorageUtilities from "../storage/StorageUtilities";
 import NodeStorage from "../local/NodeStorage";
-import IProjectInfoData, { ProjectInfoSuite } from "../info/IProjectInfoData";
+import { ProjectInfoSuite } from "../info/IProjectInfoData";
 import Project from "../app/Project";
-import IProjectMetaState from "../info/IProjectMetaState";
 import { parentPort, isMainThread } from "worker_threads";
 import CreatorToolsHost, { HostType } from "../app/CreatorToolsHost";
 import ProjectInfoSet, { ResourceConsumptionConstraint } from "../info/ProjectInfoSet";
+import { parseMarketplaceOfferType } from "../info/packaging/MarketplaceOfferType";
 import { InfoItemType } from "../info/IInfoItemData";
 import LocalEnvironment from "../local/LocalEnvironment";
 import ProjectUtilities from "../app/ProjectUtilities";
@@ -28,6 +28,8 @@ import ZipStorage from "../storage/ZipStorage";
 import ImageCodecNode from "../local/ImageCodecNode";
 import ProfilerWrapper from "./ProfilerWrapper";
 import { ProjectItemType } from "../app/IProjectItemData";
+import ValidationTaskResult from "./commands/validate/ValidationTaskResult";
+import { asReusableSavedReport, canUseSavedReport } from "./commands/validate/SavedReport";
 import { TaskWorkerResult } from "./core/TaskWorkerResult";
 
 let creatorTools: CreatorTools | undefined;
@@ -35,7 +37,7 @@ let localEnv: LocalEnvironment | undefined;
 let outputStorage: NodeStorage | undefined;
 let outputStoragePath: string | undefined;
 
-export async function executeTask(task: ITask): Promise<IProjectMetaState[]> {
+export async function executeTask(task: ITask): Promise<ValidationTaskResult[]> {
   if (!task.project) {
     throw new Error("Could not find an associated project for the associated task.");
   }
@@ -85,7 +87,9 @@ export async function executeTask(task: ITask): Promise<IProjectMetaState[]> {
         task.arguments["outputMci"] === true,
         task.arguments["outputType"] as number | undefined,
         task.displayInfo,
-        task.force
+        task.force,
+        task.arguments["displayValidationDetails"] !== false,
+        task.arguments["offerType"] as string | undefined
       );
     default:
       throw new Error("Unsupported worker task.");
@@ -121,7 +125,7 @@ if (!isMainThread) {
  * runs on a worker_thread, so a profile taken on the main thread would
  * miss the actual work.
  */
-async function runTaskWithOptionalProfile(task: ITask): Promise<IProjectMetaState[]> {
+async function runTaskWithOptionalProfile(task: ITask): Promise<ValidationTaskResult[]> {
   const mode = task.profileMode;
   if (!mode) {
     return await executeTask(task);
@@ -138,7 +142,7 @@ async function runTaskWithOptionalProfile(task: ITask): Promise<IProjectMetaStat
   // it goes to stderr, so stdout holds only the JSON document the main process writes.
   const report = task.logToStdError ? console.error : console.log;
 
-  let result: IProjectMetaState[] | undefined;
+  let result: ValidationTaskResult[] | undefined;
   if (mode === "cpu") {
     await ProfilerWrapper.generateCpuTrace(
       traceBase,
@@ -186,8 +190,10 @@ async function validate(
   outputMci?: boolean,
   outputType?: OutputType,
   displayInfo?: boolean,
-  force?: boolean
-): Promise<IProjectMetaState[]> {
+  force?: boolean,
+  displayValidationDetails = true,
+  offerType?: string
+): Promise<ValidationTaskResult[]> {
   const project = ClUtils.createProject(creatorTools, projectStart);
 
   project.readOnlySafety = true;
@@ -202,12 +208,15 @@ async function validate(
 
       const jsonFileExists = await jsonFile.exists();
 
-      if (jsonFileExists && !force && !displayInfo) {
+      if (jsonFileExists && !force && !displayInfo && canUseSavedReport(suite)) {
         if (!jsonFile.isContentLoaded) {
           await jsonFile.loadContent(false);
         }
 
-        const projectInfoData = StorageUtilities.getJsonObject(jsonFile) as IProjectInfoData | undefined;
+        const projectInfoData = asReusableSavedReport(
+          StorageUtilities.getJsonObject(jsonFile),
+          ProjectInfoSet.getSuiteFromString(suite ?? "default")
+        );
 
         if (projectInfoData !== undefined) {
           return [
@@ -218,13 +227,24 @@ async function validate(
               projectTitle: project.title,
               infoSetData: projectInfoData,
               suite: undefined,
+              ...(!displayValidationDetails ? { writtenArtifacts: [] } : {}),
             },
           ];
         }
       }
     }
 
-    return await validateProject(project, outputStorage, jsonFile, suite, exclusionList, outputMci, outputType);
+    return await validateProject(
+      project,
+      outputStorage,
+      jsonFile,
+      suite,
+      exclusionList,
+      outputMci,
+      outputType,
+      displayValidationDetails,
+      offerType
+    );
   } finally {
     project.dispose();
   }
@@ -237,8 +257,10 @@ async function validateProject(
   suite?: string,
   exclusionList?: string,
   outputMci?: boolean,
-  outputType?: OutputType
-): Promise<IProjectMetaState[]> {
+  outputType?: OutputType,
+  displayValidationDetails = true,
+  offerType?: string
+): Promise<ValidationTaskResult[]> {
   Log.verbose("Validating '" + project.name + "'" + (suite ? " with suite '" + suite + "'" : "") + ".");
 
   await project.inferProjectItemsFromFiles();
@@ -264,28 +286,30 @@ async function validateProject(
       undefined,
       true
     );
+    pis.marketplaceOfferType = parseMarketplaceOfferType(offerType);
   }
 
   await pis.generateForProject();
 
   const pisData = pis.getDataObject();
 
-  const resultStates: IProjectMetaState[] = [];
+  const resultStates: ValidationTaskResult[] = [];
 
-  const projectSet = {
+  const projectSet: ValidationTaskResult = {
     projectContainerName: project.containerName,
     projectPath: project.projectFolder?.storageRelativePath,
     projectName: project.name,
     projectTitle: project.title,
     infoSetData: pisData,
     suite: suiteInst,
+    ...(!displayValidationDetails ? { writtenArtifacts: [] } : {}),
   };
 
   resultStates.push(projectSet);
 
   pis.disconnectFromProject();
 
-  if (localEnv?.displayInfo || localEnv?.displayVerbose) {
+  if (displayValidationDetails && (localEnv?.displayInfo || localEnv?.displayVerbose)) {
     let lastMessage: string | undefined;
 
     for (let k = 0; k < pis.items.length; k++) {
@@ -334,13 +358,14 @@ async function validateProject(
 
       await pis.generateForProject();
 
-      const projectSet = {
+      const projectSet: ValidationTaskResult = {
         projectContainerName: project.containerName,
         projectPath: project.projectFolder?.storageRelativePath,
         projectName: project.name,
         projectTitle: project.title,
         infoSetData: pis.getDataObject(),
         suite: ProjectInfoSuite.cooperativeAddOn,
+        ...(!displayValidationDetails ? { writtenArtifacts: [] } : {}),
       };
 
       resultStates.push(projectSet);
@@ -353,13 +378,14 @@ async function validateProject(
 
     await pis.generateForProject();
 
-    const projectSet = {
+    const projectSet: ValidationTaskResult = {
       projectContainerName: project.containerName,
       projectPath: project.projectFolder?.storageRelativePath,
       projectName: project.name,
       projectTitle: project.title,
       infoSetData: pis.getDataObject(),
       suite: ProjectInfoSuite.sharing,
+      ...(!displayValidationDetails ? { writtenArtifacts: [] } : {}),
     };
 
     resultStates.push(projectSet);
@@ -382,13 +408,14 @@ async function validateProject(
 
       await pis.generateForProject();
 
-      const projectSet = {
+      const projectSet: ValidationTaskResult = {
         projectContainerName: project.containerName,
         projectPath: project.projectFolder?.storageRelativePath,
         projectName: project.name,
         projectTitle: project.title,
         infoSetData: pis.getDataObject(),
         suite: ProjectInfoSuite.currentPlatformVersions,
+        ...(!displayValidationDetails ? { writtenArtifacts: [] } : {}),
       };
 
       resultStates.push(projectSet);
@@ -468,7 +495,7 @@ function releaseHeavyItemManagers(project: Project) {
 }
 
 async function outputResults(
-  projectSet: IProjectMetaState,
+  projectSet: ValidationTaskResult,
   pis: ProjectInfoSet,
   fileNameModifier: string,
   outputStorage: NodeStorage | undefined,
@@ -489,6 +516,7 @@ async function outputResults(
       reportHtmlFile.setContent(reportContent);
 
       await reportHtmlFile.saveContent();
+      projectSet.writtenArtifacts?.push(reportHtmlFile.fullPath);
     }
 
     if (outputMci) {
@@ -516,12 +544,14 @@ async function outputResults(
       }
 
       await mciContentFile.saveContent();
+      projectSet.writtenArtifacts?.push(mciContentFile.fullPath);
 
       const hashCatalogContent = pis.getHashCatalogJson();
 
       mchContentFile.setContent(hashCatalogContent);
 
       await mchContentFile.saveContent();
+      projectSet.writtenArtifacts?.push(mchContentFile.fullPath);
 
       const mciContentFileZip = indexFolder.ensureFile(
         StorageUtilities.ensureFileNameIsSafe(StorageUtilities.getBaseFromName(projectSet.projectContainerName)) +
@@ -547,6 +577,7 @@ async function outputResults(
       mciContentFileZip.setContent(contentBytes);
 
       await mciContentFileZip.saveContent();
+      projectSet.writtenArtifacts?.push(mciContentFileZip.fullPath);
     }
 
     if (outputType !== OutputType.noReports) {
@@ -563,6 +594,7 @@ async function outputResults(
       csvFile.setContent(csvContent);
 
       await csvFile.saveContent();
+      projectSet.writtenArtifacts?.push(csvFile.fullPath);
     }
 
     if (mcrJsonFile) {
@@ -575,6 +607,7 @@ async function outputResults(
       mcrJsonFile.setContent(mcrContent);
 
       await mcrJsonFile.saveContent();
+      projectSet.writtenArtifacts?.push(mcrJsonFile.fullPath);
     }
   }
 }

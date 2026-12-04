@@ -1,0 +1,18 @@
+[
+  { "query": "make a healing pad block that heals players standing on it", "should_trigger": true },
+  { "query": "I want a sword that sets mobs on fire when it hits them", "should_trigger": true },
+  { "query": "make my stew give night vision when you eat it", "should_trigger": true },
+  { "query": "make my lamp block turn on and off when I click it", "should_trigger": true },
+  { "query": "a pickaxe that mines a 3x3 area in my bedrock add-on", "should_trigger": true },
+  { "query": "make my wand teleport the player to where they're looking", "should_trigger": true },
+  { "query": "run some code every time a player places my custom block", "should_trigger": true },
+  { "query": "use the Script API to make my staff shoot fireballs", "should_trigger": true },
+  { "query": "make my glowing block a bit brighter", "should_trigger": false },
+  { "query": "give my ruby sword 9 attack damage", "should_trigger": false },
+  { "query": "make a goblin that attacks villagers at night", "should_trigger": false },
+  { "query": "write a Spigot plugin that gives players diamonds on join", "should_trigger": false },
+  { "query": "write a Python script that renames my texture files", "should_trigger": false },
+  { "query": "make my mob's legs move when it walks", "should_trigger": false },
+  { "query": "why won't my add-on load in Minecraft?", "should_trigger": false },
+  { "query": "make a command block that gives everyone a cake", "should_trigger": false }
+]

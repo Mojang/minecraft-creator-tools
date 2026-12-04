@@ -144,6 +144,17 @@ const IgnoreFolders = [
   "metadata",
 ];
 
+/** Behavior pack folders whose files can hold commands; see isIgnorableChildFolder. */
+export const CommandContentFolders: ReadonlySet<string> = new Set([
+  "functions",
+  "entities",
+  "items",
+  "blocks",
+  "animations",
+  "animation_controllers",
+  "dialogue",
+]);
+
 const _minecraftProjectFolderNames = [
   "behavior_packs",
   "resource_packs",
@@ -223,6 +234,37 @@ export default class StorageUtilities {
       (folderNameLower.startsWith(".") && folderNameLower !== ".mcp" && folderNameLower !== ".vscode") ||
       IgnoreFolders.includes(folderNameLower)
     );
+  }
+
+  /**
+   * Whether listings, copies (syncFolderTo) and project inference (FolderBase.canIgnore) should
+   * leave out this child folder. Inside a behavior pack's command content folders (functions/,
+   * entities/, animations/, ...), and for subpacks/<name>/, only dot folders, node_modules and
+   * __MACOSX are left out: Minecraft loads functions/test/ and the like, and
+   * EngineVersionCommandGuard must see the commands in them.
+   */
+  public static isIgnorableChildFolder(parentFolder: IFolder, folderName: string) {
+    if (!StorageUtilities.isIgnorableFolder(folderName)) {
+      return false;
+    }
+
+    const folderNameLower = folderName.toLowerCase();
+
+    if (folderNameLower.startsWith(".") || folderNameLower === "node_modules" || folderNameLower === "__macosx") {
+      return true;
+    }
+
+    if (parentFolder.name.toLowerCase() === "subpacks") {
+      return false;
+    }
+
+    for (let ancestor: IFolder | null = parentFolder; ancestor; ancestor = ancestor.parentFolder) {
+      if (CommandContentFolders.has(ancestor.name.toLowerCase())) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   public static getSerializationOfChangeList(versionContentList: IVersionContent[]) {
@@ -715,11 +757,13 @@ export default class StorageUtilities {
 
   public static getAvailableFolderName(folder: IFolder) {
     // if we're inside of an MCPack or zip, the folder is "/" but the name of the mcpack file potentially
-    // provides hints, so scoop out the name of the parent zip
+    // provides hints, so scoop out the name of the parent zip. For an archive inside another archive the
+    // extended path holds the whole chain ("/outer.mcaddon#/inner.mcpack#/"), so the innermost archive is
+    // the one before the last "#".
     let basePathName = StorageUtilities.canonicalizeName(folder.name);
 
     if ((basePathName === "/" || basePathName === "") && folder.extendedPath.length > 1) {
-      let hashIndex = folder.extendedPath.indexOf("#");
+      let hashIndex = folder.extendedPath.lastIndexOf("#");
 
       if (hashIndex > 0) {
         basePathName = folder.extendedPath.substring(0, hashIndex);
@@ -768,11 +812,51 @@ export default class StorageUtilities {
 
     if (!hadCachedStorage) {
       file.fileContainerStorage = zipStorage;
-      file.fileContainerStorage.storagePath = file.storageRelativePath + "#";
+      file.fileContainerStorage.storagePath = StorageUtilities.getContainerStoragePath(file);
     }
 
     file.errorStateMessage = undefined;
     return zipStorage.rootFolder;
+  }
+
+  /**
+   * The storage path to give the storage that holds a container file's contents (.zip, .mcpack,
+   * .mcaddon, ...): the path of the storage that holds the file, plus the file's path in that
+   * storage, plus "#". For an archive inside another archive this keeps the whole chain
+   * ("/outer.mcaddon#/inner.mcpack#"), so folders inside it get extended paths that match the
+   * project paths inference gives their items. Built from storage-relative paths, not from the
+   * file's extendedPath: files on disk report absolute OS paths there.
+   */
+  public static getContainerStoragePath(file: IFile) {
+    return (file.parentFolder.storage.storagePath ?? "") + file.storageRelativePath + "#";
+  }
+
+  /**
+   * Splits a project path at the archives (.zip, .mcpack, .mcaddon, ...) that hold it. Items inside
+   * an archive have paths like "/demo.mcaddon#/demo_bp.mcpack#/manifest.json", which splits into
+   * ["/demo.mcaddon", "/demo_bp.mcpack", "/manifest.json"]: the first part is relative to the
+   * project, and each later part to the archive before it. A "#" that doesn't follow an archive
+   * name is part of a folder or file name, so a path outside any archive comes back as one part.
+   */
+  public static getContainerPathParts(path: string): string[] {
+    const parts: string[] = [];
+    let partStart = 0;
+    let boundary = path.indexOf("#/");
+
+    while (boundary >= 0) {
+      const candidate = path.substring(partStart, boundary);
+
+      if (StorageUtilities.isContainerFile(candidate)) {
+        parts.push(candidate);
+        partStart = boundary + 1;
+      }
+
+      boundary = path.indexOf("#/", boundary + 2);
+    }
+
+    parts.push(path.substring(partStart));
+
+    return parts;
   }
 
   public static getContaineredFileLeafPath(path: string | null | undefined) {
@@ -2195,6 +2279,44 @@ export default class StorageUtilities {
     return result;
   }
 
+  /**
+   * Recursively adds the keys from `additions` that `base` doesn't have yet. Where both
+   * have a key, `base` wins (nested plain objects are merged the same way), and `base`'s
+   * key order is kept, except where `shouldReplace` returns true for a key's path from the
+   * root, which takes `additions`' value. Not suitable for Date, RegExp, class instances, etc.
+   */
+  static addMissingJsonValues(base: any, additions: any, shouldReplace?: (path: string[]) => boolean): any {
+    return StorageUtilities._addMissingJsonValuesAt(base, additions, shouldReplace, []);
+  }
+
+  private static _addMissingJsonValuesAt(
+    base: any,
+    additions: any,
+    shouldReplace: ((path: string[]) => boolean) | undefined,
+    path: string[]
+  ): any {
+    const result = { ...base };
+
+    for (const key of Object.keys(additions)) {
+      const keyPath = [...path, key];
+
+      if (!Object.prototype.hasOwnProperty.call(result, key) || shouldReplace?.(keyPath)) {
+        result[key] = additions[key];
+      } else if (
+        typeof result[key] === "object" &&
+        result[key] !== null &&
+        !Array.isArray(result[key]) &&
+        typeof additions[key] === "object" &&
+        additions[key] !== null &&
+        !Array.isArray(additions[key])
+      ) {
+        result[key] = StorageUtilities._addMissingJsonValuesAt(result[key], additions[key], shouldReplace, keyPath);
+      }
+    }
+
+    return result;
+  }
+
   static async ensureFilesFromJson(
     storage: IStorage,
     json: string | { [name: string]: object | string }
@@ -2337,10 +2459,13 @@ export default class StorageUtilities {
 
     // includeIgnorableFolders is for verbatim copies (e.g., extracting a Bedrock Dedicated Server zip),
     // where folders like __brarchive hold runtime data the server cannot start without.
-    const isSkippableFolder = (folderName: string) =>
-      !includeIgnorableFolders && StorageUtilities.isIgnorableFolder(folderName);
+    const isSkippableFolder = (parentFolder: IFolder | null, folderName: string) =>
+      !includeIgnorableFolders &&
+      (parentFolder
+        ? StorageUtilities.isIgnorableChildFolder(parentFolder, folderName)
+        : StorageUtilities.isIgnorableFolder(folderName));
 
-    if (isSkippableFolder(source.name)) {
+    if (isSkippableFolder(source.parentFolder, source.name)) {
       return 0;
     }
 
@@ -2378,7 +2503,7 @@ export default class StorageUtilities {
 
     if (!skipFilesAtRoot) {
       for (const targetFolderName in target.folders) {
-        if (target.folders[targetFolderName] !== undefined && !isSkippableFolder(targetFolderName)) {
+        if (target.folders[targetFolderName] !== undefined && !isSkippableFolder(target, targetFolderName)) {
           targetFolders[targetFolderName] = true;
         }
       }
@@ -2448,7 +2573,7 @@ export default class StorageUtilities {
     }
 
     for (const sourceFolderName in source.folders) {
-      if (!isSkippableFolder(sourceFolderName)) {
+      if (!isSkippableFolder(source, sourceFolderName)) {
         const sourceChildFolder = source.folders[sourceFolderName];
         let process = true;
 

@@ -1,0 +1,25 @@
+[
+  { "query": "add floating heart particles around my pet fox when it's happy", "should_trigger": true },
+  { "query": "make my lava lamp block bubble with orange particles every few seconds", "should_trigger": true },
+  { "query": "give my ice staff a frosty particle burst when I use it", "should_trigger": true },
+  { "query": "spawn a ring of green particles around a player when they join the world", "should_trigger": true },
+  { "query": "I want smoke puffing out of the top of my chimney block", "should_trigger": true },
+  { "query": "make my ghost mob leave a faint trail of white wisps as it floats", "should_trigger": true },
+  { "query": "add a custom particle effect for my teleporter pad", "should_trigger": true },
+  { "query": "how do I make a particle fade from yellow to red over its lifetime?", "should_trigger": true },
+  { "query": "I already have the crystal block, just add sparkles when someone clicks it", "should_trigger": true },
+  {
+    "query": "make my wand show a trail of sparkles when it's used, it doesn't need to do anything else",
+    "should_trigger": true
+  },
+  { "query": "make my lava lamp block glow at light level 12", "should_trigger": false },
+  { "query": "draw a better texture for my ice staff", "should_trigger": false },
+  { "query": "make my ghost mob float and pass through walls", "should_trigger": false },
+  { "query": "make a firework item that damages mobs it hits", "should_trigger": false },
+  { "query": "render my chimney block to a PNG", "should_trigger": false },
+  { "query": "play a sound when my teleporter pad activates", "should_trigger": false },
+  { "query": "make my fox mob tameable with sweet berries", "should_trigger": false },
+  { "query": "why won't my add-on load in Minecraft?", "should_trigger": false },
+  { "query": "add sword swing particles to my Forge 1.20 mod", "should_trigger": false },
+  { "query": "put sparkles in my ore block's PNG texture, not as particles in the world", "should_trigger": false }
+]

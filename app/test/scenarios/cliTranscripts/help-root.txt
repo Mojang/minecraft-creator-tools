@@ -17,9 +17,10 @@ PROJECT COMMANDS
   create:            Creates a new Minecraft project
   add:               Adds new content into this Minecraft project
   fix:               Fixes or updates the project with a set of desired fixes
+  upgrade:           Upgrades add-on packs to a newer stable Minecraft version
+                     in a separate copy.
   setup:             Ensures project configuration files are up to date and
                      healthy
-  set:               Temporarily disabled in CLI.
   deploy:            Deploys Minecraft project packs to a destination.
   export:            Package add-ons or flat GameTest worlds for sharing.
 
@@ -60,8 +61,9 @@ INFORMATION COMMANDS
 
 AGENT SKILLS
   Step-by-step guides for AI agents doing common add-on tasks with these tools:
-  create-block, create-item, create-mob, creator-tools-cli, debug-addon,
-  design-model.
+  add-script, create-block, create-item, create-mob, creator-tools-cli,
+  debug-addon, design-model, override-vanilla, particles, preview-content,
+  upgrade-content.
   Run `mct skills` to list them, or `mct skills <name>` to print one.
   Without a global install, use `npx -y @minecraft/creator-tools@latest skills`.
 
@@ -78,8 +80,7 @@ EXAMPLES
 LEARN MORE
   Use `mct help <command>` for more information about a command, including all
   of its flags.
-  Use `mct --all-commands` to also list 8 content-production commands and 6
-  compatibility commands.
+  Use `mct --all-commands` to also list 8 content-production commands.
   Read the documentation at
   https://learn.microsoft.com/minecraft/creator/documents/mctoolsoverview
   Report a problem at https://aka.ms/mctbugs

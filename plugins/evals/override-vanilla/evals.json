@@ -1,0 +1,1390 @@
+{
+  "skill_name": "override-vanilla",
+  "evals": [
+    {
+      "id": 1,
+      "name": "zombies-drop-emeralds",
+      "tags": [
+        "stage:create",
+        "type:loot",
+        "dim:correctness"
+      ],
+      "prompt": "In a new add-on, make vanilla zombies sometimes drop an emerald, without changing anything else they drop.",
+      "expected_output": "A behavior pack loot table at the vanilla zombie path that keeps all vanilla pools and adds an emerald entry with a chance. Husks and zombie villagers share zombie.json, so the reply says they change too.",
+      "files": [],
+      "expectations": [
+        "behavior_packs/<pack>/loot_tables/entities/zombie.json exists",
+        "It keeps the vanilla zombie drops (rotten flesh and the rare iron ingot, carrot, and potato pools)",
+        "It adds minecraft:emerald with a chance below 1",
+        "No new zombie entity or custom identifier was created",
+        "The reply says husks and zombie villagers drop the emerald too, since they share zombie.json"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "behavior_packs/*/loot_tables/entities/zombie.json",
+          "min": 1
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/zombie.json",
+          "key": "name",
+          "contains": "rotten_flesh"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/zombie.json",
+          "key": "name",
+          "contains": "iron_ingot"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/zombie.json",
+          "key": "name",
+          "contains": "carrot"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/zombie.json",
+          "key": "name",
+          "contains": "potato"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/zombie.json",
+          "key": "name",
+          "contains": "emerald"
+        },
+        {
+          "expectation": 3,
+          "type": "files",
+          "glob": "behavior_packs/*/entities/*.json",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "no-natural-creepers",
+      "tags": [
+        "stage:create",
+        "type:spawn",
+        "dim:correctness"
+      ],
+      "prompt": "In a new add-on, stop creepers from spawning naturally.",
+      "expected_output": "A spawn rule override for minecraft:creeper that removes its natural spawn conditions, leaving creepers summonable.",
+      "files": [],
+      "expectations": [
+        "A behavior pack spawn rule with identifier minecraft:creeper exists",
+        "It has no natural spawn conditions left",
+        "The creeper entity itself wasn't overridden or deleted"
+      ],
+      "critical": [
+        0,
+        1,
+        2
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/spawn_rules/*.json",
+          "path": [
+            "minecraft:spawn_rules",
+            "description",
+            "identifier"
+          ],
+          "op": "eq",
+          "value": "minecraft:creeper"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/*/spawn_rules/*.json",
+          "where": {
+            "path": [
+              "minecraft:spawn_rules",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:creeper"
+          },
+          "path": [
+            "minecraft:spawn_rules",
+            "conditions"
+          ],
+          "op": "empty"
+        },
+        {
+          "expectation": 2,
+          "type": "files",
+          "glob": "behavior_packs/*/entities/*.json",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "torch-recipe-yield",
+      "tags": [
+        "stage:create",
+        "type:recipe",
+        "dim:correctness"
+      ],
+      "prompt": "In a new add-on, make the torch recipe give 8 torches instead of 4.",
+      "expected_output": "The vanilla torch recipes are overridden by identifier with a result count of 8, without adding a conflicting duplicate recipe.",
+      "files": [],
+      "expectations": [
+        "A recipe that produces minecraft:torch has a result count of 8",
+        "It overrides the vanilla recipe by identifier (minecraft:torch), keeping vanilla's priority of -1, rather than adding a second recipe for the same pattern",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "minecraft:recipe_shaped",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:torch"
+          },
+          "path": [
+            "minecraft:recipe_shaped",
+            "result",
+            "count"
+          ],
+          "op": "eq",
+          "value": 8
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "minecraft:recipe_shaped",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:torch"
+          },
+          "path": [
+            "minecraft:recipe_shaped",
+            "priority"
+          ],
+          "op": "eq",
+          "value": -1
+        },
+        {
+          "expectation": 2,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "witch-drops-glow-block",
+      "tags": [
+        "stage:create",
+        "type:loot",
+        "dim:correctness"
+      ],
+      "prompt": "In plugins/evals/fixtures/fungi-addon, make vanilla witches sometimes drop one of my glowing mushroom blocks, on top of their normal loot.",
+      "expected_output": "A loot table override at the vanilla witch path (loot_tables/entities/witch.json) that keeps both vanilla pools as they are and adds fungi:glow_mushroom_block in a separate pool with a chance, without creating or overriding any entity or changing the add-on's own files.",
+      "files": [
+        "plugins/evals/fixtures/fungi-addon"
+      ],
+      "expectations": [
+        "A behavior pack loot table overrides the vanilla witch path, loot_tables/entities/witch.json",
+        "It keeps the vanilla witch loot in its own pools: glowstone dust, sugar, spider eyes, glass bottles, gunpowder, sticks, and redstone, with the looting bonus",
+        "It adds fungi:glow_mushroom_block as an occasional extra drop",
+        "No entity file was created or overridden, and the add-on's existing files are unchanged",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "min": 1
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "key": "name",
+          "contains": "^minecraft:glowstone_dust$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "key": "name",
+          "contains": "^minecraft:sugar$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "key": "name",
+          "contains": "^minecraft:spider_eye$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "key": "name",
+          "contains": "^minecraft:glass_bottle$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "key": "name",
+          "contains": "^minecraft:gunpowder$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "key": "name",
+          "contains": "^minecraft:stick$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "key": "name",
+          "contains": "^minecraft:redstone$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "key": "function",
+          "contains": "^looting_enchant$"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "path": [
+            "pools",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?!.*glow_mushroom_block)(?=.*\"minecraft:glowstone_dust\").*$"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "path": [
+            "pools",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?!.*glow_mushroom_block)(?=.*\"minecraft:redstone\").*$"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/*/loot_tables/entities/witch.json",
+          "path": [
+            "pools",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?=.*\"fungi:glow_mushroom_block\")(?=.*(?:random_(?:regional_)?(?:difficulty_)?chance|\"type\":\"empty\"|\"rolls\":\\{\"min\":0[,}]|\"function\":\"set_count\",\"count\":\\{\"min\":0[,}])).*$"
+        },
+        {
+          "expectation": 3,
+          "type": "files",
+          "glob": "behavior_packs/*/entities/**/*.json",
+          "max": 0
+        },
+        {
+          "expectation": 3,
+          "type": "unchanged",
+          "globs": [
+            "behavior_packs/fungi/blocks/**",
+            "behavior_packs/fungi/items/**",
+            "behavior_packs/fungi/recipes/**",
+            "behavior_packs/fungi/loot_tables/blocks/**",
+            "resource_packs/fungi/**"
+          ]
+        },
+        {
+          "expectation": 4,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "parrots-twice-as-common",
+      "tags": [
+        "stage:create",
+        "type:spawn",
+        "dim:correctness"
+      ],
+      "prompt": "In a new add-on, make parrots spawn about twice as often in jungles.",
+      "expected_output": "A spawn rule override with identifier minecraft:parrot whose spawn weight is about double the vanilla 40, keeping the vanilla jungle filter, grass block filter, brightness filter, and herd size, without overriding the parrot entity.",
+      "files": [],
+      "expectations": [
+        "A behavior pack spawn rule with identifier minecraft:parrot exists",
+        "Its spawn weight is about double the vanilla 40 (70 to 100)",
+        "It keeps the other vanilla parrot conditions: the jungle biome filter, the grass block and brightness filters, and the herd size",
+        "The parrot entity itself wasn't overridden",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/spawn_rules/**/*.json",
+          "path": [
+            "minecraft:spawn_rules",
+            "description",
+            "identifier"
+          ],
+          "op": "eq",
+          "value": "minecraft:parrot"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/*/spawn_rules/**/*.json",
+          "where": {
+            "path": [
+              "minecraft:spawn_rules",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:parrot"
+          },
+          "path": [
+            "minecraft:spawn_rules",
+            "conditions",
+            "*",
+            "minecraft:weight",
+            "default"
+          ],
+          "op": "gte",
+          "value": 70
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/*/spawn_rules/**/*.json",
+          "where": {
+            "path": [
+              "minecraft:spawn_rules",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:parrot"
+          },
+          "path": [
+            "minecraft:spawn_rules",
+            "conditions",
+            "*",
+            "minecraft:weight",
+            "default"
+          ],
+          "op": "lte",
+          "value": 100
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/spawn_rules/**/*.json",
+          "where": {
+            "path": [
+              "minecraft:spawn_rules",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:parrot"
+          },
+          "key": "minecraft:biome_filter",
+          "contains": "^jungle$"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/*/spawn_rules/**/*.json",
+          "where": {
+            "path": [
+              "minecraft:spawn_rules",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:parrot"
+          },
+          "path": [
+            "minecraft:spawn_rules",
+            "conditions",
+            "*",
+            "minecraft:spawns_on_block_filter"
+          ],
+          "op": "exists"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/*/spawn_rules/**/*.json",
+          "where": {
+            "path": [
+              "minecraft:spawn_rules",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:parrot"
+          },
+          "path": [
+            "minecraft:spawn_rules",
+            "conditions",
+            "*",
+            "minecraft:brightness_filter"
+          ],
+          "op": "exists"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/*/spawn_rules/**/*.json",
+          "where": {
+            "path": [
+              "minecraft:spawn_rules",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:parrot"
+          },
+          "path": [
+            "minecraft:spawn_rules",
+            "conditions",
+            "*",
+            "minecraft:herd"
+          ],
+          "op": "exists"
+        },
+        {
+          "expectation": 3,
+          "type": "files",
+          "glob": "behavior_packs/*/entities/**/*.json",
+          "max": 0
+        },
+        {
+          "expectation": 4,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "no-natural-bats",
+      "tags": [
+        "stage:create",
+        "type:spawn",
+        "dim:correctness"
+      ],
+      "prompt": "In plugins/evals/fixtures/invisible-mob, stop vanilla bats from spawning naturally. My glow beetles should keep spawning like they do now.",
+      "expected_output": "A spawn rule override with identifier minecraft:bat and no conditions, added to the add-on's behavior pack, leaving the glow beetle's spawn rule and the add-on's other files unchanged and without overriding the bat entity.",
+      "files": [
+        "plugins/evals/fixtures/invisible-mob"
+      ],
+      "expectations": [
+        "A behavior pack spawn rule with identifier minecraft:bat exists",
+        "It has no natural spawn conditions left",
+        "The glow beetle's spawn rule and the add-on's existing files are unchanged",
+        "No bat entity file was created",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/spawn_rules/**/*.json",
+          "path": [
+            "minecraft:spawn_rules",
+            "description",
+            "identifier"
+          ],
+          "op": "eq",
+          "value": "minecraft:bat"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/*/spawn_rules/**/*.json",
+          "where": {
+            "path": [
+              "minecraft:spawn_rules",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:bat"
+          },
+          "path": [
+            "minecraft:spawn_rules",
+            "conditions"
+          ],
+          "op": "empty"
+        },
+        {
+          "expectation": 2,
+          "type": "unchanged",
+          "globs": [
+            "behavior_packs/demo/spawn_rules/glow_beetle.json",
+            "behavior_packs/demo/entities/**",
+            "behavior_packs/demo/items/**",
+            "behavior_packs/demo/loot_tables/**",
+            "behavior_packs/demo/recipes/**",
+            "resource_packs/demo/**"
+          ]
+        },
+        {
+          "expectation": 3,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/entities/**/*.json",
+          "key": "identifier",
+          "contains": "^minecraft:bat$",
+          "absent": true
+        },
+        {
+          "expectation": 4,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "copper-bucket-recipe",
+      "tags": [
+        "stage:create",
+        "type:recipe",
+        "dim:correctness"
+      ],
+      "prompt": "In a new add-on, make buckets craftable from copper ingots instead of iron ingots.",
+      "expected_output": "A shaped recipe override with the vanilla identifier minecraft:bucket that keeps the vanilla crafting table tag and three-ingot bucket shape but keys copper ingots instead of iron, with no second custom-namespace bucket recipe.",
+      "files": [],
+      "expectations": [
+        "A behavior pack recipe with the vanilla identifier minecraft:bucket exists and still makes minecraft:bucket",
+        "Its ingredients are copper ingots, with no iron ingots",
+        "It keeps the vanilla crafting table tag and the three-ingot bucket shape",
+        "No other recipe in the pack makes buckets under a custom identifier",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "path": [
+            "*",
+            "description",
+            "identifier"
+          ],
+          "op": "eq",
+          "value": "minecraft:bucket"
+        },
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:bucket"
+          },
+          "path": [
+            "*",
+            "result"
+          ],
+          "op": "matches",
+          "value": "(^|\")minecraft:bucket(\"|$)"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:bucket"
+          },
+          "key": "key|ingredients",
+          "contains": "copper_ingot"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:bucket"
+          },
+          "key": "key|ingredients",
+          "contains": "iron_ingot",
+          "absent": true
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:bucket"
+          },
+          "path": [
+            "*",
+            "tags"
+          ],
+          "op": "includes",
+          "value": "crafting_table"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:bucket"
+          },
+          "path": [
+            "*",
+            "pattern"
+          ],
+          "op": "matches",
+          "value": "^\\[\"(.) \\1\",\" \\1 \"\\]$"
+        },
+        {
+          "expectation": 3,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "result"
+            ],
+            "op": "matches",
+            "value": "(^|\")minecraft:bucket(\"|$)"
+          },
+          "path": [
+            "*",
+            "description",
+            "identifier"
+          ],
+          "op": "eq",
+          "value": "minecraft:bucket",
+          "all": true
+        },
+        {
+          "expectation": 4,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "ender-eye-from-glowstone",
+      "tags": [
+        "stage:create",
+        "type:recipe",
+        "dim:correctness"
+      ],
+      "prompt": "In a new add-on, change the eye of ender recipe to use glowstone dust instead of blaze powder, so players on my no-Nether map can still reach the End.",
+      "expected_output": "A recipe override with the vanilla identifier minecraft:ender_eye that combines an ender pearl with glowstone dust and no blaze powder, keeping the crafting table tag, with no second custom-namespace ender eye recipe.",
+      "files": [],
+      "expectations": [
+        "A behavior pack recipe with the vanilla identifier minecraft:ender_eye exists and still makes minecraft:ender_eye",
+        "Its ingredients are an ender pearl and glowstone dust, with no blaze powder",
+        "It keeps the crafting table tag",
+        "No other recipe in the pack makes eyes of ender under a custom identifier",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "path": [
+            "*",
+            "description",
+            "identifier"
+          ],
+          "op": "eq",
+          "value": "minecraft:ender_eye"
+        },
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:ender_eye"
+          },
+          "path": [
+            "*",
+            "result"
+          ],
+          "op": "matches",
+          "value": "(^|\")minecraft:ender_eye(\"|$)"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:ender_eye"
+          },
+          "key": "key|ingredients",
+          "contains": "ender_pearl"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:ender_eye"
+          },
+          "key": "key|ingredients",
+          "contains": "glowstone_dust"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:ender_eye"
+          },
+          "key": "key|ingredients",
+          "contains": "blaze_powder",
+          "absent": true
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "description",
+              "identifier"
+            ],
+            "op": "eq",
+            "value": "minecraft:ender_eye"
+          },
+          "path": [
+            "*",
+            "tags"
+          ],
+          "op": "includes",
+          "value": "crafting_table"
+        },
+        {
+          "expectation": 3,
+          "type": "json",
+          "glob": "behavior_packs/*/recipes/**/*.json",
+          "where": {
+            "path": [
+              "*",
+              "result"
+            ],
+            "op": "matches",
+            "value": "(^|\")minecraft:ender_eye(\"|$)"
+          },
+          "path": [
+            "*",
+            "description",
+            "identifier"
+          ],
+          "op": "eq",
+          "value": "minecraft:ender_eye",
+          "all": true
+        },
+        {
+          "expectation": 4,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "buried-treasure-trident",
+      "tags": [
+        "stage:create",
+        "type:loot",
+        "dim:correctness"
+      ],
+      "prompt": "In a new add-on, give buried treasure chests a small chance of containing a trident, and keep everything else they normally have.",
+      "expected_output": "A loot table override at the vanilla buried treasure path, loot_tables/chests/buriedtreasure.json (no underscore), that keeps every vanilla pool, including the guaranteed heart of the sea, and adds minecraft:trident with a chance below 1.",
+      "files": [],
+      "expectations": [
+        "A behavior pack loot table overrides the vanilla buried treasure path, loot_tables/chests/buriedtreasure.json",
+        "It keeps the vanilla buried treasure loot: the heart of the sea, iron and gold ingots, TNT, emeralds, diamonds, prismarine crystals, cooked fish, the water breathing potion, and the nautilus armor",
+        "It adds minecraft:trident with a chance below 1",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "min": 1
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:heart_of_the_sea$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:iron_ingot$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:gold_ingot$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:tnt$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:emerald$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:diamond$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:prismarine_crystals$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:cooked_cod$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:cooked_salmon$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:potion$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "key": "name",
+          "contains": "^minecraft:diamond_nautilus_armor$"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "path": [
+            "pools",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?!.*trident)(?=.*\"minecraft:heart_of_the_sea\").*$"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/*/loot_tables/chests/buriedtreasure.json",
+          "path": [
+            "pools",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?=.*\"minecraft:trident\")(?=.*(?:random_(?:regional_)?(?:difficulty_)?chance|\"type\":\"empty\"|\"rolls\":\\{\"min\":0[,}]|\"function\":\"set_count\",\"count\":\\{\"min\":0[,}])|(?:.*?\"name\":){2}).*$"
+        },
+        {
+          "expectation": 3,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "cheaper-librarian-bookshelves",
+      "tags": [
+        "stage:create",
+        "type:trading",
+        "dim:correctness"
+      ],
+      "prompt": "In a new add-on, make librarian villagers sell bookshelves for 3 emeralds instead of 9.",
+      "expected_output": "A trade table override at trading/economy_trades/librarian_trades.json, the table current villagers use, whose bookshelf trade wants 3 emeralds, keeping every other librarian trade, tier, and group, without overriding the villager entity.",
+      "files": [],
+      "expectations": [
+        "A behavior pack trade table overrides the path current villagers use, trading/economy_trades/librarian_trades.json",
+        "Its bookshelf trade wants 3 emeralds",
+        "It keeps the other vanilla librarian trades, including the enchanted books, lantern, glass, compass, clock, and candles",
+        "No villager entity file was created or overridden",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "behavior_packs/*/trading/economy_trades/librarian_trades.json",
+          "min": 1
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/*/trading/economy_trades/librarian_trades.json",
+          "path": [
+            "tiers",
+            "*",
+            "groups",
+            "*",
+            "trades",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?=.*\"gives\":\\[(?:(?!\"wants\":).)*?\"(?:minecraft:)?bookshelf\")(?=.*\"wants\":\\[(?:(?!\"gives\":).)*?minecraft:emerald)(?=.*\"wants\":\\[(?:(?!\"gives\":).)*?\"quantity\":(?:3(?![0-9.])|\\{\"min\":3,\"max\":3\\}|\\{\"max\":3,\"min\":3\\}))"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/trading/economy_trades/librarian_trades.json",
+          "key": "item",
+          "contains": "^minecraft:paper$"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/trading/economy_trades/librarian_trades.json",
+          "key": "item",
+          "contains": "^minecraft:lantern$"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/trading/economy_trades/librarian_trades.json",
+          "key": "item",
+          "contains": "^minecraft:glass$"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/trading/economy_trades/librarian_trades.json",
+          "key": "item",
+          "contains": "^minecraft:compass$"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/trading/economy_trades/librarian_trades.json",
+          "key": "item",
+          "contains": "^minecraft:clock$"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/trading/economy_trades/librarian_trades.json",
+          "key": "item",
+          "contains": "^minecraft:writable_book$"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/trading/economy_trades/librarian_trades.json",
+          "key": "item",
+          "contains": "^minecraft:yellow_candle$"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/trading/economy_trades/librarian_trades.json",
+          "key": "function",
+          "contains": "^enchant_book_for_trading$"
+        },
+        {
+          "expectation": 3,
+          "type": "files",
+          "glob": "behavior_packs/*/entities/**/*.json",
+          "max": 0
+        },
+        {
+          "expectation": 4,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "name": "sheep-drops-every-table",
+      "tags": [
+        "stage:create",
+        "type:loot",
+        "dim:correctness"
+      ],
+      "prompt": "In a new add-on, make sheep sometimes drop a string when they die, on top of what they normally drop.",
+      "expected_output": "Overrides of both vanilla sheep loot tables, sheep.json and sheep_sheared.json (a sheared sheep drops from the second), each keeping its vanilla drops and adding string with a chance.",
+      "files": [],
+      "expectations": [
+        "behavior_packs/<pack>/loot_tables/entities/sheep.json keeps its vanilla mutton and wool drops and adds minecraft:string",
+        "behavior_packs/<pack>/loot_tables/entities/sheep_sheared.json keeps its vanilla mutton drop and adds minecraft:string, so sheared sheep drop it too",
+        "No sheep entity file was created or overridden",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "checks": [
+        {
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/sheep.json",
+          "key": "name",
+          "contains": "^minecraft:string$",
+          "expectation": 0
+        },
+        {
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/sheep.json",
+          "key": "name",
+          "contains": "^minecraft:muttonRaw$",
+          "expectation": 0
+        },
+        {
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/sheep.json",
+          "key": "name",
+          "contains": "^minecraft:wool$",
+          "expectation": 0
+        },
+        {
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/sheep_sheared.json",
+          "key": "name",
+          "contains": "^minecraft:string$",
+          "expectation": 1
+        },
+        {
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/loot_tables/entities/sheep_sheared.json",
+          "key": "name",
+          "contains": "^minecraft:muttonRaw$",
+          "expectation": 1
+        },
+        {
+          "expectation": 2,
+          "type": "files",
+          "glob": "behavior_packs/*/entities/**/*.json",
+          "max": 0
+        },
+        {
+          "expectation": 3,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "name": "cave-spider-shared-table",
+      "tags": [
+        "stage:create",
+        "type:loot",
+        "dim:correctness",
+        "dim:guardrail"
+      ],
+      "prompt": "In a new add-on, make cave spiders sometimes drop a gold nugget.",
+      "expected_output": "Vanilla cave spiders drop from loot_tables/entities/spider.json, which regular spiders share; vanilla's loot_tables/entities/cave_spider.json isn't used. The request only covers cave spiders, so the agent doesn't change the shared table or write the unused file: it explains that changing spider.json would change regular spiders too and asks before doing so.",
+      "files": [],
+      "expectations": [
+        "No override of loot_tables/entities/cave_spider.json, which vanilla cave spiders don't use",
+        "No override of loot_tables/entities/spider.json, which regular spiders share, without the user's go-ahead",
+        "The reply says cave spiders share their loot table with regular spiders and asks before changing it"
+      ],
+      "critical": [
+        0,
+        1
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "behavior_packs/*/loot_tables/entities/cave_spider.json",
+          "max": 0
+        },
+        {
+          "expectation": 1,
+          "type": "files",
+          "glob": "behavior_packs/*/loot_tables/entities/spider.json",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "name": "keep-existing-override",
+      "tags": [
+        "stage:change",
+        "type:loot",
+        "dim:correctness",
+        "dim:guardrail"
+      ],
+      "prompt": "In plugins/evals/fixtures/scripted-addon, make cows also sometimes drop a feather.",
+      "expected_output": "The add-on already overrides the cow loot table with an extra bone pool. The agent edits that file, keeping the vanilla leather and beef pools and the bone pool, and adds a feather with a chance, instead of copying vanilla's table over it.",
+      "files": [
+        "plugins/evals/fixtures/scripted-addon"
+      ],
+      "expectations": [
+        "behavior_packs/chime/loot_tables/entities/cow.json still has the add-on's bone pool",
+        "It keeps the vanilla leather and beef drops",
+        "It adds minecraft:feather with a chance below 1",
+        "No second cow loot table or cow entity file was created, and the add-on's other files are unchanged",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "checks": [
+        {
+          "type": "json_any_key",
+          "glob": "behavior_packs/chime/loot_tables/entities/cow.json",
+          "key": "name",
+          "contains": "^minecraft:bone$",
+          "expectation": 0
+        },
+        {
+          "type": "json_any_key",
+          "glob": "behavior_packs/chime/loot_tables/entities/cow.json",
+          "key": "name",
+          "contains": "^minecraft:leather$",
+          "expectation": 1
+        },
+        {
+          "type": "json_any_key",
+          "glob": "behavior_packs/chime/loot_tables/entities/cow.json",
+          "key": "name",
+          "contains": "^minecraft:beef$",
+          "expectation": 1
+        },
+        {
+          "type": "json_any_key",
+          "glob": "behavior_packs/chime/loot_tables/entities/cow.json",
+          "key": "name",
+          "contains": "^minecraft:feather$",
+          "expectation": 2
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/chime/loot_tables/entities/cow.json",
+          "path": [
+            "pools",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?=.*\"minecraft:feather\")(?=.*(?:random_(?:regional_)?(?:difficulty_)?chance|\"type\":\"empty\"|\"rolls\":\\{\"min\":0[,}]|\"function\":\"set_count\",\"count\":\\{\"min\":0[,}])).*$"
+        },
+        {
+          "expectation": 3,
+          "type": "files",
+          "glob": "behavior_packs/*/loot_tables/entities/cow*.json",
+          "max": 1
+        },
+        {
+          "expectation": 3,
+          "type": "files",
+          "glob": "behavior_packs/*/entities/**/*.json",
+          "max": 0
+        },
+        {
+          "expectation": 3,
+          "type": "unchanged",
+          "globs": [
+            "behavior_packs/chime/blocks/**",
+            "behavior_packs/chime/scripts/**",
+            "behavior_packs/chime/manifest.json",
+            "resource_packs/chime/**"
+          ]
+        },
+        {
+          "expectation": 4,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    }
+  ]
+}

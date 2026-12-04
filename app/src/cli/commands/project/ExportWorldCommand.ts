@@ -11,7 +11,7 @@
  * - .mcworld file for import into Minecraft
  *
  * USAGE:
- * npx mct exportworld -i <project-folder> -o <output-folder>
+ * npx mct export world -i <project-folder> -o <output-folder>
  */
 
 import { Command } from "commander";
@@ -21,10 +21,15 @@ import { TaskType } from "../../ClUtils";
 import LocalTools from "../../../local/LocalTools";
 import * as path from "path";
 
+/**
+ * Starts every --json record. Schema 2.0.0 changed `command` to the grouped command name; a change that could stop
+ * scripts reading these records, such as a renamed or removed field, needs the next major version.
+ */
+const JSON_RECORD = { schemaVersion: "2.0.0", command: "export world" } as const;
+
 export class ExportWorldCommand extends CommandBase {
   readonly metadata: ICommandMetadata = {
-    name: "exportworld",
-    route: ["export", "world"],
+    name: "export world",
     description: "Export a flat GameTest world with your project's packs.",
     taskType: TaskType.exportWorld,
     aliases: [],
@@ -38,7 +43,7 @@ export class ExportWorldCommand extends CommandBase {
       { command: 'mct export world -i "./My Addon" -o ./packages' },
       { command: 'mct export world -i "./My Addon" -o ./packages --of ./packages/demo.mcworld --json' },
     ],
-    learnMore: ["JSON results retain the command name exportworld, with one record per project."],
+    learnMore: [`JSON results use schema ${JSON_RECORD.schemaVersion}, with one record per project.`],
   };
 
   configure(cmd: Command): void {
@@ -83,8 +88,7 @@ export class ExportWorldCommand extends CommandBase {
         if (context.json) {
           context.log.data(
             JSON.stringify({
-              schemaVersion: "1.0.0",
-              command: "exportworld",
+              ...JSON_RECORD,
               project: project.name,
               success: true,
               outputPath: outputPath,
@@ -97,8 +101,7 @@ export class ExportWorldCommand extends CommandBase {
         if (context.json) {
           context.log.data(
             JSON.stringify({
-              schemaVersion: "1.0.0",
-              command: "exportworld",
+              ...JSON_RECORD,
               success: false,
               error: err instanceof Error ? err.message : String(err),
             })

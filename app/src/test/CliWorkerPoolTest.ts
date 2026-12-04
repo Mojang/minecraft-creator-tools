@@ -172,114 +172,128 @@ describe("CLI worker pool lifecycle", function () {
     await Promise.all([single.shutdown(), parallel.shutdown(), capped.shutdown()]);
   });
 
-  for (const threads of [1, 3]) {
-    describe(`threads=${threads}`, () => {
-      for (const mode of ["output", "tail-after-result"]) {
-        it(`drains complete stdout and stderr (${mode})`, async () => {
-          const run = await runPool(threads, mode);
-          for (const stream of ["stdout", "stderr"] as const) {
-            const expected = expectedOutput(stream);
-            assert.equal(Buffer.byteLength(run[stream]), Buffer.byteLength(expected), `${stream} byte count`);
-            assert.equal(
-              createHash("sha256").update(run[stream]).digest("hex"),
-              createHash("sha256").update(expected).digest("hex"),
-              `${stream} must contain every byte in order, including its tail`
-            );
-          }
-          assert.deepEqual(completedResult(run), { success: true, result: { value: 0 } });
-        });
-      }
+  // SingleThreadPool is ThreadWorkerPool with a concurrency of 1, and execute() never reads the concurrency, so
+  // each single-task case runs once. Batches depend on the concurrency, so they run with 1 and 3 threads.
+  describe("one task, threads=1", () => {
+    const threads = 1;
 
-      for (const { mode, error } of [
-        { mode: "exit-zero", error: "Worker exited with code 0 without returning a result" },
-        { mode: "exit-nonzero", error: "Worker exited with code 7" },
-        { mode: "throw", error: "Worker fixture threw" },
-        { mode: "result-then-throw", error: "Worker fixture threw after its result" },
-        { mode: "result-then-exit", error: "Worker exited with code 7" },
-        { mode: "error-result", error: "Error: Worker fixture task failed" },
-      ]) {
-        it(`reports one failure for ${mode}`, async () => {
-          const result = completedResult(await runPool(threads, mode));
-          assert.isFalse(result.success);
-          assert.equal(result.error, error);
-          assert.notProperty(result, "result");
-          if (mode.includes("throw")) {
-            assert.include(result.stack, error);
-          }
-        });
-      }
-
-      for (const fault of workerTaskFailures) {
-        it(`reports caught task/no-result failure (${fault.mode})`, async () => {
-          const run = await runPool(threads, fault.mode);
-          const result = completedResult(run);
-          assert.isFalse(result.success, JSON.stringify(result));
-          assert.equal(result.error, fault.error);
-          assert.notProperty(result, "result");
-          if (fault.mode.includes("-inner-") || fault.mode.includes("-outer-")) {
-            assert.include(run.stderr, `Injected read reached: ${fault.mode}`);
-          }
-          if (fault.mode.endsWith("-error")) {
-            assert.include(result.stack, fault.error);
-          }
-        });
-      }
-
-      for (const { mode, value } of [
-        { mode: "success-string", value: "TypeError: legitimate task output" },
-        { mode: "success-error-prefix", value: "Error: legitimate task output" },
-        { mode: "success-empty-string", value: "" },
-        { mode: "success-zero", value: 0 },
-        { mode: "success-false", value: false },
-      ]) {
-        it(`preserves legitimate string/falsy results (${mode})`, async () => {
-          assert.deepEqual(completedResult(await runPool(threads, mode)), { success: true, result: value });
-        });
-      }
-
-      for (const { mode, error } of [
-        { mode: "undefined-success", error: "Worker exited with code 0 without returning a result" },
-        { mode: "undefined-then-success", error: "Worker exited with code 0 without returning a result" },
-        { mode: "failure-then-success", error: "Task failed before a duplicate" },
-        ...["missing-success-payload", "malformed-error", "malformed-stack", "untagged-result", "untagged-error-text"].map(
-          (mode) => ({ mode, error: "Worker returned an invalid task result" })
-        ),
-      ]) {
-        it(`rejects invalid or missing task result envelopes (${mode})`, async () => {
-          const result = completedResult(await runPool(threads, mode));
-          assert.isFalse(result.success);
-          assert.equal(result.error, error);
-          assert.notProperty(result, "result");
-        });
-      }
-
-      it("keeps the first actual result when a worker sends duplicates", async () => {
-        assert.deepEqual(completedResult(await runPool(threads, "duplicate-result")), {
-          success: true,
-          result: { value: 0 },
-        });
+    for (const mode of ["output", "tail-after-result"]) {
+      it(`drains complete stdout and stderr (${mode})`, async () => {
+        const run = await runPool(threads, mode);
+        for (const stream of ["stdout", "stderr"] as const) {
+          const expected = expectedOutput(stream);
+          assert.equal(Buffer.byteLength(run[stream]), Buffer.byteLength(expected), `${stream} byte count`);
+          assert.equal(
+            createHash("sha256").update(run[stream]).digest("hex"),
+            createHash("sha256").update(expected).digest("hex"),
+            `${stream} must contain every byte in order, including its tail`
+          );
+        }
+        assert.deepEqual(completedResult(run), { success: true, result: { value: 0 } });
       });
+    }
 
-      for (const mode of ["blocked", "result-then-block"]) {
-        it(`settles active work when shutdown is called (${mode})`, async () => {
-          const result = completedResult(await runPool(threads, mode));
-          assert.isFalse(result.success);
-          assert.isString(result.error);
-          assert.notProperty(result, "result");
-        });
-      }
+    for (const { mode, error } of [
+      { mode: "exit-zero", error: "Worker exited with code 0 without returning a result" },
+      { mode: "exit-nonzero", error: "Worker exited with code 7" },
+      { mode: "throw", error: "Worker fixture threw" },
+      { mode: "result-then-throw", error: "Worker fixture threw after its result" },
+      { mode: "result-then-exit", error: "Worker exited with code 7" },
+      { mode: "error-result", error: "Error: Worker fixture task failed" },
+    ]) {
+      it(`reports one failure for ${mode}`, async () => {
+        const run = await runPool(threads, mode);
+        const result = completedResult(run);
+        assert.notMatch(run.stderr, /\n\s+at /, "The worker should not print a stack trace");
+        assert.isFalse(result.success);
+        assert.equal(result.error, error);
+        assert.notProperty(result, "result");
+        if (mode.includes("throw")) {
+          assert.include(result.stack, error);
+        }
+      });
+    }
 
-      for (const { mode, error } of [
-        { mode: "constructor-error", error: /extension|unsupported/i },
-        { mode: "post-error", error: /could not be cloned/i },
-      ]) {
-        it(`reports setup errors without leaking a worker (${mode})`, async () => {
-          const result = completedResult(await runPool(threads, mode));
-          assert.isFalse(result.success);
-          assert.match(result.error!, error);
-        });
-      }
+    for (const fault of workerTaskFailures) {
+      it(`reports caught task/no-result failure (${fault.mode})`, async () => {
+        const run = await runPool(threads, fault.mode);
+        const result = completedResult(run);
+        assert.isFalse(result.success, JSON.stringify(result));
+        assert.equal(result.error, fault.error);
+        assert.notProperty(result, "result");
+        if (fault.mode.includes("-inner-") || fault.mode.includes("-outer-")) {
+          assert.include(run.stderr, `Injected read reached: ${fault.mode}`);
+        }
+        // The failure travels in the result; the worker itself must not print a stack trace.
+        assert.notMatch(run.stderr, /\n\s+at /, "The worker should not print a stack trace");
+        if (fault.mode.endsWith("-error")) {
+          assert.include(result.stack, fault.error);
+        }
+      });
+    }
 
+    for (const { mode, value } of [
+      { mode: "success-string", value: "TypeError: legitimate task output" },
+      { mode: "success-error-prefix", value: "Error: legitimate task output" },
+      { mode: "success-empty-string", value: "" },
+      { mode: "success-zero", value: 0 },
+      { mode: "success-false", value: false },
+    ]) {
+      it(`preserves legitimate string/falsy results (${mode})`, async () => {
+        assert.deepEqual(completedResult(await runPool(threads, mode)), { success: true, result: value });
+      });
+    }
+
+    for (const { mode, error } of [
+      { mode: "undefined-success", error: "Worker exited with code 0 without returning a result" },
+      { mode: "undefined-then-success", error: "Worker exited with code 0 without returning a result" },
+      { mode: "failure-then-success", error: "Task failed before a duplicate" },
+      ...[
+        "missing-success-payload",
+        "malformed-error",
+        "malformed-stack",
+        "untagged-result",
+        "untagged-error-text",
+      ].map((mode) => ({ mode, error: "Worker returned an invalid task result" })),
+    ]) {
+      it(`rejects invalid or missing task result envelopes (${mode})`, async () => {
+        const result = completedResult(await runPool(threads, mode));
+        assert.isFalse(result.success);
+        assert.equal(result.error, error);
+        assert.notProperty(result, "result");
+      });
+    }
+
+    it("keeps the first actual result when a worker sends duplicates", async () => {
+      assert.deepEqual(completedResult(await runPool(threads, "duplicate-result")), {
+        success: true,
+        result: { value: 0 },
+      });
+    });
+
+    for (const mode of ["blocked", "result-then-block"]) {
+      it(`settles active work when shutdown is called (${mode})`, async () => {
+        const result = completedResult(await runPool(threads, mode));
+        assert.isFalse(result.success);
+        assert.isString(result.error);
+        assert.notProperty(result, "result");
+      });
+    }
+
+    for (const { mode, error } of [
+      { mode: "constructor-error", error: /extension|unsupported/i },
+      { mode: "post-error", error: /could not be cloned/i },
+    ]) {
+      it(`reports setup errors without leaking a worker (${mode})`, async () => {
+        const result = completedResult(await runPool(threads, mode));
+        assert.isFalse(result.success);
+        assert.match(result.error!, error);
+      });
+    }
+  });
+
+  for (const threads of [1, 3]) {
+    describe(`batches, threads=${threads}`, () => {
       it("preserves batch concurrency, input ordering, and one progress update per task", async () => {
         const completion = completed(await runPool(threads, "batch"));
         assert.deepEqual(

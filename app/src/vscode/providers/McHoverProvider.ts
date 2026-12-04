@@ -34,6 +34,7 @@ import Database from "../../minecraft/Database";
 import Log from "../../core/Log";
 import IStorage from "../../storage/IStorage";
 import Project from "../../app/Project";
+import { createExtensionProject } from "../ExtensionProject";
 import CreatorToolsHost from "../../app/CreatorToolsHost";
 import { MinecraftPathUtils } from "../../langcore/shared/MinecraftPathUtils";
 import { jsonHoverContentGenerator, IHoverContent } from "../../langcore/json/JsonHoverContent";
@@ -42,6 +43,7 @@ import { FormMetadataProvider } from "../../langcore/shared/FormMetadataProvider
 import ProjectItem from "../../app/ProjectItem";
 import { MOLANG_QUERIES, MOLANG_MATH } from "../../langcore/molang/MolangParser";
 import { jsonPathResolver } from "../../langcore/json/JsonPathResolver";
+import { isAtJsonPropertyKey } from "./JsonPropertyKey";
 
 /**
  * Component documentation from MCTools database
@@ -218,7 +220,7 @@ export default class McHoverProvider implements vscode.HoverProvider {
         return undefined;
       }
 
-      const project = new Project(creatorTools, workspaceFolder.name, null);
+      const project = createExtensionProject(creatorTools, workspaceFolder.name);
       await project.setProjectFolder(storage.rootFolder);
       await project.inferProjectItemsFromFiles();
 
@@ -504,8 +506,9 @@ export default class McHoverProvider implements vscode.HoverProvider {
       return this.formatMolangMathDoc(word);
     }
 
-    // Check for entity identifier
-    if (word.startsWith("minecraft:") && !this.componentDocs.has(word)) {
+    // Check for entity identifier. Property keys like "minecraft:physics": {} are components, not entity ids.
+    // Look at the string under the cursor: on compact JSON the same word can also appear earlier on the line.
+    if (word.startsWith("minecraft:") && !isAtJsonPropertyKey(document.getText(), document.offsetAt(position))) {
       return this.formatEntityDoc(word);
     }
 

@@ -6,7 +6,7 @@ export const renderAppearances = ["textured", "clay", "wireframe", "bones"] as c
 export type RenderAppearance = (typeof renderAppearances)[number];
 export const renderViews = ["three-quarter", "front", "side", "back"] as const;
 export type RenderView = (typeof renderViews)[number];
-export const renderEnvironments = ["neutral", "plains", "desert", "snowy"] as const;
+export const renderEnvironments = ["neutral", "plains", "desert", "snowy", "transparent"] as const;
 export const renderTimes = ["noon", "sunset", "night"] as const;
 
 export interface RenderPresentationOptions {
@@ -33,6 +33,8 @@ export interface ProjectedJoint {
 }
 
 export interface RenderCapture {
+  /** Resolves once model textures are decoded and meshes can draw; capture() doesn't wait itself. */
+  whenReady?(timeoutMs?: number): Promise<void>;
   capture(view: RenderView | undefined, width: number, height: number): string;
   describe(): {
     min: number[];

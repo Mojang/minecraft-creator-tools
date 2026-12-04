@@ -45,7 +45,7 @@ export class DeployCommand extends ToolCommandBase {
       );
       context.output.info(
         "Open this project in the Electron desktop app, the VS Code extension, or run the CLI " +
-          "(`npx mct deploy`) to push packs to com.mojang."
+          "(`npx mct deploy retail -i <project-folder>`) to push packs to com.mojang."
       );
     } else {
       context.output.info(
@@ -53,7 +53,7 @@ export class DeployCommand extends ToolCommandBase {
           `"Deploy" dropdown to push to your local Minecraft installation, a dedicated server, ` +
           `or another configured target.`
       );
-      context.output.info("Tip: from the CLI you can also run `npx mct deploy -i <project-folder>`.");
+      context.output.info("Tip: from the CLI you can also run `npx mct deploy retail -i <project-folder>`.");
     }
 
     return this.success("Displayed deploy instructions", {

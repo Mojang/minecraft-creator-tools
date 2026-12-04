@@ -1,0 +1,17 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Wool Race",
+    "description": "A lap race on colored wool",
+    "uuid": "faf45bd7-1953-4a6f-8762-da653bbef0f2",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 14, 0]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "a7b7e86e-2499-4bd5-b7ab-3d070e024c81",
+      "version": [1, 0, 0]
+    }
+  ]
+}

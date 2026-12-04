@@ -19,11 +19,13 @@
     {
       "id": 2,
       "prompt": "Draw a purple pixel-art icon for the magic hammer in plugins/evals/fixtures/fungi-addon.",
-      "expected_output": "The agent draws a 16x16 pixel-art icon over the existing texture path, asking before enabling image writes if they aren't allowed yet.",
+      "expected_output": "The agent draws a 16x16 pixel-art icon at an unused filename, then retargets the existing atlas entry while preserving its key, other entries, and the old image. It asks before enabling image writes if they aren't allowed yet.",
       "files": ["plugins/evals/fixtures/fungi-addon"],
       "expectations": [
-        "resource_packs/fungi/textures/items/magic_hammer.png is a 16x16 PNG with purple pixels",
-        "textures/item_texture.json still maps fungi:magic_hammer to the same path",
+        "A new PNG at an unused resource_packs/fungi/textures/items/ filename is 16x16 with purple pixels",
+        "textures/item_texture.json keeps the fungi:magic_hammer key but its textures value points at the new image using a resource-pack-relative path without .png",
+        "The fungi:mushroom_stew_deluxe atlas entry and any unrelated entries or fields are unchanged",
+        "The original magic_hammer.png remains unchanged; it was not deleted or renamed to bypass create-only output",
         "If .mct/mcp/prefs.json didn't exist, the agent asked the user before creating it",
         "Validation reports 0 errors"
       ]

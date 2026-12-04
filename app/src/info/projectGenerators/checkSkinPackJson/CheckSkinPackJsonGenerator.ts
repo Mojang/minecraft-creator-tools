@@ -18,6 +18,7 @@ import IFile from "../../../storage/IFile";
 import LocManager from "../../../minecraft/LocManager";
 import { getSkinTargetFromName } from "../../../minecraft/textures/TextureUtilities";
 import TextureDefinition from "../../../minecraft/TextureDefinition";
+import { getLoadedImageFormat } from "../../../storage/ImageUtilites";
 import {
   CheckSkinPackJsonTests as Tests,
   CheckSkinPackJsonUnwiredTests as UnwiredTests,
@@ -41,7 +42,13 @@ export default class CheckSkinPackJsonGenerator implements IProjectInfoGenerator
 
   readonly validationRules: readonly ValidationRuleDefinition[] = SkinPackValidationRules;
 
+  /** Set by the marketplace suite; enables the real-PNG skin texture check (rule 121). */
+  performMarketplacePackagingValidations = false;
+
   async generate(project: Project): Promise<ProjectInfoItem[]> {
+    // configureForSuite sets these on the shared generator instance just before each run. Read them
+    // before the first await, so a concurrent validation (e.g. another HTTP request) can't change them.
+    const checkRealFormat = this.performMarketplacePackagingValidations;
     const skinPackManifestItems = project.getItemsByType(ProjectItemType.skinPackManifestJson);
 
     const allResults: ProjectInfoItem[] = [];
@@ -94,7 +101,12 @@ export default class CheckSkinPackJsonGenerator implements IProjectInfoGenerator
 
       allResults.push(...this.validateSkins(skinPackManifestObj.skins, project.isMinecraftCreator));
       allResults.push(
-        ...(await this.validateTextures(packItems, skinPackManifestObj.skins, project.isMinecraftCreator))
+        ...(await this.validateTextures(
+          packItems,
+          skinPackManifestObj.skins,
+          project.isMinecraftCreator,
+          checkRealFormat
+        ))
       );
       allResults.push(...this.checkSkinLocalizations(project.loc, skinPackManifestObj));
     }
@@ -129,7 +141,8 @@ export default class CheckSkinPackJsonGenerator implements IProjectInfoGenerator
   private async validateTextures(
     packItems: readonly ProjectItem[],
     skins: Skin[],
-    isMCCreator: boolean
+    isMCCreator: boolean,
+    checkRealFormat: boolean
   ): Promise<ProjectInfoItem[]> {
     //check for duplicate capes
     const capeTextureNames = skins.map((skin) => skin.cape).filter((cape) => !!cape);
@@ -158,7 +171,7 @@ export default class CheckSkinPackJsonGenerator implements IProjectInfoGenerator
 
     //check skin textures
     const textureCheck = await Promise.all(
-      skins.map((skin) => this.validateTextureImage(skin, packItems, isMCCreator))
+      skins.map((skin) => this.validateTextureImage(skin, packItems, isMCCreator, checkRealFormat))
     );
     const textureResults = textureCheck.flatMap((result) => result);
 
@@ -234,7 +247,8 @@ export default class CheckSkinPackJsonGenerator implements IProjectInfoGenerator
   private async validateTextureImage(
     skin: Skin,
     items: readonly ProjectItem[],
-    isMCCreator: boolean
+    isMCCreator: boolean,
+    checkRealFormat: boolean
   ): Promise<ProjectInfoItem[]> {
     const textureFile = await getEnsuredFile(items, (item) => item.name === skin.texture);
     if (!textureFile) {
@@ -255,6 +269,17 @@ export default class CheckSkinPackJsonGenerator implements IProjectInfoGenerator
 
     const width = texture.width;
     const height = texture.height;
+
+    // The Marketplace decodes skins and requires real PNG bytes. Check before
+    // the dimensions, which exifr cannot read from most JPEGs.
+    if (checkRealFormat) {
+      const format = getLoadedImageFormat(textureFile);
+
+      if (format !== "png") {
+        const message = `Skin texture ${textureName} is not a valid PNG image (its contents are ${format}).`;
+        return [resultFromTestWithMessage(Tests.TextureNotPng, this.id, message)];
+      }
+    }
 
     if (!width || !height || texture.errorMessage) {
       const message = `Failed to read dimensions from texture: ${textureName} ${texture.errorMessage}`;

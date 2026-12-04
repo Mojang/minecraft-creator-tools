@@ -378,7 +378,7 @@ describe("renderVanillaMissingArgs", async () => {
     this.timeout(15000);
 
     // Run without required type arg
-    const process = spawn("node", ["./toolbuild/jsn/cli/index.mjs", "rendervanilla"]);
+    const process = spawn("node", ["./toolbuild/jsn/cli/index.mjs", "render", "vanilla"]);
 
     collectLines(process.stdout, stdoutLines);
     collectLines(process.stderr, stderrLines);
@@ -497,7 +497,19 @@ function runCli(args: string[], cwd?: string): Promise<{ exitCode: number | null
 }
 
 describe("skillsCommand", () => {
-  const skillNames = ["create-block", "create-item", "create-mob", "creator-tools-cli", "debug-addon", "design-model"];
+  const skillNames = [
+    "add-script",
+    "create-block",
+    "create-item",
+    "create-mob",
+    "creator-tools-cli",
+    "debug-addon",
+    "design-model",
+    "override-vanilla",
+    "particles",
+    "preview-content",
+    "upgrade-content",
+  ];
   let workingFolder: string;
 
   before(() => {

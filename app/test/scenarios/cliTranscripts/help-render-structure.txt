@@ -28,8 +28,8 @@ FLAGS
   --skeleton              Overlay bone pivots and their parent connections on
                           named model geometry
   --environment <preset>  Choose neutral or biome-inspired lighting, sky, and
-                          ground (choices: neutral, plains, desert, snowy;
-                          default: neutral)
+                          ground (choices: neutral, plains, desert, snowy,
+                          transparent; default: neutral)
   --time-of-day <time>    Choose the time for a biome environment (default:
                           noon) (choices: noon, sunset, night)
   --width <pixels>        Set each view's width in pixels; a four-view sheet is

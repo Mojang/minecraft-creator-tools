@@ -12,7 +12,7 @@ import ILocalUtilities, { Platform } from "../core/ILocalUtilities";
 import Log from "../core/Log";
 import IConversionSettings from "../core/IConversionSettings";
 import ImageCodecNode from "./ImageCodecNode";
-import { requestMetadata } from "../core/MetadataRequest";
+import { metadataRequestTimeoutFromEnvironment, requestMetadata } from "../core/MetadataRequest";
 
 /**
  * Ports that should never be used for MCTools HTTP servers.
@@ -114,6 +114,12 @@ export const UNSAFE_PORTS: ReadonlySet<number> = new Set([
 ]);
 
 export default class LocalUtilities implements ILocalUtilities {
+  /**
+   * Whole-request bound for getMetadataJson. Tests that start the CLI can't set this property, so
+   * they set MCT_TEST_METADATA_TIMEOUT_MS instead, which can only shorten the production bound.
+   */
+  metadataRequestTimeoutMs = metadataRequestTimeoutFromEnvironment(process.env.MCT_TEST_METADATA_TIMEOUT_MS);
+
   async getMetadataJson<T>(url: string): Promise<T> {
     const controller = new AbortController();
     // Axios forwards agent options to its CONNECT agent. The signal must reach the
@@ -121,7 +127,7 @@ export default class LocalUtilities implements ILocalUtilities {
     const socketOptions = { keepAlive: false, signal: controller.signal };
     const agent = new https.Agent(socketOptions);
     try {
-      return await requestMetadata<T>(url, { httpsAgent: agent }, controller);
+      return await requestMetadata<T>(url, { httpsAgent: agent }, controller, this.metadataRequestTimeoutMs);
     } finally {
       agent.destroy();
     }

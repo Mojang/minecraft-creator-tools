@@ -11,6 +11,7 @@ import ResourceManifestDefinition from "./ResourceManifestDefinition";
 import SkinManifestDefinition from "./SkinManifestDefinition";
 import PersonaManifestDefinition from "./PersonaManifestDefinition";
 import DesignManifestDefinition from "./DesignManifestDefinition";
+import StorageUtilities from "../storage/StorageUtilities";
 import Log from "../core/Log";
 
 export enum PackType {
@@ -96,6 +97,12 @@ export default class Pack {
     return manifest;
   }
 
+  /**
+   * The project items that make up this pack: everything under the pack's folder except the
+   * contents of archives (.mcpack, .mcaddon, .zip, ...) saved inside it. The game doesn't open an
+   * archive inside a pack, so a packaged copy saved in the pack folder holds separate packs, and its
+   * manifests and files must not be counted as this pack's own.
+   */
   getPackItems(): readonly ProjectItem[] {
     if (!!this._items) {
       return this._items;
@@ -106,8 +113,18 @@ export default class Pack {
       throw new Error("Pack.getPackItems called without a project path");
     }
 
-    this._items = this.project.items.filter((item) => item.projectPath?.startsWith(folderPath));
+    this._items = this.project.items.filter(
+      (item) => item.projectPath?.startsWith(folderPath) && !Pack.isInNestedArchive(item.projectPath, folderPath)
+    );
     return this._items;
+  }
+
+  /**
+   * Whether `itemPath` is inside an archive file stored under `folderPath`. Items inside an archive
+   * have project paths of the form `<archive path>#/<path inside the archive>`.
+   */
+  static isInNestedArchive(itemPath: string, folderPath: string): boolean {
+    return StorageUtilities.getContainerPathParts(itemPath.substring(folderPath.length)).length > 1;
   }
 
   hasVibrantVisualsContent(): boolean {

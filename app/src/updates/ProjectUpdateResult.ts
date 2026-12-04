@@ -64,6 +64,9 @@ export default class ProjectUpdateResult {
       case UpdateResultType.updatedFile:
         return "Updated file";
 
+      case UpdateResultType.skipped:
+        return "Skipped";
+
       default:
         return "Unknown";
     }

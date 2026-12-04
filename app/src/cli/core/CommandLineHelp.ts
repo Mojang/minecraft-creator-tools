@@ -24,6 +24,7 @@ import Utilities from "../../core/Utilities";
 import { INVALID_INPUT_FILE_OPTION_MESSAGE, isValidInputFileOption } from "./InputFileOption";
 import { INVALID_PROJECT_PREFIX_OPTION_MESSAGE, isValidProjectPrefixOption } from "./ProjectPrefixOption";
 import { renderSplash } from "./CliSplash";
+import { formatDeprecatedCommandWarning } from "./CommandRegistry";
 import {
   CommandHelpMetadata,
   IHelpRenderContext,
@@ -71,6 +72,14 @@ export function configureCommandLineHelp(program: Command, options: ICommandLine
   const getMetadata = (command: Command) =>
     command === helpCommand ? helpCommandMetadata : options.getMetadata(command);
 
+  // `mct help rendermodel` warns like `mct rendermodel --help` does (see DEPRECATED_COMMAND_NAMES).
+  helpCommand.hook("preAction", (_help, action) => {
+    const target = resolveCommandPath(program, action.args).command;
+    if (target && getMetadata(target)?.deprecatedFor) {
+      program.configureOutput().writeErr?.(formatDeprecatedCommandWarning(target.name()) + "\n");
+    }
+  });
+
   forEachCommand(program, (command) => {
     // Groups have no action: bare groups print help with exit 1 before CLI startup, and
     // unknown children get contextual recovery even when leaf-specific flags follow them.
@@ -80,6 +89,11 @@ export function configureCommandLineHelp(program: Command, options: ICommandLine
     } else if (command.parent && command.parent !== program) {
       const helpPath = formatCommandPath(program, command).split(" ").slice(1).join(" ");
       command.showHelpAfterError(`Run \`${program.name()} help ${helpPath}\` for more information.`);
+    } else if (getMetadata(command)?.deprecatedFor) {
+      // A deprecated one-word name points at its group command's help, as that command does.
+      command.showHelpAfterError(
+        `Run \`${program.name()} help ${getMetadata(command)?.deprecatedFor}\` for more information.`
+      );
     }
     // Commander echoes argv into errors (unknown option, invalid choice). Escape control characters
     // so an argument can't inject terminal escape sequences. Set per command: each command copied
@@ -111,7 +125,13 @@ export function configureCommandLineHelp(program: Command, options: ICommandLine
           return renderSplash(program, context).join("\n") + "\n";
         }
 
-        return renderCommandHelp(program, target, context);
+        // Help for a deprecated one-word name is its group command's help.
+        const deprecatedFor = getMetadata(target)?.deprecatedFor;
+        const helpTarget = deprecatedFor
+          ? (resolveCommandPath(program, deprecatedFor.split(" ")).command ?? target)
+          : target;
+
+        return renderCommandHelp(program, helpTarget, context);
       },
     });
   });

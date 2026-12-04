@@ -26,15 +26,21 @@
  * - commands: Map<string, ICommand> - Name/alias → command lookup
  * - commandsByTaskType: Map<TaskType, ICommand> - TaskType → command lookup
  * - capturedState: Holds the captured TaskType and arguments after parsing
- * - A metadata.route creates a second Commander leaf, not a second ICommand or TaskType.
- *   Both leaves use the same argument definitions, configure method, and capture handler.
+ * - A two-word name such as "render model" places the command in a group from COMMAND_GROUPS:
+ *   Commander gets a "render" group with no action and a "model" leaf beneath it.
  *   Help and pre-action guards resolve Commander objects through getForCommand(), never by
- *   leaf name alone: "model" must retain rendermodel's effects and inherited options.
+ *   leaf name alone: "model" must keep the effects and inherited options of "render model".
+ * - DEPRECATED_COMMAND_NAMES adds a hidden root leaf for each old one-word name, such as
+ *   "rendermodel", configured from the same ICommand as its group command, so it parses, guards,
+ *   and runs exactly like "render model". A preSubcommand hook prints a deprecation warning to the
+ *   program's error output (stderr) before the leaf parses, so the warning also appears with --help
+ *   and usage errors. Help never lists these leaves, even with --all-commands, and help for one shows
+ *   its group command's help.
  *
  * The registry enforces uniqueness:
- * - Each command name must be unique
+ * - Each command name must be unique, and a two-word name must start with a known group
  * - Each TaskType can only have one command
- * - Aliases cannot conflict with command names or other aliases
+ * - Aliases cannot conflict with command names, other aliases, or deprecated names
  *
  * RELATED FILES:
  * - ICommand.ts: Interface that all commands implement
@@ -43,14 +49,9 @@
  * - CommandContextFactory.ts: Creates context passed to command.execute()
  *
  * CATEGORY SYSTEM:
- * Commands are organized into categories, which CommandHelpWriter uses to group root help:
- * - Validation: validate, search, aggregate-reports, profile-validation
- * - Project: create, add, fix, info, set, export-addon, export-world, deploy
- * - Server: serve, mcp, dedicated-serve, passcodes, eula, set-server-props
- * - Render: build-structure, render-structure, render-model, render-vanilla
- * - Docs: docs-generate-* commands for documentation generation
- * - World: world, ensure-world, deploy-test-world
- * - Content: view, edit, version, autotest, run-tests
+ * Each command's metadata.category (Project, Validation, Render, ...) decides where root help lists
+ * it; see CATEGORY_ORDER in CommandHelpWriter.ts. Root help lists a group once, under the category
+ * in COMMAND_GROUPS, and the group's help lists its commands.
  *
  * HELP:
  * Help is rendered by CommandHelpWriter from the Commander tree built here plus each command's
@@ -83,6 +84,47 @@ const COMMAND_GROUPS = {
   },
 };
 
+type CommandGroupName = keyof typeof COMMAND_GROUPS;
+
+function isCommandGroup(name: string): name is CommandGroupName {
+  return Object.prototype.hasOwnProperty.call(COMMAND_GROUPS, name);
+}
+
+/**
+ * The one-word names the render and export commands had before their groups existed, with the command each one runs.
+ * They stay hidden, print a deprecation warning, and are removed in Creator Tools 0.23.0.
+ */
+export const DEPRECATED_COMMAND_NAMES: Readonly<Record<string, string>> = {
+  rendermodel: "render model",
+  rm: "render model",
+  renderstructure: "render structure",
+  renstruct: "render structure",
+  renderst: "render structure",
+  rendervanilla: "render vanilla",
+  rv: "render vanilla",
+  renderbatch: "render batch",
+  rb: "render batch",
+  exportaddon: "export addon",
+  exportworld: "export world",
+};
+
+function isDeprecatedCommandName(name: string): boolean {
+  return Object.prototype.hasOwnProperty.call(DEPRECATED_COMMAND_NAMES, name);
+}
+
+/** The warning for running a command by a name in DEPRECATED_COMMAND_NAMES. */
+export function formatDeprecatedCommandWarning(name: string): string {
+  return (
+    `Warning: \`mct ${name}\` is deprecated and will be removed in Creator Tools 0.23.0. ` +
+    `Use \`mct ${DEPRECATED_COMMAND_NAMES[name]}\` instead.`
+  );
+}
+
+/** The words of a command name as users type them: ["validate"], or ["render", "model"] in a group. */
+export function getCommandPath(name: string): string[] {
+  return name.split(" ");
+}
+
 /**
  * Captured state from Commander action handlers.
  * This replaces the global variables previously used in index.ts.
@@ -93,7 +135,7 @@ export interface ICapturedCommandState {
 
   /**
    * Captured positional arguments, keyed by contextField.
-   * e.g., { mode: 'mcuwp', type: 'block', newName: 'MyProject' }
+   * e.g., { mode: 'retail', type: 'block', newName: 'MyProject' }
    */
   args: Record<string, string | undefined>;
 
@@ -112,6 +154,7 @@ export class CommandRegistry {
   private commandsByTaskType: Map<TaskType, ICommand> = new Map();
   private commanderCommands = new WeakMap<Command, ICommand>();
   private commanderGroups = new WeakMap<Command, CommandHelpMetadata>();
+  private deprecatedCommanders = new WeakMap<Command, string>();
 
   /** Captured state after Commander parses and executes an action */
   private capturedState: ICapturedCommandState = {
@@ -125,17 +168,21 @@ export class CommandRegistry {
    * @param command The command to register
    */
   register(command: ICommand): void {
-    const { name, taskType, aliases, route } = command.metadata;
+    const { name, taskType, aliases } = command.metadata;
+    const path = getCommandPath(name);
+
+    if (path.length > 2 || (path.length === 2 && !isCommandGroup(path[0]))) {
+      throw new Error(`Command '${name}' must be one word, or a group from COMMAND_GROUPS and one word`);
+    }
 
     const lowerName = name.toLowerCase();
-    const routeName = route?.join(" ").toLowerCase();
-    if (routeName && this.commands.has(routeName)) {
-      throw new Error(`Command route '${routeName}' is already registered`);
-    }
 
     // Register by name
     if (this.commands.has(lowerName)) {
       throw new Error(`Command '${name}' is already registered`);
+    }
+    if (isDeprecatedCommandName(lowerName)) {
+      throw new Error(`Command '${name}' conflicts with a deprecated command name`);
     }
     this.commands.set(lowerName, command);
 
@@ -145,19 +192,16 @@ export class CommandRegistry {
     }
     this.commandsByTaskType.set(taskType, command);
 
-    // Register aliases
+    // Register aliases. In a group, an alias replaces the last word, so it's stored with the group.
     if (aliases) {
+      const prefix = path.slice(0, -1).join(" ");
       for (const alias of aliases) {
-        const lowerAlias = alias.toLowerCase();
-        if (this.commands.has(lowerAlias)) {
+        const lowerAlias = (prefix ? `${prefix} ${alias}` : alias).toLowerCase();
+        if (this.commands.has(lowerAlias) || isDeprecatedCommandName(lowerAlias)) {
           throw new Error(`Command alias '${alias}' conflicts with existing command`);
         }
         this.commands.set(lowerAlias, command);
       }
-    }
-
-    if (routeName) {
-      this.commands.set(routeName, command);
     }
   }
 
@@ -189,29 +233,19 @@ export class CommandRegistry {
     return this.commandsByTaskType.get(taskType);
   }
 
-  /** Resolve a parsed leaf to its implementation, including nested routes. */
+  /** Resolve a parsed leaf to its implementation, including commands in a group. */
   getForCommand(command: Command): ICommand | undefined {
     return this.commanderCommands.get(command);
   }
 
+  /** Help metadata for a Commander command: a registered command's metadata, or a group's. */
   getHelpMetadata(command: Command): CommandHelpMetadata | undefined {
-    const implementation = this.getForCommand(command);
-    if (!implementation) {
-      return this.commanderGroups.get(command);
+    const metadata = this.getForCommand(command)?.metadata;
+    const deprecatedName = this.deprecatedCommanders.get(command);
+    if (metadata && deprecatedName) {
+      return { ...metadata, deprecatedFor: DEPRECATED_COMMAND_NAMES[deprecatedName] };
     }
-
-    const metadata = implementation.metadata;
-    if (!metadata.route) {
-      return metadata;
-    }
-
-    if (command.name() !== metadata.name) {
-      return metadata;
-    }
-    return {
-      ...metadata,
-      learnMore: [...(metadata.learnMore ?? []), `Also available as \`mct ${metadata.route.join(" ")}\`.`],
-    };
+    return metadata ?? this.commanderGroups.get(command);
   }
 
   /**
@@ -282,42 +316,30 @@ export class CommandRegistry {
    * Configure a Commander.js program with all registered commands.
    *
    * This method:
-   * 1. Creates a Commander command for each registered ICommand
+   * 1. Creates a Commander command for each registered ICommand, inside its group for a
+   *    two-word name such as "render model" (creating the group the first time)
    * 2. Adds arguments from metadata.arguments[]
    * 3. Adds aliases from metadata.aliases[]
    * 4. Calls command.configure() for custom options
    * 5. Sets up action handler to capture args and taskType
+   * 6. Adds a hidden root leaf for each name in DEPRECATED_COMMAND_NAMES
    *
    * @param program The Commander.js program instance
    */
   configureCommander(program: Command): void {
-    const groups = new Map<string, Command>();
+    const groups = new Map<CommandGroupName, Command>();
     for (const command of this.getAll()) {
-      const { name, route, aliases, debugOnly, internal } = command.metadata;
+      const { name, aliases, debugOnly, internal } = command.metadata;
 
       // Skip debug-only commands unless in debug mode
       if (debugOnly && !Utilities.isDebug) {
         continue;
       }
 
-      let group: Command | undefined;
-      if (route) {
-        group = groups.get(route[0]);
-        if (!group) {
-          const metadata = COMMAND_GROUPS[route[0]];
-          group = program.command(route[0]).description(metadata.description);
-          groups.set(route[0], group);
-          this.commanderGroups.set(group, {
-            ...metadata,
-            globalOptionGroups: [],
-            omitProcessOptions: true,
-          });
-        }
-      }
-
-      // Compatibility routes stay visible to Commander's suggestions and lookup. Only the
-      // root help renderer omits them by default, so legacy error-text probes don't change.
-      const cmd = program.command(name, { hidden: !!internal });
+      const path = getCommandPath(name);
+      // register() only accepts a two-word name whose first word is in COMMAND_GROUPS.
+      const parent = path.length > 1 ? this.ensureGroup(program, groups, path[0] as CommandGroupName) : program;
+      const cmd = parent.command(path[path.length - 1], { hidden: !!internal });
 
       // Add aliases
       if (aliases && aliases.length > 0) {
@@ -325,10 +347,43 @@ export class CommandRegistry {
       }
 
       this.configureLeaf(cmd, command);
-      if (group && route) {
-        this.configureLeaf(group.command(route[1]), command);
+    }
+
+    // Hidden root leaves for the deprecated names, configured from their group command's ICommand.
+    for (const [name, target] of Object.entries(DEPRECATED_COMMAND_NAMES)) {
+      const command = this.get(target);
+      if (command) {
+        const cmd = program.command(name, { hidden: true });
+        this.deprecatedCommanders.set(cmd, name);
+        this.configureLeaf(cmd, command);
       }
     }
+
+    // Warn before the leaf parses, so --help and usage errors warn too. The program's error output is
+    // stderr (tests capture it), which keeps stdout clean for --json records and `render batch --stdin`
+    // frames, and still reaches scripts that pass -q.
+    program.hook("preSubcommand", (_program, subcommand) => {
+      const deprecatedName = this.deprecatedCommanders.get(subcommand);
+      if (deprecatedName) {
+        program.configureOutput().writeErr?.(formatDeprecatedCommandWarning(deprecatedName) + "\n");
+      }
+    });
+  }
+
+  /** The Commander command for a group, which has help but no action. */
+  private ensureGroup(program: Command, groups: Map<CommandGroupName, Command>, name: CommandGroupName): Command {
+    let group = groups.get(name);
+    if (!group) {
+      const metadata = COMMAND_GROUPS[name];
+      group = program.command(name).description(metadata.description);
+      groups.set(name, group);
+      this.commanderGroups.set(group, {
+        ...metadata,
+        globalOptionGroups: [],
+        omitProcessOptions: true,
+      });
+    }
+    return group;
   }
 
   private configureLeaf(cmd: Command, command: ICommand): void {

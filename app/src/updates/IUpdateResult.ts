@@ -4,6 +4,8 @@
 export enum UpdateResultType {
   updatedFile = 1,
   noChange = 0,
+  /** The updater left a file alone on purpose; the message says why and what to do instead. */
+  skipped = 2,
   internalProcessingError = 99,
 }
 

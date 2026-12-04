@@ -41,6 +41,19 @@ export const MERGE_ON_COPY_FILE_NAMES = [
   "music_definitions.json",
 ];
 
+// The behavior pack folders whose definitions inferPackNamespace reads, with each definition's root key.
+const PACK_DEFINITION_FOLDERS: [string, string][] = [
+  ["blocks", "minecraft:block"],
+  ["items", "minecraft:item"],
+  ["entities", "minecraft:entity"],
+];
+
+const MAX_NAMESPACE_SAMPLE_FILES = 100;
+
+// A "namespace:name" identifier, capturing the namespace. Anything else (no colon, more than one,
+// spaces) isn't a usable identifier, so it can't suggest a namespace.
+const NAMESPACED_ID_PATTERN = /^([A-Za-z0-9_.-]+):[A-Za-z0-9_.\/-]+$/;
+
 export const MATERIAL_NAMES_TO_FIXUP = [
   "cold",
   "warm",
@@ -359,7 +372,7 @@ export default class ProjectCreateManager {
     await project.save();
   }
 
-  static getReplacedCreationData(project: Project, galleryItem: IGalleryItem, newName: string) {
+  static getReplacedCreationData(project: Project, galleryItem: IGalleryItem, newName: string, namespace?: string) {
     if (galleryItem.creationData === undefined) {
       return undefined;
     }
@@ -367,7 +380,7 @@ export default class ProjectCreateManager {
     try {
       let creationDataStr = JSON.stringify(galleryItem.creationData);
 
-      creationDataStr = this.replaceNamesInContent(creationDataStr, project, galleryItem, newName, []);
+      creationDataStr = this.replaceNamesInContent(creationDataStr, project, galleryItem, newName, [], namespace);
 
       return JSON.parse(creationDataStr);
     } catch (e) {
@@ -419,7 +432,13 @@ export default class ProjectCreateManager {
       if (blockTypeItem.primaryFile) {
         const blockType = await BlockTypeDefinition.ensureOnFile(blockTypeItem.primaryFile);
 
-        const creationData = this.getReplacedCreationData(project, blockTypeProject, blockTypeName);
+        // The copy picked the namespace from the pack it went into, so reuse the one the block ended up with.
+        const creationData = this.getReplacedCreationData(
+          project,
+          blockTypeProject,
+          blockTypeName,
+          ProjectCreateManager._getNamespaceOfId(blockType?.id)
+        );
 
         if (blockType) {
           await blockType.ensureBlockAndTerrainLinks(project, creationData);
@@ -518,40 +537,332 @@ export default class ProjectCreateManager {
    * Writes one file copied out of a gallery item (or an existing project item) into the project.
    *
    * Most files belong solely to the thing being added, so a plain overwrite is right. The pack-wide
-   * catalogs are the exception: they are shared by every block and item in the pack, so the copied
-   * entries are merged into whatever the project already has rather than replacing the file.
+   * catalogs and .lang files are the exception: they are shared by every block and item in the pack,
+   * so only the entries the project doesn't have yet are added. The project's existing values win, so
+   * the template's header fields (resource_pack_name, texture_name, padding, num_mip_levels) and
+   * translations never replace the creator's own. The one exception is `ownKeys`, the entries that
+   * belong to the item being added (see _renameCopiedContent), which callers pass only when an add
+   * reuses an existing item's name: the template's values replace that item's old ones, so its catalog
+   * entries match its new definition.
+   * A catalog that already has content but can't be parsed (or a copied one that can't) is left as it
+   * is, because overwriting it would lose every entry the project has.
    *
    * Either way the cached parse is dropped afterwards. Definitions hold onto a parsed copy of their
    * file and only reparse when unloaded, so without this a terrain texture catalog that the editor
    * already opened keeps answering questions about its previous contents and the new block looks like
    * it has no texture.
    */
-  private static async _writeCopiedFile(targetFile: IFile, content: string | Uint8Array) {
-    if (typeof content === "string" && MERGE_ON_COPY_FILE_NAMES.includes(targetFile.name.toLowerCase())) {
+  private static async _writeCopiedFile(
+    targetFile: IFile,
+    content: string | Uint8Array,
+    ownKeys?: ReadonlySet<string>
+  ) {
+    const fileName = targetFile.name.toLowerCase();
+
+    if (typeof content === "string" && fileName.endsWith(".lang")) {
       if (!targetFile.isContentLoaded) {
         await targetFile.loadContent();
       }
 
-      const existing = StorageUtilities.getJsonObject(targetFile);
+      const existing = typeof targetFile.content === "string" ? targetFile.content : "";
 
-      if (existing && typeof existing === "object") {
+      targetFile.setContent(ProjectCreateManager.mergeLangContent(existing, content, ownKeys));
+      StorageUtilities.invalidateParsedContent(targetFile);
+      return;
+    }
+
+    if (typeof content === "string" && MERGE_ON_COPY_FILE_NAMES.includes(fileName)) {
+      if (!targetFile.isContentLoaded) {
+        await targetFile.loadContent();
+      }
+
+      if (typeof targetFile.content === "string" && targetFile.content.trim().length > 0) {
+        const existing = StorageUtilities.getJsonObject(targetFile);
+        let incoming: unknown;
+
         try {
-          const incoming = JSON.parse(Utilities.fixJsonContent(content));
-
-          if (incoming && typeof incoming === "object") {
-            targetFile.setContent(JSON.stringify(StorageUtilities.deepMergeJsonObjects(existing, incoming), null, 2));
-            StorageUtilities.invalidateParsedContent(targetFile);
-            return;
-          }
-        } catch (e) {
-          // A catalog that can't be parsed can't be merged safely, so fall through to overwriting it.
-          Log.error("Could not merge '" + targetFile.name + "' while copying gallery content: " + e);
+          incoming = JSON.parse(Utilities.fixJsonContent(content));
+        } catch {
+          incoming = undefined;
         }
+
+        const existingIsValid = !!existing && typeof existing === "object";
+
+        if (existingIsValid && incoming && typeof incoming === "object") {
+          const replacePath = ownKeys ? (path: string[]) => ownKeys.has(JSON.stringify(path)) : undefined;
+
+          targetFile.setContent(
+            JSON.stringify(StorageUtilities.addMissingJsonValues(existing, incoming, replacePath), null, 2)
+          );
+        } else {
+          Log.error(
+            "Couldn't add the copied entries to '" +
+              targetFile.fullPath +
+              "' because " +
+              (existingIsValid ? "the copied file" : "it") +
+              " isn't valid JSON. Left it unchanged."
+          );
+        }
+
+        StorageUtilities.invalidateParsedContent(targetFile);
+        return;
       }
     }
 
     targetFile.setContent(content);
     StorageUtilities.invalidateParsedContent(targetFile);
+  }
+
+  private static _getLangKey(line: string): string | undefined {
+    const trimmed = line.trim();
+
+    if (trimmed.length === 0 || trimmed.startsWith("##")) {
+      return undefined;
+    }
+
+    const equalsIndex = trimmed.indexOf("=");
+
+    if (equalsIndex <= 0) {
+      return undefined;
+    }
+
+    // Like Lang's parser, only the line is trimmed: "key =value" defines "key ", not "key".
+    return trimmed.substring(0, equalsIndex);
+  }
+
+  /**
+   * Appends the translations from a copied .lang file whose keys the existing file doesn't define.
+   * Existing lines (and their translations) are left untouched. The template's pack.* keys are
+   * skipped, because they name the template's pack rather than the creator's. When the copied file
+   * defines a key twice, its last line is the one the game uses, so that's the one taken. Existing lines
+   * for `replaceKeys` are the exception: they're replaced in place by the copied file's line.
+   */
+  static mergeLangContent(existing: string, incoming: string, replaceKeys?: ReadonlySet<string>): string {
+    const incomingLines = new Map<string, string>();
+
+    for (const line of incoming.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+      const key = ProjectCreateManager._getLangKey(line);
+
+      if (key && !key.startsWith("pack.")) {
+        incomingLines.set(key, line);
+      }
+    }
+
+    // Split keeping the line breaks, so lines that aren't replaced keep their original endings.
+    const existingParts = existing.split(/(\r?\n)/);
+    const existingKeys = new Set<string>();
+    let replacedAny = false;
+
+    for (let i = 0; i < existingParts.length; i += 2) {
+      const key = ProjectCreateManager._getLangKey(existingParts[i]);
+
+      if (key) {
+        const replacement = replaceKeys?.has(key) ? incomingLines.get(key) : undefined;
+
+        if (replacement !== undefined) {
+          existingParts[i] = (existingParts[i].startsWith("\uFEFF") ? "\uFEFF" : "") + replacement;
+          replacedAny = true;
+        }
+
+        existingKeys.add(key);
+      }
+    }
+
+    if (replacedAny) {
+      existing = existingParts.join("");
+    }
+
+    const linesToAdd = Array.from(incomingLines)
+      .filter(([key]) => !existingKeys.has(key))
+      .map(([, line]) => line);
+
+    if (linesToAdd.length === 0) {
+      return existing;
+    }
+
+    if (existing.trim().length === 0) {
+      return linesToAdd.join("\n") + "\n";
+    }
+
+    const eol = existing.includes("\r\n") ? "\r\n" : "\n";
+    const separator = existing.endsWith("\n") ? "" : eol;
+
+    return existing + separator + linesToAdd.join(eol) + eol;
+  }
+
+  /**
+   * The namespace to give content copied into a behavior pack. A namespace configured on the project
+   * wins; otherwise the one the pack's existing blocks, items, and entities use (see inferPackNamespace),
+   * so new content matches it instead of getting a namespace derived from the project's name; otherwise
+   * the project's short name. Computed per copy rather than stored on the project, because a copy can
+   * target a pack other than the default one. An empty configured namespace is what clearing the
+   * project's namespace field leaves, so it counts as not configured.
+   */
+  static async getNamespaceForPack(project: Project, bpFolder: IFolder): Promise<string> {
+    if (project.defaultNamespace) {
+      return project.defaultNamespace;
+    }
+
+    return (await ProjectCreateManager.inferPackNamespace(bpFolder)) ?? project.effectiveShortName;
+  }
+
+  /**
+   * The namespace most used by the block, item, and entity identifiers in one behavior pack, or
+   * undefined when the pack has none. Reads the pack's own blocks/, items/, and entities/ folders, so
+   * another pack's namespace (which would be wrong for this one) never counts, and it works whether or
+   * not the project has inferred its items yet. Identifiers that aren't "namespace:name" strings, files
+   * that don't parse, and the minecraft namespace are ignored. Reads at most 100 files.
+   */
+  static async inferPackNamespace(bpFolder: IFolder): Promise<string | undefined> {
+    const namespaceCounts = new Map<string, number>();
+    const definitionFiles: { file: IFile; rootKey: string }[] = [];
+
+    if (!(await ProjectCreateManager._tryLoadFolder(bpFolder))) {
+      return undefined;
+    }
+
+    for (const [folderName, rootKey] of PACK_DEFINITION_FOLDERS) {
+      const folder = Object.entries(bpFolder.folders).find(([name]) => name.toLowerCase() === folderName)?.[1];
+
+      if (folder) {
+        await ProjectCreateManager._collectJsonFiles(folder, rootKey, definitionFiles, MAX_NAMESPACE_SAMPLE_FILES);
+      }
+    }
+
+    for (const { file, rootKey } of definitionFiles) {
+      let identifier: unknown;
+
+      // A file that can't be read or parsed only loses its vote; it mustn't stop the add.
+      try {
+        if (!file.isContentLoaded) {
+          await file.loadContent();
+        }
+
+        if (typeof file.content !== "string") {
+          continue;
+        }
+
+        identifier = JSON.parse(Utilities.fixJsonContent(file.content))?.[rootKey]?.description?.identifier;
+      } catch (e: any) {
+        Log.debug("Skipping '" + file.fullPath + "' when inferring the pack's namespace: " + e?.message);
+        continue;
+      }
+
+      const namespace = ProjectCreateManager._getNamespaceOfId(identifier);
+
+      if (namespace && namespace !== "minecraft") {
+        namespaceCounts.set(namespace, (namespaceCounts.get(namespace) ?? 0) + 1);
+      }
+    }
+
+    let mostUsed: string | undefined;
+    let mostUsedCount = 0;
+
+    for (const [namespace, count] of namespaceCounts) {
+      if (count > mostUsedCount) {
+        mostUsed = namespace;
+        mostUsedCount = count;
+      }
+    }
+
+    return mostUsed;
+  }
+
+  /** Adds the .json files in a folder and its subfolders to `files`, until it holds `max`. */
+  private static async _collectJsonFiles(
+    folder: IFolder,
+    rootKey: string,
+    files: { file: IFile; rootKey: string }[],
+    max: number
+  ) {
+    if (!(await ProjectCreateManager._tryLoadFolder(folder))) {
+      return;
+    }
+
+    for (const file of Object.values(folder.files)) {
+      if (files.length >= max) {
+        return;
+      }
+
+      if (file && file.name.toLowerCase().endsWith(".json")) {
+        files.push({ file, rootKey });
+      }
+    }
+
+    for (const subFolder of Object.values(folder.folders)) {
+      if (files.length >= max) {
+        return;
+      }
+
+      if (subFolder) {
+        await ProjectCreateManager._collectJsonFiles(subFolder, rootKey, files, max);
+      }
+    }
+  }
+
+  /**
+   * Whether the item a copy writes already exists, which means an add reuses an existing item's name.
+   * Only then do the template's entries for the item replace the catalog and lang entries the project
+   * already has under the same keys (see _writeCopiedFile). For a new item, an existing entry with one of
+   * its keys belongs to something else, such as another block's texture, so the project's value is kept.
+   *
+   * Only the item's own definition counts: the first of the copied behavior pack files (`bpSubPaths`,
+   * relative to the source pack) in the folder for its type. A template lists its one definition there,
+   * and a duplicated project item's files start with its own (see collectRelatedFilePaths). Other files a
+   * duplicate brings along, such as a loot table and the items it drops, belong to other things, so they
+   * don't count, even when the copy renames them too.
+   */
+  private static async _isReplacingItem(
+    bpFolder: IFolder,
+    bpSubPaths: string[],
+    project: Project,
+    galleryProject: IGalleryItem,
+    newName: string
+  ): Promise<boolean> {
+    const definitionFolder =
+      galleryProject.type === GalleryItemType.blockType
+        ? "/blocks/"
+        : galleryProject.type === GalleryItemType.itemType
+          ? "/items/"
+          : galleryProject.type === GalleryItemType.entityType
+            ? "/entities/"
+            : undefined;
+    const ownDefinition = definitionFolder
+      ? bpSubPaths.find((path) => path.toLowerCase().startsWith(definitionFolder))
+      : undefined;
+
+    if (!ownDefinition) {
+      return false;
+    }
+
+    const file = await bpFolder.getFileFromRelativePath(
+      ProjectCreateManager.replaceNamesInPath(ownDefinition, project, galleryProject, newName)
+    );
+
+    return !!file && (await file.exists());
+  }
+
+  /** Loads a folder for inferPackNamespace; one that can't be read is skipped rather than failing the add. */
+  private static async _tryLoadFolder(folder: IFolder): Promise<boolean> {
+    try {
+      if (!folder.isLoaded) {
+        await folder.load();
+      }
+
+      return true;
+    } catch (e: any) {
+      Log.debug("Skipping '" + folder.fullPath + "' when inferring the pack's namespace: " + e?.message);
+      return false;
+    }
+  }
+
+  /** The namespace of a "namespace:name" identifier; undefined for anything else, including non-strings. */
+  private static _getNamespaceOfId(id: unknown): string | undefined {
+    if (typeof id !== "string") {
+      return undefined;
+    }
+
+    return NAMESPACED_ID_PATTERN.exec(id)?.[1];
   }
 
   static async copyGalleryPackFilesAndFixupIds(
@@ -607,6 +918,27 @@ export default class ProjectCreateManager {
       return newTypeName;
     }
 
+    const namespace = await ProjectCreateManager.getNamespaceForPack(project, targetBpFolder);
+    const bpSubPaths: string[] = [];
+
+    for (const filePath of files) {
+      const subPath = filePath.startsWith("/behavior_pack")
+        ? ProjectCreateManager._getPackRelativePath(filePath)
+        : undefined;
+
+      if (subPath !== undefined) {
+        bpSubPaths.push(subPath);
+      }
+    }
+
+    const isReplacingItem = await ProjectCreateManager._isReplacingItem(
+      targetBpFolder,
+      bpSubPaths,
+      project,
+      galleryProject,
+      newTypeName
+    );
+
     // note: '"identifier"', was in this list for entity types, but was removed.
     let contentReplacements = ['"materials"'];
 
@@ -643,15 +975,18 @@ export default class ProjectCreateManager {
             }
 
             let content = sourceFile.content;
+            let ownKeys: Set<string> | undefined;
 
             if (typeof content === "string") {
-              content = ProjectCreateManager.replaceNamesInContent(
+              ({ content, ownKeys } = ProjectCreateManager._renameCopiedContent(
+                targetFile.name,
                 content,
                 project,
                 galleryProject,
                 newTypeName,
-                contentReplacements
-              );
+                contentReplacements,
+                namespace
+              ));
             }
 
             if (typeof content === "string" && ProjectCreateManager.isClientEntityPath(targetPath)) {
@@ -663,7 +998,7 @@ export default class ProjectCreateManager {
                 messagerUpdater("Updating '" + targetFile.fullPath + "'");
               }
 
-              await ProjectCreateManager._writeCopiedFile(targetFile, content);
+              await ProjectCreateManager._writeCopiedFile(targetFile, content, isReplacingItem ? ownKeys : undefined);
             }
           }
         }
@@ -687,29 +1022,32 @@ export default class ProjectCreateManager {
           const targetFile = await targetRpFolder.ensureFileFromRelativePath(targetPath);
           let update = true;
 
-          if (update) {
-            if (dontOverwriteExistingFiles) {
-              const targetExists = await targetFile.exists();
+          if (dontOverwriteExistingFiles) {
+            const targetExists = await targetFile.exists();
 
-              if (targetExists) {
-                update = false;
-              }
+            if (targetExists) {
+              update = false;
             }
+          }
 
+          if (update) {
             if (!sourceFile.isContentLoaded) {
               await sourceFile.loadContent();
             }
 
             let content = sourceFile.content;
+            let ownKeys: Set<string> | undefined;
 
             if (typeof content === "string") {
-              content = ProjectCreateManager.replaceNamesInContent(
+              ({ content, ownKeys } = ProjectCreateManager._renameCopiedContent(
+                targetFile.name,
                 content,
                 project,
                 galleryProject,
                 newTypeName,
-                contentReplacements
-              );
+                contentReplacements,
+                namespace
+              ));
             }
 
             if (typeof content === "string" && ProjectCreateManager.isClientEntityPath(targetPath)) {
@@ -721,7 +1059,7 @@ export default class ProjectCreateManager {
                 messagerUpdater("Updating '" + targetFile.fullPath + "'");
               }
 
-              await ProjectCreateManager._writeCopiedFile(targetFile, content);
+              await ProjectCreateManager._writeCopiedFile(targetFile, content, isReplacingItem ? ownKeys : undefined);
             }
           }
         }
@@ -741,10 +1079,9 @@ export default class ProjectCreateManager {
    *
    * Copying skips a listed file that its pack doesn't have (some templates list files that the current
    * vanilla packs dropped), so this does too. But every listed file it finds must load, each pack the
-   * list names must have at least one of them, and a listed file it doesn't find mustn't be in an empty
-   * folder, which is what a folder whose download failed looks like. So a pack, a folder, or a file that
-   * can't be downloaded fails. The loaded files stay cached, so the copy that follows doesn't download
-   * them again.
+   * list names must have at least one of them, and a listed file it doesn't find mustn't be in a folder
+   * that couldn't be downloaded. So a pack, a folder, or a file that can't be downloaded fails. The loaded
+   * files stay cached, so the copy that follows doesn't download them again.
    *
    * @param sourcePacks The packs to load from. Defaults to the template's own (see _getGallerySourcePackFolders).
    */
@@ -785,7 +1122,7 @@ export default class ProjectCreateManager {
           if (sourceFile.content === null) {
             return false;
           }
-        } else if (ProjectCreateManager._isInEmptyFolder(pack, source.path)) {
+        } else if (ProjectCreateManager._isInFolderThatFailedToLoad(pack, source.path)) {
           return false;
         }
 
@@ -948,17 +1285,16 @@ export default class ProjectCreateManager {
   }
 
   /**
-   * Whether a folder on the way to a file in a pack, starting with the pack itself, is loaded but empty.
-   * Folders in the vanilla packs and the samples aren't empty, but a folder whose download failed is:
-   * HttpFolder logs the failure and marks the folder loaded with nothing in it. Call it after looking
-   * the file up, which loads the folders on its way.
+   * Whether a folder on the way to a file in a pack, starting with the pack itself, failed to load, as
+   * an HttpFolder whose index couldn't be downloaded does. Call it after looking the file up, which loads
+   * the folders on its way.
    */
-  private static _isInEmptyFolder(pack: IFolder, path: string): boolean {
-    const isLoadedAndEmpty = (folder: IFolder) => folder.isLoaded && folder.fileCount === 0 && folder.folderCount === 0;
+  private static _isInFolderThatFailedToLoad(pack: IFolder, path: string): boolean {
+    const failedToLoad = (folder: IFolder) => folder.loadFailed === true;
     let folder = pack;
 
     for (const folderName of path.split("/").slice(1, -1)) {
-      if (isLoadedAndEmpty(folder)) {
+      if (failedToLoad(folder)) {
         return true;
       }
 
@@ -971,7 +1307,7 @@ export default class ProjectCreateManager {
       folder = childFolder;
     }
 
-    return isLoadedAndEmpty(folder);
+    return failedToLoad(folder);
   }
 
   /**
@@ -1149,9 +1485,13 @@ export default class ProjectCreateManager {
       }
     }
 
+    const namespace = await ProjectCreateManager.getNamespaceForPack(project, targetBpFolder);
+
     // We need to classify each file path as BP or RP and extract its sub-path within the pack.
     // Project-relative paths look like "behavior_packs/mypack_bp/entities/zombie.json"
     // or "resource_packs/mypack_rp/entity/zombie.entity.json".
+    const copies: { normalizedPath: string; isBp: boolean; subPath: string; targetPath: string }[] = [];
+
     for (const filePath of filePaths) {
       let normalizedPath = filePath.replace(/\\/g, "/");
 
@@ -1195,7 +1535,23 @@ export default class ProjectCreateManager {
         continue;
       }
 
-      const targetPath = ProjectCreateManager.replaceNamesInPath(subPath, project, galleryProject, newTypeName);
+      copies.push({
+        normalizedPath,
+        isBp,
+        subPath,
+        targetPath: ProjectCreateManager.replaceNamesInPath(subPath, project, galleryProject, newTypeName),
+      });
+    }
+
+    const isReplacingItem = await ProjectCreateManager._isReplacingItem(
+      targetBpFolder,
+      copies.filter((copy) => copy.isBp).map((copy) => copy.subPath),
+      project,
+      galleryProject,
+      newTypeName
+    );
+
+    for (const { normalizedPath, isBp, targetPath } of copies) {
       const targetFolder = isBp ? targetBpFolder : targetRpFolder;
 
       const sourceFile = await projectFolder.getFileFromRelativePath(normalizedPath);
@@ -1223,15 +1579,18 @@ export default class ProjectCreateManager {
         }
 
         let content = sourceFile.content;
+        let ownKeys: Set<string> | undefined;
 
         if (typeof content === "string") {
-          content = ProjectCreateManager.replaceNamesInContent(
+          ({ content, ownKeys } = ProjectCreateManager._renameCopiedContent(
+            targetFile.name,
             content,
             project,
             galleryProject,
             newTypeName,
-            contentReplacements
-          );
+            contentReplacements,
+            namespace
+          ));
         }
 
         if (typeof content === "string" && ProjectCreateManager.isClientEntityPath(targetPath)) {
@@ -1243,7 +1602,7 @@ export default class ProjectCreateManager {
             messagerUpdater("Updating '" + targetFile.fullPath + "'");
           }
 
-          await ProjectCreateManager._writeCopiedFile(targetFile, content);
+          await ProjectCreateManager._writeCopiedFile(targetFile, content, isReplacingItem ? ownKeys : undefined);
         }
       }
     }
@@ -1411,7 +1770,8 @@ export default class ProjectCreateManager {
     project: Project,
     galleryProject: IGalleryItem,
     newName: string,
-    replaceAllExclusions: string[]
+    replaceAllExclusions: string[],
+    namespace?: string
   ) {
     let replacers = galleryProject.nameReplacers;
 
@@ -1423,36 +1783,42 @@ export default class ProjectCreateManager {
     replacers = replacers.slice();
     replacers.push(STANDARD_NAME_TOKEN);
 
-    return this.replaceNamesInContentFromReplacers(content, project, replacers, newName, replaceAllExclusions);
+    return this.replaceNamesInContentFromReplacers(
+      content,
+      project,
+      replacers,
+      newName,
+      replaceAllExclusions,
+      namespace
+    );
   }
 
+  /**
+   * Renames a template's identifiers and file references to newName. Namespaced identifiers get
+   * `namespace`, which defaults to project.effectiveDefaultNamespace.
+   */
   static replaceNamesInContentFromReplacers(
     content: string,
     project: Project,
     replacers: string[],
     newName: string,
-    replaceAllExclusions: string[]
+    replaceAllExclusions: string[],
+    namespace?: string
   ) {
-    newName = newName.toLowerCase();
-    newName = newName.replace(/-/g, "_");
-    newName = newName.replace(/ /g, "_");
+    newName = ProjectCreateManager._normalizeNewName(newName);
 
-    const tempName = Utilities.createRandomLowerId(10);
+    // The placeholders start and end with "~", which no template name has, so the passes below that
+    // rename the template's names can't match part of one. The namespace also goes in only at the end:
+    // put in now, one like "crate_tools" would itself be renamed by those passes.
+    const tempName = "~" + Utilities.createRandomLowerId(10) + "~";
+    const tempNamespace = "~" + Utilities.createRandomLowerId(10) + "~";
+    const newId = tempNamespace + ":" + tempName;
 
     for (const replacer of replacers) {
-      content = Utilities.replaceAll(
-        content,
-        "minecraft:" + replacer,
-        project.effectiveDefaultNamespace + ":" + tempName
-      );
-
-      content = Utilities.replaceAll(content, "demo:" + replacer, project.effectiveDefaultNamespace + ":" + tempName);
-      content = Utilities.replaceAll(
-        content,
-        "starter:" + replacer,
-        project.effectiveDefaultNamespace + ":" + tempName
-      );
-      content = Utilities.replaceAll(content, "sample:" + replacer, project.effectiveDefaultNamespace + ":" + tempName);
+      content = Utilities.replaceAll(content, "minecraft:" + replacer, newId);
+      content = Utilities.replaceAll(content, "demo:" + replacer, newId);
+      content = Utilities.replaceAll(content, "starter:" + replacer, newId);
+      content = Utilities.replaceAll(content, "sample:" + replacer, newId);
 
       content = Utilities.replaceAllExceptInLines(content, ":" + replacer, ":" + tempName, replaceAllExclusions);
 
@@ -1475,7 +1841,130 @@ export default class ProjectCreateManager {
     }
 
     content = Utilities.replaceAll(content, tempName, newName);
+    content = Utilities.replaceAll(content, tempNamespace, namespace ?? project.effectiveDefaultNamespace);
 
     return content;
+  }
+
+  /** How replaceNamesInContentFromReplacers writes a new name into content: lowercase, with _ for - and spaces. */
+  private static _normalizeNewName(newName: string) {
+    return newName.toLowerCase().replace(/-/g, "_").replace(/ /g, "_");
+  }
+
+  /**
+   * Renames a file copied out of a template (see replaceNamesInContent). For a pack-wide catalog or .lang
+   * file, also returns `ownKeys`, the entries that belong to the item being added: the ones the rename
+   * produced, such as its block id, texture names, and translation keys. A .lang file's are its keys; a
+   * JSON catalog's are key paths, each as JSON.stringify(path), so a name like "padding" only ever
+   * matches the item's own entry. The rename uses a placeholder for the name to tell these apart from
+   * the template's entries for its other blocks, which it leaves alone. When renaming gives one of
+   * those the same key as the item's own entry, the item's own entry is the one kept.
+   */
+  private static _renameCopiedContent(
+    fileName: string,
+    content: string,
+    project: Project,
+    galleryProject: IGalleryItem,
+    newName: string,
+    replaceAllExclusions: string[],
+    namespace: string
+  ): { content: string; ownKeys?: Set<string> } {
+    const lowerFileName = fileName.toLowerCase();
+    const isLang = lowerFileName.endsWith(".lang");
+
+    if (!isLang && !MERGE_ON_COPY_FILE_NAMES.includes(lowerFileName)) {
+      return {
+        content: ProjectCreateManager.replaceNamesInContent(
+          content,
+          project,
+          galleryProject,
+          newName,
+          replaceAllExclusions,
+          namespace
+        ),
+      };
+    }
+
+    const placeholder = Utilities.createRandomLowerId(12);
+    const name = ProjectCreateManager._normalizeNewName(newName);
+    const withPlaceholder = ProjectCreateManager.replaceNamesInContent(
+      content,
+      project,
+      galleryProject,
+      placeholder,
+      replaceAllExclusions,
+      namespace
+    );
+    const toFinal = (text: string) => Utilities.replaceAll(text, placeholder, name);
+    const ownKeys = new Set<string>();
+
+    if (isLang) {
+      const lines = withPlaceholder.split(/\r?\n/);
+
+      for (const line of lines) {
+        const key = ProjectCreateManager._getLangKey(line);
+
+        if (key?.includes(placeholder)) {
+          ownKeys.add(toFinal(key));
+        }
+      }
+
+      const keptLines = lines.filter((line) => {
+        const key = ProjectCreateManager._getLangKey(line);
+
+        return !key || key.includes(placeholder) || !ownKeys.has(key);
+      });
+
+      return { content: toFinal(keptLines.join("\n")), ownKeys };
+    }
+
+    let json: unknown;
+
+    try {
+      json = JSON.parse(Utilities.fixJsonContent(withPlaceholder));
+    } catch {
+      return { content: toFinal(withPlaceholder) };
+    }
+
+    ProjectCreateManager._claimOwnEntries(json, placeholder, name, [], ownKeys);
+
+    return { content: toFinal(JSON.stringify(json, null, 2)), ownKeys };
+  }
+
+  /**
+   * Adds the paths of the entries whose keys hold the placeholder to `ownKeys`, under their final names,
+   * and drops any other entry that would end up with the same key.
+   */
+  private static _claimOwnEntries(
+    value: unknown,
+    placeholder: string,
+    name: string,
+    path: string[],
+    ownKeys: Set<string>
+  ) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return;
+    }
+
+    const entries = value as { [key: string]: unknown };
+
+    for (const key of Object.keys(entries)) {
+      if (key.includes(placeholder)) {
+        const finalKey = Utilities.replaceAll(key, placeholder, name);
+
+        delete entries[finalKey];
+        ownKeys.add(JSON.stringify([...path, finalKey]));
+      }
+    }
+
+    for (const [key, child] of Object.entries(entries)) {
+      ProjectCreateManager._claimOwnEntries(
+        child,
+        placeholder,
+        name,
+        [...path, Utilities.replaceAll(key, placeholder, name)],
+        ownKeys
+      );
+    }
   }
 }

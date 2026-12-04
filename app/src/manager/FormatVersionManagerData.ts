@@ -22,7 +22,9 @@ import {
  *                                          currentPlatformVersions suite)
  *   +4  major higher than expected        (error)
  *   +6  minor older than the N-1 window   (recommendation; error in the
- *                                          currentPlatformVersions suite)
+ *                                          currentPlatformVersions suite;
+ *                                          families with oldestAcceptedVersion
+ *                                          only flag versions below it)
  *   +8  minor higher than expected        (warning; suppressed in the
  *                                          currentPlatformVersions suite)
  *   +10 patch lower than expected         (recommendation)
@@ -46,6 +48,12 @@ export interface IFormatVersionFamily {
    * the current product version from Database.getLatestVersionInfo.
    */
   readonly expectedVersion?: readonly number[];
+  /**
+   * Oldest version the game still fully supports for this family, when it is
+   * older than the N-1 window around expectedVersion. Versions from here up to
+   * expectedVersion are not flagged by the minor-too-old (+6) check.
+   */
+  readonly oldestAcceptedVersion?: readonly number[];
   /** Families that tolerate higher-than-expected versions (attachables). */
   readonly allowHigherVersions?: boolean;
   /**
@@ -65,7 +73,14 @@ export const FormatVersionFamilies: readonly IFormatVersionFamily[] = [
   { key: "recipe", label: "Recipe", offset: 150 },
   { key: "behaviorAnimation", label: "Behavior animation", offset: 170, expectedVersion: [1, 10, 0] },
   { key: "behaviorAnimationController", label: "Behavior animation controller", offset: 190, expectedVersion: [1, 10, 0] },
-  { key: "resourceAnimation", label: "Resource animation", offset: 210, expectedVersion: [1, 10, 0] },
+  {
+    key: "resourceAnimation",
+    label: "Resource animation",
+    offset: 210,
+    expectedVersion: [1, 10, 0],
+    // 1.8.0 is still fully supported, and most vanilla resource pack animations use it.
+    oldestAcceptedVersion: [1, 8, 0],
+  },
   {
     key: "resourceAnimationController",
     label: "Resource animation controller",

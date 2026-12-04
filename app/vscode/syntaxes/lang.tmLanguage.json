@@ -1,0 +1,32 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Minecraft Language File",
+  "scopeName": "source.minecraft-lang",
+  "patterns": [{ "include": "#region" }, { "include": "#comment" }, { "include": "#entry" }],
+  "repository": {
+    "region": {
+      "match": "^\\s*(##\\s*(?:region|endregion)\\b.*)$",
+      "captures": { "1": { "name": "comment.line.region.minecraft-lang markup.heading" } }
+    },
+    "comment": {
+      "match": "^\\s*(##.*)$",
+      "captures": { "1": { "name": "comment.line.minecraft-lang" } }
+    },
+    "entry": {
+      "begin": "^([^=\\r\\n]+)(=)",
+      "beginCaptures": {
+        "1": { "name": "variable.other.key.minecraft-lang" },
+        "2": { "name": "keyword.operator.assignment.minecraft-lang" }
+      },
+      "end": "$",
+      "patterns": [
+        { "match": "\\t+##.*$", "name": "comment.line.minecraft-lang" },
+        { "match": "§[0-9a-v]", "name": "constant.character.format.minecraft-lang" },
+        { "match": "%(?:\\d+\\$)?[sd]|%%", "name": "constant.other.placeholder.minecraft-lang" },
+        { "match": "\\\\n", "name": "constant.character.escape.minecraft-lang" },
+        { "match": ":_input_key\\.\\w+:|:\\w+:", "name": "constant.other.glyph.minecraft-lang" },
+        { "match": "[^§%\\\\:\\t]+|.", "name": "string.unquoted.value.minecraft-lang" }
+      ]
+    }
+  }
+}

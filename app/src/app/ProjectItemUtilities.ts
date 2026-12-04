@@ -3,6 +3,7 @@
 
 import IColor from "../core/IColor";
 import Utilities from "../core/Utilities";
+import SemanticVersion from "../core/versioning/SemanticVersion";
 import { PackType } from "../minecraft/Pack";
 import { VibrantVisualsFileExtensionVariants } from "../minecraft/TextureDefinition";
 import StorageUtilities from "../storage/StorageUtilities";
@@ -291,6 +292,45 @@ export const FormMappings: {
     select: "minecraft:point_light_settings",
   },*/
 };
+
+/** Lowercase names of the folders where Creator Tools keeps its own working files (see isInCreatorToolsFolder). */
+const CreatorToolsFolderNames: readonly string[] = ["design_packs", ".mct"];
+
+/**
+ * Item types of the manifests that make a folder something Minecraft loads: a behavior, resource,
+ * skin, or persona pack, or a world template. Creator Tools' own design packs never ship.
+ */
+const PackManifestItemTypes: readonly ProjectItemType[] = [
+  ProjectItemType.behaviorPackManifestJson,
+  ProjectItemType.resourcePackManifestJson,
+  ProjectItemType.skinPackManifestJson,
+  ProjectItemType.personaManifestJson,
+  ProjectItemType.worldTemplateManifestJson,
+];
+
+/** The parts of a pack manifest that link packs together. */
+interface IPackManifestLinks {
+  header?: { uuid?: unknown; version?: unknown };
+  dependencies?: unknown;
+}
+
+/**
+ * A reference to a pack, from a manifest's `dependencies` or a world's pack list: the pack's
+ * lowercase header UUID, and the version it asks for when it names a valid one.
+ */
+interface IPackReference {
+  uuid: string;
+  version?: SemanticVersion;
+}
+
+/** A pack's folder (a canonicalized project path ending in "/") and its header version, when valid. */
+interface IPackFolder {
+  folderPath: string;
+  version?: SemanticVersion;
+}
+
+/** Matches the folder of a pack embedded in a world: "<world folder>/behavior_packs/<pack>/" (or resource_packs). */
+const WorldEmbeddedPackFolderPattern = /^(.*\/)(?:behavior_packs|resource_packs)\/[^/]+\/$/;
 
 export default class ProjectItemUtilities {
   static inferTypeFromContent(
@@ -1663,6 +1703,307 @@ export default class ProjectItemUtilities {
     return false;
   }
 
+  /**
+   * Whether a project item is in one of Creator Tools' own working folders: `design_packs/`, where
+   * the design tools keep editable designs, or `.mct/`, which holds previews and preferences.
+   * Creator Tools keeps them beside the packs, at a workspace root: the root of the project, or the
+   * root of an archive saved in it, which is validated on its own like a project opened from that
+   * package. Anywhere in a pack, a same-named folder is pack content that ships with the pack, so
+   * its files are validated like any other. That covers a folder inside a pack's folder, and one
+   * beside the manifest.json of a root that's itself a pack or world template: a project opened from
+   * a pack folder or an .mcpack, or an .mcpack saved in the project.
+   */
+  static isInCreatorToolsFolder(item: ProjectItem): boolean {
+    if (!item.projectPath) {
+      return false;
+    }
+
+    const parts = StorageUtilities.getContainerPathParts(item.projectPath);
+
+    return parts.some((part, index) => {
+      const firstSegment = part.split(/[\\/]/).find((segment) => segment.length > 0);
+
+      if (firstSegment === undefined || !CreatorToolsFolderNames.includes(firstSegment.toLowerCase())) {
+        return false;
+      }
+
+      return !ProjectItemUtilities.isPackFolder(
+        item.project,
+        ProjectItemUtilities.getArchivePrefix(parts, index) + "/"
+      );
+    });
+  }
+
+  /**
+   * Whether Minecraft always has the pack that holds `definingItem` loaded when it loads the pack
+   * that holds `item`, so `item` can use the identifiers (blocks, items, entities) it defines.
+   *
+   * Minecraft merges the definitions of every behavior pack applied to a world into one set of
+   * identifiers, but a pack can only rely on the packs that are applied whenever it is:
+   * - itself;
+   * - the packs its manifest lists under `dependencies` (by header UUID), which it needs in order to
+   *   work, and their dependencies in turn;
+   * - for a pack embedded in a world or world template (in the world's behavior_packs/ or
+   *   resource_packs/ folder), every behavior pack that the world's world_behavior_packs.json
+   *   applies, since an embedded pack only loads as part of its world.
+   * Packs that don't depend on each other can be applied without each other, even when one add-on
+   * ships both, so neither can count on the other's definitions.
+   *
+   * A reference (a dependency or a world's pack entry) matches a pack with its header UUID at the
+   * referenced version or newer: the manifest reference says the version should match the other
+   * pack's, and Minecraft can't resolve a reference to an older copy. When either version is
+   * missing or isn't valid, the reference matches by UUID alone.
+   *
+   * Dependencies resolve within one package, the packs that are imported or shared as a whole:
+   * - the project's own unpacked packs, the add-on being built;
+   * - an archive saved in the project (.mcaddon, .mcpack, .zip, ...), such as a packaged copy or a
+   *   backup, including the packs in nested .mcpack files. A packaged copy reuses the unpacked packs'
+   *   UUIDs, but its packs never stand in for the unpacked ones or for another archive's, and
+   *   validation checks each archive's packs on their own too (see Pack.getPackItems);
+   * - the package opened as the project (mct validate --if).
+   * An .mcaddon's embedded .mcpack files share its package, but further saved archives do not.
+   * Packs embedded in different worlds are separate even when their manifests reuse UUIDs.
+   *
+   * Content outside any recognized pack has no manifest to follow, so only its package is compared;
+   * a folder without a manifest is reported by the manifest checks instead. Manifests are read from
+   * project items, never through Project.ensurePacks(), which can rewrite a malformed manifest.
+   */
+  static async isAlwaysLoadedWith(definingItem: ProjectItem, item: ProjectItem): Promise<boolean> {
+    const packageRootPath = ProjectItemUtilities.getPackageRootPath(item);
+
+    if (packageRootPath !== ProjectItemUtilities.getPackageRootPath(definingItem)) {
+      return false;
+    }
+
+    const packFolderPath = ProjectItemUtilities.getPackFolderPath(item);
+    const definingPackFolderPath = ProjectItemUtilities.getPackFolderPath(definingItem);
+
+    if (
+      packFolderPath === undefined ||
+      definingPackFolderPath === undefined ||
+      packFolderPath === definingPackFolderPath
+    ) {
+      return true;
+    }
+
+    const packFoldersByUuid = await ProjectItemUtilities.getPackFoldersByUuid(item.project, packageRootPath);
+    const loadedFolderPaths = new Set<string>([packFolderPath]);
+    const pending = [packFolderPath];
+
+    const addLoaded = (references: readonly IPackReference[]) => {
+      for (const reference of references) {
+        for (const packFolder of packFoldersByUuid.get(reference.uuid) ?? []) {
+          const versionSatisfied =
+            !reference.version || !packFolder.version || packFolder.version.compareTo(reference.version) >= 0;
+
+          if (versionSatisfied && !loadedFolderPaths.has(packFolder.folderPath)) {
+            loadedFolderPaths.add(packFolder.folderPath);
+            pending.push(packFolder.folderPath);
+          }
+        }
+      }
+    };
+
+    addLoaded(await ProjectItemUtilities.getWorldAppliedPackReferences(item.project, packFolderPath));
+
+    for (let folderPath = pending.shift(); folderPath !== undefined; folderPath = pending.shift()) {
+      addLoaded(await ProjectItemUtilities.getDependencyReferences(item.project, folderPath));
+    }
+
+    return loadedFolderPaths.has(definingPackFolderPath);
+  }
+
+  /**
+   * The enclosing world or independent archive, or "" for the project's own files. Only an
+   * .mcaddon's embedded .mcpack files belong to the enclosing archive rather than a new package.
+   */
+  private static getPackageRootPath(item: ProjectItem): string {
+    if (!item.projectPath) {
+      return "";
+    }
+
+    if (item.isInWorld) {
+      const worldFolderPath = WorldEmbeddedPackFolderPattern.exec(
+        ProjectItemUtilities.getPackFolderPath(item) ?? ""
+      )?.[1];
+
+      if (worldFolderPath !== undefined) {
+        return worldFolderPath;
+      }
+    }
+
+    const parts = StorageUtilities.getContainerPathParts(ProjectUtilities.canonicalizeStoragePath(item.projectPath));
+    const projectFolder = item.project?.projectFolder;
+    const containerFile =
+      item.project?.projectCabinetFile ??
+      (projectFolder && projectFolder === projectFolder.storage.rootFolder
+        ? projectFolder.storage.containerFile
+        : undefined);
+    let containerType = containerFile ? StorageUtilities.getTypeFromName(containerFile.name) : undefined;
+    let packageRootPath = "";
+
+    for (let index = 0; index < parts.length - 1; index++) {
+      const archivePath = ProjectItemUtilities.getArchivePrefix(parts, index) + parts[index];
+      const archiveType = StorageUtilities.getTypeFromName(parts[index]);
+
+      if (
+        containerType !== "mcaddon" ||
+        archiveType !== "mcpack" ||
+        ProjectItemUtilities.getPackFolderPath(item, archivePath) !== undefined
+      ) {
+        packageRootPath = archivePath;
+      }
+
+      containerType = archiveType;
+    }
+
+    return packageRootPath;
+  }
+
+  /**
+   * The canonicalized project path (ending in "/") of the pack or world template folder that holds
+   * an item: the nearest folder above it with a pack manifest.json. The search stops at the root of
+   * the innermost archive that holds the item, since an archive saved inside a pack's folder isn't
+   * part of that pack (see Pack.getPackItems). Undefined when the item isn't in a pack.
+   */
+  private static getPackFolderPath(item: ProjectItem, projectPath = item.projectPath): string | undefined {
+    if (!projectPath) {
+      return undefined;
+    }
+
+    const parts = StorageUtilities.getContainerPathParts(ProjectUtilities.canonicalizeStoragePath(projectPath));
+    const archivePrefix = ProjectItemUtilities.getArchivePrefix(parts, parts.length - 1);
+    const innerPath = parts[parts.length - 1];
+    let end = innerPath.lastIndexOf("/");
+
+    while (end >= 0) {
+      const folderPath = archivePrefix + innerPath.substring(0, end + 1);
+
+      if (ProjectItemUtilities.isPackFolder(item.project, folderPath)) {
+        return folderPath;
+      }
+
+      end = end > 0 ? innerPath.lastIndexOf("/", end - 1) : -1;
+    }
+
+    return undefined;
+  }
+
+  /**
+   * The project path prefix that the archives holding `parts[count]` add, where `parts` comes from
+   * StorageUtilities.getContainerPathParts: "/a.mcaddon#/b.mcpack#" for the last part of
+   * "/a.mcaddon#/b.mcpack#/c.json", and "" for the first part.
+   */
+  private static getArchivePrefix(parts: readonly string[], count: number): string {
+    return parts
+      .slice(0, count)
+      .map((part) => part + "#")
+      .join("");
+  }
+
+  /** Whether a folder (a project path ending in "/") holds the manifest.json of a pack or world template. */
+  private static isPackFolder(project: Project, folderPath: string): boolean {
+    const manifestItem = project.getItemByProjectPath(folderPath + "manifest.json");
+
+    return manifestItem !== undefined && PackManifestItemTypes.includes(manifestItem.itemType);
+  }
+
+  /** The folders and header versions of the packs in one package (see getPackageRootPath), by lowercase header UUID. */
+  private static async getPackFoldersByUuid(
+    project: Project,
+    packageRootPath: string
+  ): Promise<Map<string, IPackFolder[]>> {
+    const foldersByUuid = new Map<string, IPackFolder[]>();
+
+    for (const itemType of PackManifestItemTypes) {
+      for (const manifestItem of project.getItemsByType(itemType)) {
+        if (!manifestItem.projectPath || ProjectItemUtilities.getPackageRootPath(manifestItem) !== packageRootPath) {
+          continue;
+        }
+
+        const header = ((await manifestItem.getJsonObject()) as IPackManifestLinks | undefined)?.header;
+
+        if (typeof header?.uuid === "string") {
+          const manifestPath = ProjectUtilities.canonicalizeStoragePath(manifestItem.projectPath);
+          const packFolder: IPackFolder = {
+            folderPath: manifestPath.substring(0, manifestPath.lastIndexOf("/") + 1),
+            version: ProjectItemUtilities.parsePackVersion(header.version),
+          };
+          const key = header.uuid.toLowerCase();
+
+          foldersByUuid.set(key, [...(foldersByUuid.get(key) ?? []), packFolder]);
+        }
+      }
+    }
+
+    return foldersByUuid;
+  }
+
+  /** The packs that the manifest in a pack folder lists under `dependencies`. */
+  private static async getDependencyReferences(project: Project, folderPath: string): Promise<IPackReference[]> {
+    const manifestItem = project.getItemByProjectPath(folderPath + "manifest.json");
+    const dependencies = ((await manifestItem?.getJsonObject()) as IPackManifestLinks | undefined)?.dependencies;
+
+    if (!Array.isArray(dependencies)) {
+      return [];
+    }
+
+    return ProjectItemUtilities.getPackReferences(dependencies, "uuid");
+  }
+
+  /**
+   * The behavior packs that a world's world_behavior_packs.json applies, when the pack in
+   * `packFolderPath` is embedded in that world: its folder is in the behavior_packs/ or
+   * resource_packs/ folder beside the world's pack list. Empty for a pack that isn't in a world.
+   */
+  private static async getWorldAppliedPackReferences(
+    project: Project,
+    packFolderPath: string
+  ): Promise<IPackReference[]> {
+    const worldFolderPath = WorldEmbeddedPackFolderPattern.exec(packFolderPath)?.[1];
+    const packListItem =
+      worldFolderPath !== undefined
+        ? project.getItemByProjectPath(worldFolderPath + "world_behavior_packs.json")
+        : undefined;
+
+    if (!packListItem || packListItem.itemType !== ProjectItemType.behaviorPackListJson) {
+      return [];
+    }
+
+    const packList = await packListItem.getJsonObject();
+
+    return Array.isArray(packList) ? ProjectItemUtilities.getPackReferences(packList, "pack_id") : [];
+  }
+
+  /** The pack references in a manifest's `dependencies` (keyed by `uuid`) or a world's pack list (keyed by `pack_id`). */
+  private static getPackReferences(entries: unknown[], uuidKey: "uuid" | "pack_id"): IPackReference[] {
+    const references: IPackReference[] = [];
+
+    for (const entry of entries) {
+      const uuid = (entry as { [key: string]: unknown } | null)?.[uuidKey];
+
+      if (typeof uuid === "string") {
+        references.push({
+          uuid: uuid.toLowerCase(),
+          version: ProjectItemUtilities.parsePackVersion((entry as { version?: unknown }).version),
+        });
+      }
+    }
+
+    return references;
+  }
+
+  /** A pack version ([1, 2, 3] or "1.2.3"), or undefined when it's missing or not a valid version. */
+  private static parsePackVersion(value: unknown): SemanticVersion | undefined {
+    if (typeof value !== "string" && !Array.isArray(value)) {
+      return undefined;
+    }
+
+    const version = SemanticVersion.parse(value);
+
+    return version?.asArray().every((part) => Number.isFinite(part)) ? version : undefined;
+  }
+
   static isResourceRelated(itemType: ProjectItemType) {
     if (ProjectItemUtilities.isVibrantVisualsTypeRelated(itemType)) {
       return true;
@@ -2036,7 +2377,15 @@ export function getNeighborFiles(items: readonly ProjectItem[], subject: Project
 export function getWorldTemplates(items: readonly ProjectItem[]) {
   return items
     .filter((item) => item.itemType === ProjectItemType.worldTemplateManifestJson)
-    .map((worldManifest) => ({ name: worldManifest.name, items: getNeighborFiles(items, worldManifest) }));
+    .map((worldManifest) => ({
+      name: worldManifest.name,
+      items: getNeighborFiles(items, worldManifest),
+      /** The world template folder's project path, ending in "/". */
+      rootPath: (worldManifest.projectPath ?? "").substring(
+        0,
+        (worldManifest.projectPath ?? "").length - worldManifest.name.length
+      ),
+    }));
 }
 
 export function getMarketContent(items: readonly ProjectItem[]) {

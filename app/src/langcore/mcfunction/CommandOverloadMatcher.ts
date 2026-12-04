@@ -15,7 +15,11 @@
  * overloads; callers should detect it with isLegacyExecuteSyntax() before matching.
  */
 
-import { IKnowledgeCommand, IKnowledgeCommandParam } from "../../knowledge/IBedrockKnowledge";
+import {
+  IKnowledgeCommand,
+  IKnowledgeCommandOverload,
+  IKnowledgeCommandParam,
+} from "../../knowledge/IBedrockKnowledge";
 import {
   getBedrockKnowledge,
   getCommandEnumValues,
@@ -59,15 +63,25 @@ const REST_CONSUMING_TYPES = new Set([
 ]);
 const POSITION_TYPES = new Set(["POSITION", "POSITION_FLOAT"]);
 /**
- * Free-text parameters that the engine accepts empty even though the metadata marks them required,
- * by command name (e.g. "scriptevent ns:id"). Other messages, such as "say" or "tell @s", are required.
+ * Free-text parameters that the engine accepts empty even though the metadata marks them required, by
+ * command name. "scriptevent ns:id" sends an empty message, and an empty gametest tag list (runset,
+ * clearall, ...) runs the default suite or clears every test. Gametest's tag lists are matched by type
+ * because their names spell out their flags. Other messages, such as "say" or "tell @s", are required.
  */
-const EMPTY_TEXT_PARAMS: Readonly<Record<string, readonly string[]>> = { scriptevent: ["message"] };
+const EMPTY_TEXT_PARAMS = new Map<string, (param: IKnowledgeCommandParam) => boolean>([
+  ["scriptevent", (p) => p.name === "message"],
+  ["gametest", (p) => p.type === "MESSAGE_ROOT"],
+]);
 
 /** The overload's parameters, with the command's empty-text exceptions marked optional. */
 function getMatchParams(command: IKnowledgeCommand, params: IKnowledgeCommandParam[]): IKnowledgeCommandParam[] {
-  const emptyText = EMPTY_TEXT_PARAMS[command.name.toLowerCase()];
-  return emptyText ? params.map((p) => (emptyText.includes(p.name) ? { ...p, optional: true } : p)) : params;
+  const acceptsEmpty = EMPTY_TEXT_PARAMS.get(command.name.toLowerCase());
+  return acceptsEmpty ? params.map((p) => (acceptsEmpty(p) ? { ...p, optional: true } : p)) : params;
+}
+
+/** A command's overloads as matching reads them, with the engine's exceptions applied (EMPTY_TEXT_PARAMS). */
+export function getMatchOverloads(command: IKnowledgeCommand): IKnowledgeCommandOverload[] {
+  return command.overloads.map((o) => ({ params: getMatchParams(command, o.params) }));
 }
 /**
  * Enums whose exported values are only the vanilla subset of what content can define, and whose
@@ -130,10 +144,15 @@ function readPosition(tokens: string[], t: number): PositionRead {
   }
   return t;
 }
+
+/** Whether the tokens are exactly one position, read the way a position parameter reads them. */
+export function isExactPosition(tokens: string[]): boolean {
+  return readPosition(tokens, 0) === tokens.length;
+}
 const MAX_EXPECTED_VALUES = 12;
 
 /** True when the enum is soft/dynamic (known dynamic, or no values exported), so any value is accepted. */
-function isOpenEnum(enumName: string): boolean {
+export function isOpenEnum(enumName: string): boolean {
   return DYNAMIC_ENUMS.has(enumName) || CONTENT_EXTENSIBLE_ENUMS.has(enumName) || isCommandEnumEmpty(enumName);
 }
 
@@ -392,6 +411,84 @@ export function matchCommandOverloads(command: IKnowledgeCommand, tokens: string
   }
 
   return { matched: false };
+}
+
+/** A parameter of a bound overload and the tokens it took, from `start` up to (not including) `end`. */
+export interface IBoundParam {
+  param: IKnowledgeCommandParam;
+  start: number;
+  end: number;
+}
+
+export interface IOverloadBinding {
+  overload: IKnowledgeCommandOverload;
+  /** The parameters that took tokens, in order. Skipped optional parameters aren't listed. */
+  params: IBoundParam[];
+}
+
+/** Binding checks these parameter types' shape, so a word such as "replace" isn't read as one. */
+const BOUND_SHAPES: Readonly<Record<string, RegExp>> = { BLOCK_STATE_ARRAY: /^\[[\s\S]*\]$/ };
+
+/**
+ * Every way the tokens from `start` fill one of the overloads completely, up to `limit` of them, so a caller
+ * can tell which token is which argument (matchCommandOverloads only says whether something matches). Pass
+ * getMatchOverloads(command) to read a command as matching does.
+ * Parameters are read as matching reads them, except that a block state array must look like one. A
+ * rest-consuming parameter takes the remaining tokens: for an execute chain ("as @a run ...") that's where
+ * the next subcommand starts, and for "run" it's the nested command, so callers bind those separately.
+ * More than one binding means the tokens are ambiguous, which a caller that rewrites arguments must check.
+ * With `inOrder`, an optional parameter is only left out at the end (or before an execute step's chain), as
+ * Minecraft reads commands; otherwise every way is tried, as matching does.
+ */
+export function bindCommandOverloads(
+  overloads: readonly IKnowledgeCommandOverload[],
+  tokens: string[],
+  start = 0,
+  limit = 8,
+  inOrder = false
+): IOverloadBinding[] {
+  const bindings: IOverloadBinding[] = [];
+  for (const overload of overloads) {
+    const bound: IBoundParam[] = [];
+    const visit = (p: number, t: number) => {
+      if (bindings.length >= limit) {
+        return;
+      }
+      const params = overload.params;
+      if (p >= params.length) {
+        if (t >= tokens.length) {
+          bindings.push({ overload, params: [...bound] });
+        }
+        return;
+      }
+      const param = params[p];
+      if (t < tokens.length) {
+        let end: number | undefined;
+        if (REST_CONSUMING_TYPES.has(param.type)) {
+          end = tokens.length;
+        } else if (!BOUND_SHAPES[param.type] || BOUND_SHAPES[param.type].test(tokens[t])) {
+          const consumed = consumeParam(tokens, t, param);
+          end = typeof consumed === "number" ? consumed : undefined;
+        }
+        if (end !== undefined) {
+          bound.push({ param, start: t, end });
+          visit(p + 1, end);
+          bound.pop();
+        }
+      }
+      if (param.optional) {
+        if (!inOrder || t >= tokens.length) {
+          visit(p + 1, t);
+        } else {
+          // In order, the arguments left out can only be the optional ones before an execute step's chain.
+          const chain = params.findIndex((q, i) => i > p && q.type === "EXECUTECHAINEDOPTION_0");
+          if (chain > p && params.slice(p, chain).every((q) => q.optional)) visit(chain, t);
+        }
+      }
+    };
+    visit(0, start);
+  }
+  return bindings;
 }
 
 const EXECUTE_SUBCOMMAND_ENUM_PREFIX = "Option_";

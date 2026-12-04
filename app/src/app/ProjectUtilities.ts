@@ -16,6 +16,7 @@ import ResourceManifestDefinition from "../minecraft/ResourceManifestDefinition"
 import ISnippet from "./ISnippet";
 import IGalleryItem from "./IGalleryItem";
 import IFolder from "../storage/IFolder";
+import FolderMoveError from "../storage/FolderMoveError";
 import IFile from "../storage/IFile";
 import ProjectItemUtilities from "./ProjectItemUtilities";
 import { PackType } from "../minecraft/Pack";
@@ -1325,6 +1326,13 @@ export default class ProjectUtilities {
       try {
         renamed = await folder.rename(newName);
       } catch (renameErr: any) {
+        if (renameErr instanceof FolderMoveError) {
+          // This storage moves a folder by copying it, and it has already put the folder back,
+          // so another copy can't do better. Keep the original name rather than end up with two packs.
+          Log.error("Could not rename " + label + " folder: " + renameErr.message);
+          return;
+        }
+
         // Rename threw (e.g., EPERM). In-memory state is still clean because
         // NodeFolder.moveTo() performs the disk op before updating state.
         // Fall through to copy+delete below.

@@ -32,7 +32,7 @@
  */
 
 import Log from "../core/Log";
-import type { Browser, LaunchOptions, Page } from "playwright";
+import type { Browser, BrowserContext, LaunchOptions, Page } from "playwright";
 import { RenderPresentationOptions, renderPresentationUrl } from "../app/RenderPresentation";
 import RenderPageDiagnostics from "./RenderPageDiagnostics";
 import { PNG } from "pngjs";
@@ -94,6 +94,8 @@ export interface RenderOptions {
   forceNewContext?: boolean;
   /** Force a page reload even when reusing context. Use for multi-angle renders where only URL params change. */
   forceReload?: boolean;
+  /** Keep the current browser context when the model URL changes. The caller must force a page reload. */
+  reuseContextAcrossModels?: boolean;
   /**
    * When rendering blocks, skip the gradient skybox and paint a uniform light
    * sky-blue clearColor instead. Used by the block sprite atlas pipeline so
@@ -509,8 +511,11 @@ export default class PlaywrightPageRenderer {
     }
     let presentationPage: Page | undefined;
     let diagnostics: RenderPageDiagnostics | undefined;
+    // Several renders can share this browser at once (SharedPageRenderer), so each one closes only
+    // the context it created, never the browser's other contexts.
+    let context: BrowserContext | undefined;
     try {
-      const context = await browser.newContext({
+      context = await browser.newContext({
         viewport: { width, height },
       });
 
@@ -625,15 +630,7 @@ export default class PlaywrightPageRenderer {
       Log.debugAlert(`renderModel error: ${e.message}`);
       const error = await RenderPageDiagnostics.explain(diagnostics, `Rendering failed: ${e.message}`, e);
       await this.releasePresentation(presentationPage);
-      // Ensure context is closed even on error to prevent resource leaks
-      try {
-        const contexts = this._browser?.contexts?.() ?? [];
-        for (const ctx of contexts) {
-          await ctx.close().catch(() => {});
-        }
-      } catch {
-        // Ignore cleanup errors
-      }
+      await context?.close().catch(() => {});
       return {
         imageData: undefined,
         error,
@@ -687,7 +684,7 @@ export default class PlaywrightPageRenderer {
         !this._persistentViewport ||
         this._persistentViewport.width !== width ||
         this._persistentViewport.height !== height ||
-        this._lastModelPath !== modelKey; // Also reset when model changes
+        (!options.reuseContextAcrossModels && this._lastModelPath !== modelKey); // Also reset when model changes
 
       // Track full URL to detect when only camera params change
       // Also force reload when explicitly requested (for multi-angle renders)
@@ -768,6 +765,7 @@ export default class PlaywrightPageRenderer {
           };
         }
       }
+      this._lastModelPath = modelKey;
       this._lastFullUrl = modelPath;
 
       // Wait for canvas to appear - use configurable timeout for large structures
@@ -846,10 +844,11 @@ export default class PlaywrightPageRenderer {
       { timeout: options.canvasTimeout ?? 30000 }
     );
     const data = await page.evaluate(
-      async ({ width, height, presentation }) => {
+      async ({ width, height, presentation, readyTimeout }) => {
         if (window.mctPresentationError) throw new Error(window.mctPresentationError);
         const renderer = window.mctPresentation;
         if (!renderer || !presentation) throw new Error("The presentation renderer is unavailable.");
+        await renderer.whenReady?.(readyTimeout);
         if (!presentation.allViews) return renderer.capture(presentation.view, width, height);
         const canvas = document.createElement("canvas");
         canvas.width = width * 2;
@@ -860,8 +859,10 @@ export default class PlaywrightPageRenderer {
           1,
           Math.min(height - 1, Math.round(Math.min(height / 5, Math.max(36, height * 0.06))))
         );
-        ctx.fillStyle = "#363636";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        if (presentation.environment !== "transparent") {
+          ctx.fillStyle = "#363636";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
         const views = ["three-quarter", "front", "side", "back"] as const;
         for (let i = 0; i < views.length; i++) {
           const x = (i % 2) * width;
@@ -870,7 +871,7 @@ export default class PlaywrightPageRenderer {
           image.src = renderer.capture(views[i], width, height - labelHeight);
           await image.decode();
           ctx.drawImage(image, x, y + labelHeight, width, height - labelHeight);
-          ctx.fillStyle = "#dedede";
+          ctx.fillStyle = presentation.environment === "transparent" ? "#363636" : "#dedede";
           ctx.font = `${Math.max(8, Math.round(labelHeight * 0.4))}px monospace`;
           ctx.textBaseline = "middle";
           ctx.fillText(
@@ -891,7 +892,12 @@ export default class PlaywrightPageRenderer {
         ctx.stroke();
         return canvas.toDataURL("image/png");
       },
-      { width: options.width ?? 1024, height: options.height ?? 1024, presentation: options.presentation }
+      {
+        width: options.width ?? 1024,
+        height: options.height ?? 1024,
+        presentation: options.presentation,
+        readyTimeout: options.canvasTimeout ?? 30000,
+      }
     );
     Log.verbose(
       "Render presentation capture: " + JSON.stringify(await page.evaluate(() => window.mctPresentation?.describe()))

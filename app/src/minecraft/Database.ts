@@ -151,6 +151,9 @@ export default class Database {
   // Used if we fail to retrieve the latest version from the network. Update these (and the
   // other pins listed in docs/UpdatingMinecraftVersion.md) whenever a new Bedrock version ships.
   static fallbackMinecraftVersion = "1.26.60";
+
+  /** True when Database.latestVersion is the fallback because the main-track lookup failed. */
+  static latestVersionIsFallback = false;
   static fallbackMinecraftPreviewVersion = "1.26.70.23";
 
   static defaultContentSources: IContentSource[] = [
@@ -880,6 +883,7 @@ export default class Database {
 
       if (track === MinecraftTrack.main && process.env.MCT_TEST_PINNED_MC_VERSION) {
         Database.latestVersion = process.env.MCT_TEST_PINNED_MC_VERSION;
+        Database.latestVersionIsFallback = false;
         return Database.latestVersion;
       }
     }
@@ -899,9 +903,11 @@ export default class Database {
     }
 
     let version: string;
+    let isFallback = false;
     try {
       version = Database.getLatestVersionFromMetadata(await Database.getMetadataJson<unknown>(versionUrl), track);
     } catch (error) {
+      isFallback = true;
       version =
         track === MinecraftTrack.preview ? Database.fallbackMinecraftPreviewVersion : Database.fallbackMinecraftVersion;
       Log.important(
@@ -916,6 +922,7 @@ export default class Database {
       Database.latestPreviewVersion = version;
     } else {
       Database.latestVersion = version;
+      Database.latestVersionIsFallback = isFallback;
     }
     return version;
   }

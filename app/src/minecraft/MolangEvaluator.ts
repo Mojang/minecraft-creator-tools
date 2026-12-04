@@ -54,11 +54,7 @@ export default class MolangEvaluator {
    * @param arrays Optional array definitions from render controller (e.g., {"Array.geos": ["Geometry.default", "Geometry.sheared"]})
    * @returns The evaluated result — a number or a string reference
    */
-  evaluate(
-    expression: string,
-    context: IMolangContext,
-    arrays?: Map<string, string[]>
-  ): MolangValue {
+  evaluate(expression: string, context: IMolangContext, arrays?: Map<string, string[]>): MolangValue {
     const trimmed = expression.trim();
     if (trimmed.length === 0) {
       return 0;
@@ -72,11 +68,7 @@ export default class MolangEvaluator {
    * Evaluate a Molang expression and return only the numeric result.
    * String references resolve to 0.
    */
-  evaluateNumber(
-    expression: string,
-    context: IMolangContext,
-    arrays?: Map<string, string[]>
-  ): number {
+  evaluateNumber(expression: string, context: IMolangContext, arrays?: Map<string, string[]>): number {
     const result = this.evaluate(expression, context, arrays);
     return typeof result === "number" ? result : 0;
   }
@@ -85,13 +77,35 @@ export default class MolangEvaluator {
    * Evaluate a Molang expression and return only the string result.
    * Numeric results resolve to empty string.
    */
-  evaluateString(
-    expression: string,
-    context: IMolangContext,
-    arrays?: Map<string, string[]>
-  ): string {
+  evaluateString(expression: string, context: IMolangContext, arrays?: Map<string, string[]>): string {
     const result = this.evaluate(expression, context, arrays);
     return typeof result === "string" ? result : "";
+  }
+
+  /**
+   * Evaluate a condition, such as the one a client entity gives a render controller. Unlike
+   * evaluate(), which reads malformed input leniently, this returns undefined when the expression
+   * isn't complete and well formed, calls a function (which this evaluator doesn't run), uses text
+   * (a string literal or a reference it can't look up, such as math.pi or Query.is_baby) as a
+   * number or a truth value, reads a query, variable, or temp the context has no value for (which
+   * evaluate() reads as 0, so "!query.is_on_ground" would be true), or doesn't give a number, so
+   * callers can tell "false" from "unknown".
+   */
+  evaluateCondition(expression: string, context: IMolangContext): boolean | undefined {
+    const parser = new ExpressionParser(expression.trim(), context);
+    const result = parser.parseTernary();
+
+    if (
+      !parser.isComplete() ||
+      parser.calledFunction ||
+      parser.usedText ||
+      parser.usedUnknownValue ||
+      typeof result !== "number"
+    ) {
+      return undefined;
+    }
+
+    return result !== 0;
   }
 }
 
@@ -114,56 +128,103 @@ class ExpressionParser {
   private _pos: number;
   private _context: IMolangContext;
   private _arrays: Map<string, string[]> | undefined;
+  /** Set when an operand or a closing ")" was missing; evaluate() reads those as 0. */
+  private _malformed = false;
+  /** Set when the expression calls a function, which this parser doesn't run. */
+  calledFunction = false;
+  /** Set when text (a string or an unknown reference) was used as a number or a truth value. */
+  usedText = false;
+  /** Set when a query, variable, or temp had no value in the context, so it was read as 0. */
+  usedUnknownValue = false;
 
-  constructor(
-    expr: string,
-    context: IMolangContext,
-    arrays?: Map<string, string[]>
-  ) {
+  constructor(expr: string, context: IMolangContext, arrays?: Map<string, string[]>) {
     this._expr = expr;
     this._pos = 0;
     this._context = context;
     this._arrays = arrays;
   }
 
+  /** Whether everything read so far was well formed and the whole expression was read. */
+  isComplete(): boolean {
+    this.skipWhitespace();
+    return !this._malformed && this._expr.length > 0 && this._pos >= this._expr.length;
+  }
+
   parseTernary(): MolangValue {
-    const condition = this.parseLogicalOr();
+    const condition = this.parseTracked(() => this.parseLogicalOr());
 
     this.skipWhitespace();
     if (this.peek() === "?") {
       this.advance(); // skip '?'
-      const trueBranch = this.parseTernary();
+      const trueBranch = this.parseTracked(() => this.parseTernary());
       this.skipWhitespace();
       this.expect(":");
-      const falseBranch = this.parseTernary();
-      return this.isTruthy(condition) ? trueBranch : falseBranch;
+      const falseBranch = this.parseTracked(() => this.parseTernary());
+      const chosen = this.isTruthy(condition.value) ? trueBranch : falseBranch;
+      // Only the branch the condition picks matters, unless the condition itself is unknown.
+      this.usedUnknownValue ||= condition.unknown || chosen.unknown;
+      return chosen.value;
     }
 
-    return condition;
+    this.usedUnknownValue ||= condition.unknown;
+    return condition.value;
   }
 
   private parseLogicalOr(): MolangValue {
-    let left = this.parseLogicalAnd();
+    let left = this.parseTracked(() => this.parseLogicalAnd());
 
     this.skipWhitespace();
     while (this.matchStr("||")) {
-      const right = this.parseLogicalAnd();
-      left = (this.isTruthy(left) || this.isTruthy(right)) ? 1 : 0;
+      const right = this.parseTracked(() => this.parseLogicalAnd());
+      const leftTrue = ExpressionParser.truthy(left.value);
+      const rightTrue = ExpressionParser.truthy(right.value);
+      // A side known to be true decides the result, whatever the other side is.
+      const known = (leftTrue && !left.unknown) || (rightTrue && !right.unknown) || (!left.unknown && !right.unknown);
+      left = { value: leftTrue || rightTrue ? 1 : 0, unknown: !known };
     }
 
-    return left;
+    this.usedUnknownValue ||= left.unknown;
+    return left.value;
   }
 
   private parseLogicalAnd(): MolangValue {
-    let left = this.parseEquality();
+    let left = this.parseTracked(() => this.parseEquality());
 
     this.skipWhitespace();
     while (this.matchStr("&&")) {
-      const right = this.parseEquality();
-      left = (this.isTruthy(left) && this.isTruthy(right)) ? 1 : 0;
+      const right = this.parseTracked(() => this.parseEquality());
+      const leftTrue = ExpressionParser.truthy(left.value);
+      const rightTrue = ExpressionParser.truthy(right.value);
+      // A side known to be false decides the result, whatever the other side is.
+      const known = (!leftTrue && !left.unknown) || (!rightTrue && !right.unknown) || (!left.unknown && !right.unknown);
+      left = { value: leftTrue && rightTrue ? 1 : 0, unknown: !known };
     }
 
-    return left;
+    this.usedUnknownValue ||= left.unknown;
+    return left.value;
+  }
+
+  /**
+   * Parses one part and reports whether its value is uncertain: it read a value the context doesn't
+   * have, called a function, used text as a number, or is text. The flags are left as they were,
+   * so the caller decides whether that part can change the result (see evaluateCondition).
+   */
+  private parseTracked(parse: () => MolangValue): { value: MolangValue; unknown: boolean } {
+    const before = { unknownValue: this.usedUnknownValue, text: this.usedText, call: this.calledFunction };
+    this.usedUnknownValue = false;
+    this.usedText = false;
+    this.calledFunction = false;
+    const value = parse();
+    const unknown = this.usedUnknownValue || this.usedText || this.calledFunction || typeof value !== "number";
+    this.usedUnknownValue = before.unknownValue;
+    this.usedText = before.text;
+    this.calledFunction = before.call;
+    return { value, unknown };
+  }
+
+  /** Truthiness without recording text use; callers that need that use isTruthy(). */
+  private static truthy(value: MolangValue): boolean {
+    return typeof value === "number" ? value !== 0 : typeof value === "string" && value.length > 0;
   }
 
   private parseEquality(): MolangValue {
@@ -258,6 +319,8 @@ class ExpressionParser {
       this.skipWhitespace();
       if (this.peek() === ")") {
         this.advance();
+      } else {
+        this._malformed = true;
       }
       return val;
     }
@@ -278,6 +341,7 @@ class ExpressionParser {
     }
 
     // Unknown — return 0
+    this._malformed = true;
     return 0;
   }
 
@@ -324,17 +388,19 @@ class ExpressionParser {
 
       // Handle query lookups
       if (ident === "query") {
-        return this._context.queries.get(fullRef) ?? this._context.queries.get("query." + member) ?? 0;
+        return this.knownOrZero(this._context.queries.get(fullRef) ?? this._context.queries.get("query." + member));
       }
 
       // Handle variable lookups
       if (ident === "variable") {
-        return this._context.variables.get(fullRef) ?? this._context.variables.get("variable." + member) ?? 0;
+        return this.knownOrZero(
+          this._context.variables.get(fullRef) ?? this._context.variables.get("variable." + member)
+        );
       }
 
       // Handle temp lookups
       if (ident === "temp") {
-        return this._context.temps.get(fullRef) ?? this._context.temps.get("temp." + member) ?? 0;
+        return this.knownOrZero(this._context.temps.get(fullRef) ?? this._context.temps.get("temp." + member));
       }
 
       // Handle Array access: Array.geos[index]
@@ -359,6 +425,7 @@ class ExpressionParser {
 
     // Check for function call: math.sin(x) — simplified, just skip args for now
     if (this.peek() === "(") {
+      this.calledFunction = true;
       // For now, evaluate function arguments but return 0 for unsupported functions
       this.advance(); // skip '('
       if (this.peek() !== ")") {
@@ -381,6 +448,16 @@ class ExpressionParser {
     if (ident === "this") return "this";
 
     return ident;
+  }
+
+  /** A looked-up value, or 0 for one the context doesn't have (recorded in usedUnknownValue). */
+  private knownOrZero(value: number | undefined): number {
+    if (value === undefined) {
+      this.usedUnknownValue = true;
+      return 0;
+    }
+
+    return value;
   }
 
   private resolveArrayAccess(arrayName: string, index: number): MolangValue {
@@ -407,12 +484,16 @@ class ExpressionParser {
 
   private isTruthy(val: MolangValue): boolean {
     if (typeof val === "number") return val !== 0;
-    if (typeof val === "string") return val.length > 0;
+    if (typeof val === "string") {
+      this.usedText = true;
+      return val.length > 0;
+    }
     return false;
   }
 
   private toNumber(val: MolangValue): number {
     if (typeof val === "number") return val;
+    this.usedText = true;
     return 0;
   }
 

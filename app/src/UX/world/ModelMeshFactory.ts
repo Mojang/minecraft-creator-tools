@@ -8,23 +8,34 @@
  * Creates 3D Babylon.js meshes from Minecraft entity geometry definitions (.geo.json).
  * Used by MobViewer, ModelViewer, and VolumeEditor for rendering entities.
  *
- * Last Updated: December 2025
+ * Last Updated: December 2026
  *
- * COORDINATE SYSTEMS:
- * -------------------
- * Minecraft Bedrock Edition:
- *   - Right-handed coordinate system
- *   - +Y is up, +Z is forward (towards the viewer in default orientation), +X is right
- *   - Units are in 1/16ths of a block (so divide by 16 for block units)
+ * COORDINATE SYSTEMS (HANDEDNESS):
+ * --------------------------------
+ * Bedrock geometry space:
+ *   - +Y is up; units are 1/16 of a block (divide by 16 for block units).
+ *   - The model's front is the north (-Z) face. Its right side is -X: the player's
+ *     right arm is at x = -8, and the left-most box-UV side slot (west) is the outer
+ *     face of the right arm.
+ *   - That makes geometry space a mirror image of a right-handed space. Blockbench
+ *     negates X on import for exactly this reason. In game, an entity at yaw 0 faces
+ *     south, and its geometry maps to the right-handed world as (x, y, -z).
  *
- * Babylon.js:
- *   - Left-handed coordinate system
- *   - +Y is up, +Z is forward (into the screen), +X is right
+ * Babylon scenes:
+ *   - Default scenes (VolumeEditor, BlockViewer, CLI presentation) are left-handed.
+ *     WorldRenderer sets scene.useRightHandedSystem.
  *
- * Conversion Rules:
- *   - X: same (no change needed)
- *   - Y: same (no change needed)
- *   - Z: **negate** (Minecraft +Z → Babylon -Z)
+ * Conversion (_toScenePosition / _toSceneRotation), chosen from the scene:
+ *   - Left-handed:  (x, y, z) -> (-x, y, -z) / 16. This is a 180° turn about Y, not
+ *     a reflection: the front still faces +Z, and the model's +X side is scene -X.
+ *   - Right-handed: (x, y, z) -> ( x, y, -z) / 16. This is the in-game placement.
+ *   Either way, a front view shows the model's right arm on the LEFT of the image,
+ *   and text painted on a chest reads correctly.
+ *
+ *   COMMON PITFALL: negating Z alone in a left-handed scene renders every model as
+ *   its mirror image. Symmetric mobs hide it; skins with text expose it. Convert
+ *   positions, rotations, and face UVs only through the helpers below, and never
+ *   correct one model or face with its own sign flip or offset.
  *
  * GEOMETRY STRUCTURE (IGeometry):
  * -------------------------------
@@ -46,38 +57,24 @@
  * KEY INSIGHT: Cube origin is the MINIMUM corner (not center).
  * Cube center = origin + size/2. Cubes are defined in WORLD coordinates.
  *
- * BIND_POSE_ROTATION HANDLING:
- * ----------------------------
- * bind_pose_rotation defines the default rotation of a bone in its rest pose before
- * animation. This is used extensively for quadruped animals (cow, pig, sheep) where
- * the body bone has bind_pose_rotation: [90, 0, 0].
+ * ROTATIONS (bind_pose_rotation and per-cube rotation):
+ * -----------------------------------------------------
+ * Both use the same convention: degrees, applied about the pivot in X, then Y, then
+ * Z order. In geometry space, a positive X angle tilts +Y toward -Z (north), so a
+ * zombie arm's -90° X swings the hanging arm forward to -Z, and a left arm's negative
+ * Z angle swings it outward (+X). Blockbench's Bedrock codec encodes the same
+ * convention: it negates X and Y angles and keeps Z when it negates X positions.
  *
- * Solution for Converting bind_pose_rotation to Babylon.js:
- * 1. Create a TransformNode at the bone's pivot (converting Z: negate for Babylon)
- * 2. Apply rotation with **negated X and Y**, positive Z:
- *    rotNode.rotation = new BABYLON.Vector3(
- *      BABYLON.Tools.ToRadians(-rot[0]),  // Negate X
- *      BABYLON.Tools.ToRadians(-rot[1]),  // Negate Y
- *      BABYLON.Tools.ToRadians(rot[2])    // Keep Z positive
- *    );
- * 3. Position child cubes relative to the pivot WITHOUT negating Z (the rotation
- *    node handles coordinate conversion):
- *    mesh.position = new BABYLON.Vector3(
- *      (cubeCenterX - pivotX) / 16,
- *      (cubeCenterY - pivotY) / 16,
- *      (cubeCenterZ - pivotZ) / 16  // Don't negate Z here
- *    );
+ * _toSceneRotation conjugates that rotation by the position conversion. In
+ * left-handed scenes the Babylon angles equal the Bedrock angles; in right-handed
+ * scenes Y and Z are negated. It builds a quaternion, because Babylon's Euler
+ * `rotation` applies Z, then X, then Y, which is wrong for multi-axis rotations.
+ * Cubes under a rotated node are placed with the same _toScenePosition offsets as
+ * every other cube. Don't leave any axis unconverted "because the node handles it".
  *
- * PER-CUBE ROTATION (different from bind_pose_rotation):
- * - bind_pose_rotation: negate BOTH X and Y
- * - per-cube rotation: keep X positive, negate Y only
- *
- * KNOWN WORKING MODELS (no bind_pose_rotation):
- * - Zombie, Skeleton, and humanoid models render correctly without special handling
- *
- * KNOWN MODELS REQUIRING TRANSFORMS (have bind_pose_rotation):
- * - Cow, Pig, Sheep: body has bind_pose_rotation: [90, 0, 0]
- * - See VanillaGeometryTransforms.ts for model-specific corrections
+ * bind_pose_rotation is used by legacy quadrupeds such as sheep, panda, and turtle,
+ * whose body bone has [90, 0, 0]. VanillaGeometryTransforms detaches children that
+ * are authored in model space.
  *
  * CRITICAL TEXTURE SETTINGS (ensureMaterial):
  * -------------------------------------------
@@ -120,18 +117,40 @@
  *   const vMin = 1 - (v + height) / texHeight;
  *   const vMax = 1 - v / texHeight;
  *
+ * FACE UV ORIENTATION (_calculateFaceUVs):
+ * ----------------------------------------
+ * Box UV lays faces out as  [ - ][ up ][down][ - ]  over  [west][north][east][south].
+ * In game, each face's texture runs as follows in geometry space (from Java's ModelPart
+ * cube, which shares the skin layout, and Blockbench's box-UV table):
+ *   face    +u (texture right)   texture down
+ *   north   +X                   -Y      (reads correctly from the front)
+ *   south   -X                   -Y
+ *   west    -Z                   -Y
+ *   east    +Z                   -Y
+ *   up      +X                   -Z      (texture top edge is at the back, +Z)
+ *   down    +X                   -Z      (box UV; per-face `down` UVs run +Z instead)
+ * Babylon's CreateBox has its own fixed layout per face (see BOX_FACES_*), so each
+ * handedness has a table of which Bedrock face lands on each Babylon face and which
+ * axes to flip. The `mirror` flag swaps east/west and reverses U on every face before
+ * that table is applied. ModelMeshHandednessTest checks the result against the table above.
+ *
  * FLAT PLANES (zero-thickness cubes — wings, fins, ears, capes):
  * -------------------------------------------------------------
- * A cube with a 0 dimension (e.g. the allay's wings [0,5,8]) is rendered as a
- * double-sided plane (_createPlaneMesh). It STILL uses Minecraft's *box* UV net:
- * the two visible faces live in the side strip of the net, offset by the flat-axis
- * depth `d`, NOT at the raw [u,v] origin.
- *   - isPlaneX (w=0): west  [u, v+d, d, h] / east  [u+d, v+d, d, h]
- *   - isPlaneY (h=0): up    [u+d, v, w, d] / down  [u+d+w, v, w, d]
- *   - isPlaneZ (d=0): north [u, v, w, h]   / south [u+w, v, w, h]
+ * A cube with a 0 dimension (e.g. the allay's wings [0,5,8]) is built as a box with
+ * that dimension 0, so its two visible faces use the same box UV net and face table as
+ * every other cube:
+ *   - size x = 0: west  [u, v+d, d, h] / east  [u+d, v+d, d, h]
+ *   - size y = 0: up    [u+d, v, w, d] / down  [u+d+w, v, w, d]
+ *   - size z = 0: north [u, v, w, h]   / south [u+w, v, w, h]
  * Sampling the raw [u,v] origin instead lands on the (usually blank) top/bottom
  * strip — the classic "allay has no wings" bug, where the wing plane sampled the
- * transparent [16,14] region and vanished. Keep this in sync with _calculateFaceUVs.
+ * transparent [16,14] region and vanished.
+ * The two faces become one two-sided surface (_shareFlatFaceTriangles): each keeps its
+ * own UVs, but both use the same triangles, so they can't depth-fight. Entity materials
+ * draw both faces, as the game does, so a face's transparent texels show the other
+ * face's art: the allay's wings have art only in the west slot and still show from the
+ * east. Where both faces are opaque, the south, east, or down face covers the other from
+ * both sides; choosing the facing texture per side would need a custom shader.
  *
  * VANILLA GEOMETRY TRANSFORMS (VanillaGeometryTransforms.ts):
  * -----------------------------------------------------------
@@ -152,20 +171,19 @@
  *   Optional modelSkeleton metadata uses that same nearest bind-pose transform
  *   for pivots, with authored parent links retained separately. Do not use the
  *   stacked _bone_ TransformNodes for this overlay: cubes do not follow them.
- * - _getAccumulatedBoneTransform(): Combined pivot/rotation including parent transforms
- * - _rotatePointAroundPivot(): Rotates point around pivot (X, then Y, then Z order)
- * - _createCubeMesh(): Creates Babylon.js box for a cube with proper UV mapping
+ * - _toScenePosition() / _toSceneRotation(): The only Bedrock-to-scene conversions
  * - _calculateFaceUVs(): Maps Minecraft UV to Babylon.js face UVs
  *
  * DEBUGGING TIPS:
  * ---------------
+ * - Model is a mirror image (text reversed, right arm on screen right in a front
+ *   view): something converted a position or rotation without the helpers
  * - Textures upside down: Check _uvToVector4 V coordinate calculation
  * - Ghostly/transparent: Remove alpha settings from material
  * - Completely white: Check texture loading (console logs, verify URL/data)
  * - Parts floating: Check parent bone rotation chaining
  * - Model rotated 90°: Body bone has bind_pose_rotation not being applied
  * - Cow laying flat: bind_pose_rotation [90,0,0] not processed; check BoneTransform map
- * - Parts scattered wrong: Check rotation sign convention (negate X and Y)
  *
  * ==========================================================================================
  */
@@ -193,6 +211,37 @@ interface BoneTransform {
   parentName?: string;
 }
 
+type BedrockFace = "north" | "south" | "east" | "west" | "up" | "down";
+
+interface BoxFace {
+  face: BedrockFace;
+  flipU?: boolean;
+  flipV?: boolean;
+}
+
+// Bedrock face shown on each Babylon CreateBox face (+Z, -Z, +X, -X, +Y, -Y, with wrap: true),
+// and the flips that orient its texture as in game. See FACE UV ORIENTATION in the header.
+const BOX_FACES_LEFT_HANDED: BoxFace[] = [
+  { face: "north" },
+  { face: "south" },
+  { face: "west" },
+  { face: "east" },
+  { face: "up", flipU: true, flipV: true },
+  { face: "down", flipU: true },
+];
+
+const BOX_FACES_RIGHT_HANDED: BoxFace[] = [
+  { face: "north", flipU: true },
+  { face: "south", flipU: true },
+  { face: "east", flipU: true },
+  { face: "west", flipU: true },
+  { face: "up", flipV: true },
+  { face: "down" },
+];
+
+const flipU = (uv: BABYLON.Vector4) => new BABYLON.Vector4(uv.z, uv.y, uv.x, uv.w);
+const flipV = (uv: BABYLON.Vector4) => new BABYLON.Vector4(uv.x, uv.w, uv.z, uv.y);
+
 export class ModelMeshFactory {
   _scene: BABYLON.Scene;
   _bounds: IBlockVolumeBounds | undefined;
@@ -202,6 +251,26 @@ export class ModelMeshFactory {
   constructor(scene: BABYLON.Scene, bounds?: IBlockVolumeBounds) {
     this._scene = scene;
     this._bounds = bounds;
+  }
+
+  /** Sign applied to geometry X: -1 in Babylon's default left-handed scenes, +1 in right-handed ones. */
+  get _xSign(): number {
+    return this._scene.useRightHandedSystem ? 1 : -1;
+  }
+
+  /** Converts a geometry-space point or offset (1/16 block units) to scene units. */
+  _toScenePosition(x: number, y: number, z: number): BABYLON.Vector3 {
+    return new BABYLON.Vector3((this._xSign * x) / 16, y / 16, -z / 16);
+  }
+
+  /** Converts a geometry rotation (degrees, applied X then Y then Z) to a scene rotation. */
+  _toSceneRotation(rotation: number[]): BABYLON.Quaternion {
+    const [x, y, z] = rotation.map((degrees) => BABYLON.Tools.ToRadians(degrees || 0));
+    // Babylon matrices multiply row vectors, so X * Y * Z applies X first.
+    const matrix = BABYLON.Matrix.RotationX(x)
+      .multiply(BABYLON.Matrix.RotationY(-this._xSign * y))
+      .multiply(BABYLON.Matrix.RotationZ(-this._xSign * z));
+    return BABYLON.Quaternion.FromRotationMatrix(matrix);
   }
 
   createMesh(
@@ -262,18 +331,10 @@ export class ModelMeshFactory {
         const boneNode = new BABYLON.TransformNode(name + "_bone_" + bone.name, this._scene);
         const pivot = bone.pivot || [0, 0, 0];
 
-        // Set position at bone pivot (converting to Babylon coords - negate Z)
-        boneNode.position = new BABYLON.Vector3(pivot[0] / 16, pivot[1] / 16, -pivot[2] / 16);
+        boneNode.position = this._toScenePosition(pivot[0], pivot[1], pivot[2]);
 
-        // Apply bind_pose_rotation if present
         if (bone.bind_pose_rotation) {
-          const rot = bone.bind_pose_rotation;
-          // Negate X and Y rotations when converting coordinate systems
-          boneNode.rotation = new BABYLON.Vector3(
-            BABYLON.Tools.ToRadians(-rot[0]),
-            BABYLON.Tools.ToRadians(-rot[1]),
-            BABYLON.Tools.ToRadians(rot[2])
-          );
+          boneNode.rotationQuaternion = this._toSceneRotation(bone.bind_pose_rotation);
         }
 
         boneNodes.set(bone.name, boneNode);
@@ -292,10 +353,10 @@ export class ModelMeshFactory {
             const bonePivot = bone.pivot || [0, 0, 0];
 
             // Position is relative to parent's pivot in parent's local space
-            boneNode.position = new BABYLON.Vector3(
-              (bonePivot[0] - parentPivot[0]) / 16,
-              (bonePivot[1] - parentPivot[1]) / 16,
-              -(bonePivot[2] - parentPivot[2]) / 16
+            boneNode.position = this._toScenePosition(
+              bonePivot[0] - parentPivot[0],
+              bonePivot[1] - parentPivot[1],
+              bonePivot[2] - parentPivot[2]
             );
 
             boneNode.parent = parentNode;
@@ -350,18 +411,8 @@ export class ModelMeshFactory {
         ) {
           const pivot = bone.pivot || [0, 0, 0];
           const rotNode = new BABYLON.TransformNode(name + "_rotpivot_" + bone.name, this._scene);
-
-          // Position at pivot in Babylon coords
-          rotNode.position = new BABYLON.Vector3(pivot[0] / 16, pivot[1] / 16, -pivot[2] / 16);
-
-          // Apply rotation - try negative X to fix upside-down cow
-          const rot = bone.bind_pose_rotation;
-          rotNode.rotation = new BABYLON.Vector3(
-            BABYLON.Tools.ToRadians(-rot[0]), // Negate X rotation
-            BABYLON.Tools.ToRadians(-rot[1]),
-            BABYLON.Tools.ToRadians(rot[2])
-          );
-
+          rotNode.position = this._toScenePosition(pivot[0], pivot[1], pivot[2]);
+          rotNode.rotationQuaternion = this._toSceneRotation(bone.bind_pose_rotation);
           rotNode.parent = parentMesh;
           rotationNodes.set(bone.name, rotNode);
         }
@@ -373,16 +424,16 @@ export class ModelMeshFactory {
           const pivot = bone.pivot ?? [0, 0, 0];
           const effective = getAccumulatedRotation(bone.name);
           const node = effective ? rotationNodes.get(effective.name) : undefined;
-          let position = new BABYLON.Vector3(pivot[0] / 16, pivot[1] / 16, -pivot[2] / 16);
+          let position = this._toScenePosition(pivot[0], pivot[1], pivot[2]);
           if (effective && node) {
             node.computeWorldMatrix(true);
-            // Match cube placement, including its unreflected local Z under a
-            // bind-pose node. The separate stacked _bone_ hierarchy is not used.
+            // Match cube placement under the nearest bind-pose node. The separate
+            // stacked _bone_ hierarchy is not used.
             position = BABYLON.Vector3.TransformCoordinates(
-              new BABYLON.Vector3(
-                (pivot[0] - effective.pivot[0]) / 16,
-                (pivot[1] - effective.pivot[1]) / 16,
-                (pivot[2] - effective.pivot[2]) / 16
+              this._toScenePosition(
+                pivot[0] - effective.pivot[0],
+                pivot[1] - effective.pivot[1],
+                pivot[2] - effective.pivot[2]
               ),
               node.getWorldMatrix()
             );
@@ -399,131 +450,43 @@ export class ModelMeshFactory {
 
           for (let cubeIndex = 0; cubeIndex < bone.cubes.length; cubeIndex++) {
             const cube = bone.cubes[cubeIndex];
+            const effectiveCube =
+              cube.mirror === undefined && bone.mirror !== undefined ? { ...cube, mirror: bone.mirror } : cube;
 
-            // Create cube mesh
             const origin = cube.origin;
             const size = cube.size;
-            const inflate = cube.inflate || 0;
+            const mesh = this._createCubeBox(
+              name + "_bone_" + bone.name + "_cube_" + cubeIndex,
+              effectiveCube,
+              texWidth,
+              texHeight,
+              mat
+            );
 
-            const actualWidth = (size[0] + inflate * 2) / 16;
-            const actualHeight = (size[1] + inflate * 2) / 16;
-            const actualDepth = (size[2] + inflate * 2) / 16;
+            // Cube origins and pivots are in model space, not relative to the bone.
+            const center = [origin[0] + size[0] / 2, origin[1] + size[1] / 2, origin[2] + size[2] / 2];
 
-            const isPlaneX = size[0] === 0;
-            const isPlaneY = size[1] === 0;
-            const isPlaneZ = size[2] === 0;
-            const isPlane = isPlaneX || isPlaneY || isPlaneZ;
-
-            let mesh: BABYLON.Mesh;
-
-            if (isPlane) {
-              mesh = this._createPlaneMesh(
-                name + "_bone_" + bone.name + "_cube_" + cubeIndex,
-                cube,
-                size,
-                texWidth,
-                texHeight,
-                mat,
-                isPlaneX,
-                isPlaneY,
-                isPlaneZ
-              );
-            } else {
-              const faceUVs = this._calculateFaceUVs(cube, size, texWidth, texHeight);
-              const options = {
-                width: actualWidth,
-                height: actualHeight,
-                depth: actualDepth,
-                faceUV: faceUVs,
-                wrap: true,
-              };
-              mesh = BABYLON.MeshBuilder.CreateBox(
-                name + "_bone_" + bone.name + "_cube_" + cubeIndex,
-                options,
-                this._scene
-              );
-              mesh.material = mat;
-            }
-
-            // Cube center in Minecraft world coordinates
-            const cubeCenterX = origin[0] + size[0] / 2;
-            const cubeCenterY = origin[1] + size[1] / 2;
-            const cubeCenterZ = origin[2] + size[2] / 2;
-
-            // Handle per-cube rotation (used in v2 geometry format)
-            // This is different from bind_pose_rotation which is on bones
             if (cube.rotation && (cube.rotation[0] !== 0 || cube.rotation[1] !== 0 || cube.rotation[2] !== 0)) {
-              // Cube has its own rotation - create a rotation node at the cube's pivot
-              const cubePivot = cube.pivot || [cubeCenterX, cubeCenterY, cubeCenterZ];
-
+              const cubePivot = cube.pivot || center;
               const cubeRotNode = new BABYLON.TransformNode(
                 name + "_bone_" + bone.name + "_cube_" + cubeIndex + "_rot",
                 this._scene
               );
-
-              // Position at cube pivot in world coords
-              // NOTE: Minecraft geometry cube origins and pivots are in world/model coordinates,
-              // not relative to bone hierarchy. The bone hierarchy is only used for animations.
-              cubeRotNode.position = new BABYLON.Vector3(
-                cubePivot[0] / 16,
-                cubePivot[1] / 16,
-                -cubePivot[2] / 16 // Negate Z for Babylon
-              );
-
-              // Apply cube rotation
-              // Per-cube rotation uses different sign convention than bind_pose_rotation:
-              // - X (pitch): keep positive (per original v0.33.2 working code)
-              // - Y (yaw): negate for Z-axis flip
-              // - Z (roll): keep positive
-              cubeRotNode.rotation = new BABYLON.Vector3(
-                BABYLON.Tools.ToRadians(cube.rotation[0]), // X: keep positive (pitch)
-                BABYLON.Tools.ToRadians(-cube.rotation[1]), // Y: negate for Z flip (yaw)
-                BABYLON.Tools.ToRadians(cube.rotation[2]) // Z: keep positive (roll)
-              );
-
+              cubeRotNode.position = this._toScenePosition(cubePivot[0], cubePivot[1], cubePivot[2]);
+              cubeRotNode.rotationQuaternion = this._toSceneRotation(cube.rotation);
               cubeRotNode.parent = parentMesh;
-
-              // Position mesh relative to the cube's rotation pivot
-              // Negate Z offset for coordinate system conversion (per original v0.33.2 working code)
-              mesh.position = new BABYLON.Vector3(
-                (cubeCenterX - cubePivot[0]) / 16,
-                (cubeCenterY - cubePivot[1]) / 16,
-                -(cubeCenterZ - cubePivot[2]) / 16 // Negate Z offset
+              mesh.position = this._toScenePosition(
+                center[0] - cubePivot[0],
+                center[1] - cubePivot[1],
+                center[2] - cubePivot[2]
               );
-
               mesh.parent = cubeRotNode;
-            } else if (effectiveTransform) {
-              const rotNode = rotationNodes.get(effectiveTransform.name);
-
-              if (rotNode) {
-                // Position cube relative to the rotation pivot (which is at the bone's pivot)
-                const pivotX = effectiveTransform.pivot[0];
-                const pivotY = effectiveTransform.pivot[1];
-                const pivotZ = effectiveTransform.pivot[2];
-
-                // Cube position relative to pivot in the rotation node's local space
-                // Since the rotation node handles the coord transform, use Minecraft coords directly
-                mesh.position = new BABYLON.Vector3(
-                  (cubeCenterX - pivotX) / 16,
-                  (cubeCenterY - pivotY) / 16,
-                  (cubeCenterZ - pivotZ) / 16 // Don't negate Z - rotation node handles it
-                );
-
-                mesh.parent = rotNode;
-              } else {
-                // No rotation node found - fall back to world position
-                mesh.position = new BABYLON.Vector3(cubeCenterX / 16, cubeCenterY / 16, -cubeCenterZ / 16);
-                mesh.parent = parentMesh;
-              }
+            } else if (effectiveTransform && rotationNodes.has(effectiveTransform.name)) {
+              const pivot = effectiveTransform.pivot;
+              mesh.position = this._toScenePosition(center[0] - pivot[0], center[1] - pivot[1], center[2] - pivot[2]);
+              mesh.parent = rotationNodes.get(effectiveTransform.name)!;
             } else {
-              // No rotation in hierarchy - just position at world coords
-              // NOTE: Minecraft geometry cube origins are in world/model coordinates,
-              // not relative to bone hierarchy. The bone hierarchy is only used for animations.
-              mesh.position = new BABYLON.Vector3(
-                cubeCenterX / 16,
-                cubeCenterY / 16,
-                -cubeCenterZ / 16 // Negate Z for Babylon
-              );
+              mesh.position = this._toScenePosition(center[0], center[1], center[2]);
               mesh.parent = parentMesh;
             }
 
@@ -571,509 +534,44 @@ export class ModelMeshFactory {
   }
 
   /**
-   * Create a cube mesh positioned relative to a bone's pivot.
-   * The cube will be attached to the bone's TransformNode, so it inherits
-   * the bone's rotation and position (and any parent bone transforms).
+   * Builds a cube's box, centered on the origin, with its face UVs. A zero-thickness cube (wing,
+   * fin) stays a box so its two visible faces use the same UV net and face table as any other
+   * cube. CreateBox treats a 0 dimension as 1, so those vertices are collapsed afterwards.
    */
-  _createCubeMeshForBone(
+  _createCubeBox(
     name: string,
     cube: IGeometryBoneCube,
-    bonePivot: number[],
     texWidth: number,
     texHeight: number,
     material: BABYLON.StandardMaterial
-  ): BABYLON.Mesh | undefined {
-    const origin = cube.origin;
-    const size = cube.size;
-    const inflate = cube.inflate || 0;
-
-    // Calculate actual size with inflation
-    const actualWidth = (size[0] + inflate * 2) / 16;
-    const actualHeight = (size[1] + inflate * 2) / 16;
-    const actualDepth = (size[2] + inflate * 2) / 16;
-
-    // Check if this is a flat plane (one dimension is 0)
-    const isPlaneX = size[0] === 0;
-    const isPlaneY = size[1] === 0;
-    const isPlaneZ = size[2] === 0;
-    const isPlane = isPlaneX || isPlaneY || isPlaneZ;
-
-    let mesh: BABYLON.Mesh;
-
-    if (isPlane) {
-      mesh = this._createPlaneMesh(name, cube, size, texWidth, texHeight, material, isPlaneX, isPlaneY, isPlaneZ);
-    } else {
-      const faceUVs = this._calculateFaceUVs(cube, size, texWidth, texHeight);
-      const options = {
-        width: actualWidth,
-        height: actualHeight,
-        depth: actualDepth,
-        faceUV: faceUVs,
-        wrap: true,
-      };
-      mesh = BABYLON.MeshBuilder.CreateBox(name, options, this._scene);
-      mesh.material = material;
-    }
-
-    // Cube center in Minecraft coordinates (origin is min corner)
-    const cubeCenterX = origin[0] + size[0] / 2;
-    const cubeCenterY = origin[1] + size[1] / 2;
-    const cubeCenterZ = origin[2] + size[2] / 2;
-
-    // Handle cube's own rotation if present
-    if (cube.rotation) {
-      // Create a rotation node at the cube's pivot
-      const pivotX = cube.pivot ? cube.pivot[0] : cubeCenterX;
-      const pivotY = cube.pivot ? cube.pivot[1] : cubeCenterY;
-      const pivotZ = cube.pivot ? cube.pivot[2] : cubeCenterZ;
-
-      const rotationNode = new BABYLON.TransformNode(name + "_rot", this._scene);
-
-      // Position relative to bone pivot (in bone's local space, Z negated)
-      rotationNode.position = new BABYLON.Vector3(
-        (pivotX - bonePivot[0]) / 16,
-        (pivotY - bonePivot[1]) / 16,
-        -(pivotZ - bonePivot[2]) / 16
-      );
-
-      // Apply cube rotation
-      rotationNode.rotation = new BABYLON.Vector3(
-        BABYLON.Tools.ToRadians(-cube.rotation[0]),
-        BABYLON.Tools.ToRadians(-cube.rotation[1]),
-        BABYLON.Tools.ToRadians(cube.rotation[2])
-      );
-
-      // Mesh position relative to its rotation pivot
-      mesh.position = new BABYLON.Vector3(
-        (cubeCenterX - pivotX) / 16,
-        (cubeCenterY - pivotY) / 16,
-        -(cubeCenterZ - pivotZ) / 16
-      );
-
-      mesh.parent = rotationNode;
-      this._applyMeshSettings(mesh);
-      return rotationNode as unknown as BABYLON.Mesh;
-    } else {
-      // No cube rotation - position relative to bone pivot
-      // Z is negated to convert from Minecraft to Babylon coordinate system
-      mesh.position = new BABYLON.Vector3(
-        (cubeCenterX - bonePivot[0]) / 16,
-        (cubeCenterY - bonePivot[1]) / 16,
-        -(cubeCenterZ - bonePivot[2]) / 16
-      );
-
-      this._applyMeshSettings(mesh);
-      return mesh;
-    }
-  }
-
-  /**
-   * Get the accumulated bone transform by walking up the parent hierarchy
-   * Returns the combined pivot and rotation that should be applied to cubes in this bone
-   * Child bones inherit their parent's bind_pose_rotation
-   */
-  _getAccumulatedBoneTransform(
-    boneName: string,
-    boneTransforms: Map<string, BoneTransform>
-  ): { pivot: number[]; rotation: number[]; parentPivot: number[]; parentRotation: number[] } {
-    const transform = boneTransforms.get(boneName);
-    if (!transform) {
-      return { pivot: [0, 0, 0], rotation: [0, 0, 0], parentPivot: [0, 0, 0], parentRotation: [0, 0, 0] };
-    }
-
-    // Check if this bone has a parent with bind_pose_rotation
-    let parentPivot = [0, 0, 0];
-    let parentRotation = [0, 0, 0];
-
-    if (transform.parentName) {
-      const parentTransform = boneTransforms.get(transform.parentName);
-      if (parentTransform) {
-        // Check if parent has bind_pose_rotation
-        const hasParentRotation =
-          parentTransform.rotation[0] !== 0 || parentTransform.rotation[1] !== 0 || parentTransform.rotation[2] !== 0;
-
-        if (hasParentRotation) {
-          parentPivot = parentTransform.pivot;
-          parentRotation = parentTransform.rotation;
-        }
-      }
-    }
-
-    return {
-      pivot: transform.pivot,
-      rotation: transform.rotation,
-      parentPivot: parentPivot,
-      parentRotation: parentRotation,
-    };
-  }
-
-  /**
-   * Rotate a point around a pivot by the given rotation (in degrees)
-   */
-  _rotatePointAroundPivot(point: number[], pivot: number[], rotationDegrees: number[]): number[] {
-    // Convert to radians
-    const rx = (rotationDegrees[0] * Math.PI) / 180;
-    const ry = (rotationDegrees[1] * Math.PI) / 180;
-    const rz = (rotationDegrees[2] * Math.PI) / 180;
-
-    // Translate to pivot origin
-    let x = point[0] - pivot[0];
-    let y = point[1] - pivot[1];
-    let z = point[2] - pivot[2];
-
-    // Apply rotations in order: X, then Y, then Z (Minecraft convention)
-    // Rotation around X axis
-    if (rx !== 0) {
-      const cosX = Math.cos(rx);
-      const sinX = Math.sin(rx);
-      const newY = y * cosX - z * sinX;
-      const newZ = y * sinX + z * cosX;
-      y = newY;
-      z = newZ;
-    }
-
-    // Rotation around Y axis
-    if (ry !== 0) {
-      const cosY = Math.cos(ry);
-      const sinY = Math.sin(ry);
-      const newX = x * cosY + z * sinY;
-      const newZ = -x * sinY + z * cosY;
-      x = newX;
-      z = newZ;
-    }
-
-    // Rotation around Z axis
-    if (rz !== 0) {
-      const cosZ = Math.cos(rz);
-      const sinZ = Math.sin(rz);
-      const newX = x * cosZ - y * sinZ;
-      const newY = x * sinZ + y * cosZ;
-      x = newX;
-      y = newY;
-    }
-
-    // Translate back from pivot
-    return [x + pivot[0], y + pivot[1], z + pivot[2]];
-  }
-
-  _createCubeMesh(
-    name: string,
-    cube: IGeometryBoneCube,
-    boneTransform: { pivot: number[]; rotation: number[]; parentPivot: number[]; parentRotation: number[] },
-    texWidth: number,
-    texHeight: number,
-    material: BABYLON.StandardMaterial
-  ): BABYLON.Mesh | undefined {
-    const origin = cube.origin;
-    const size = cube.size;
-    const inflate = cube.inflate || 0;
-
-    // Calculate actual size with inflation
-    const actualWidth = (size[0] + inflate * 2) / 16;
-    const actualHeight = (size[1] + inflate * 2) / 16;
-    const actualDepth = (size[2] + inflate * 2) / 16;
-
-    // Check if this is a flat plane (one dimension is 0)
-    // Used for fins, wings, etc.
-    const isPlaneX = size[0] === 0;
-    const isPlaneY = size[1] === 0;
-    const isPlaneZ = size[2] === 0;
-    const isPlane = isPlaneX || isPlaneY || isPlaneZ;
-
-    let mesh: BABYLON.Mesh;
-
-    if (isPlane) {
-      // Create a double-sided plane for flat geometry
-      mesh = this._createPlaneMesh(name, cube, size, texWidth, texHeight, material, isPlaneX, isPlaneY, isPlaneZ);
-    } else {
-      // Calculate face UVs - pass rotation so UVs can be assigned to correct rotated faces
-      const faceUVs = this._calculateFaceUVs(cube, size, texWidth, texHeight);
-
-      const options = {
-        width: actualWidth,
-        height: actualHeight,
-        depth: actualDepth,
-        faceUV: faceUVs,
-        wrap: true,
-      };
-
-      mesh = BABYLON.MeshBuilder.CreateBox(name, options, this._scene);
-      mesh.material = material;
-    }
-
-    // Cube center in Minecraft coordinates (origin is min corner)
-    const cubeCenterX = origin[0] + size[0] / 2;
-    const cubeCenterY = origin[1] + size[1] / 2;
-    const cubeCenterZ = origin[2] + size[2] / 2;
-
-    // Check if bone has bind_pose_rotation that needs to be applied
-    const hasBoneRotation =
-      boneTransform.rotation[0] !== 0 || boneTransform.rotation[1] !== 0 || boneTransform.rotation[2] !== 0;
-
-    // Check if parent bone has bind_pose_rotation (for child bones like head, legs)
-    const hasParentRotation =
-      boneTransform.parentRotation[0] !== 0 ||
-      boneTransform.parentRotation[1] !== 0 ||
-      boneTransform.parentRotation[2] !== 0;
-
-    // Handle cube rotation
-    if (cube.rotation) {
-      // Cube has its own rotation - need to rotate around the pivot point
-      // If no pivot specified, use the cube's center as the pivot
-      const pivotX = cube.pivot ? cube.pivot[0] : origin[0] + size[0] / 2;
-      const pivotY = cube.pivot ? cube.pivot[1] : origin[1] + size[1] / 2;
-      const pivotZ = cube.pivot ? cube.pivot[2] : origin[2] + size[2] / 2;
-
-      // Create parent transform at pivot, apply rotation, position mesh relative to pivot
-      const rotationNode = new BABYLON.TransformNode(name + "_rot", this._scene);
-
-      // Pivot position in Babylon coordinates (negate Z)
-      rotationNode.position = new BABYLON.Vector3(pivotX / 16, pivotY / 16, -pivotZ / 16);
-
-      // Apply cube rotation
-      // When Z is negated for Babylon, X rotation direction is also inverted
-      rotationNode.rotation = new BABYLON.Vector3(
-        BABYLON.Tools.ToRadians(-cube.rotation[0]),
-        BABYLON.Tools.ToRadians(-cube.rotation[1]),
-        BABYLON.Tools.ToRadians(cube.rotation[2])
-      );
-
-      // Mesh position relative to pivot (with Z negation for the offset)
-      mesh.position = new BABYLON.Vector3(
-        (cubeCenterX - pivotX) / 16,
-        (cubeCenterY - pivotY) / 16,
-        -(cubeCenterZ - pivotZ) / 16
-      );
-
-      mesh.parent = rotationNode;
-
-      // If parent bone has rotation (this is a child bone), wrap in parent rotation
-      if (hasParentRotation) {
-        const parentRotNode = new BABYLON.TransformNode(name + "_parentrot", this._scene);
-
-        parentRotNode.position = new BABYLON.Vector3(
-          boneTransform.parentPivot[0] / 16,
-          boneTransform.parentPivot[1] / 16,
-          -boneTransform.parentPivot[2] / 16
-        );
-
-        parentRotNode.rotation = new BABYLON.Vector3(
-          BABYLON.Tools.ToRadians(-boneTransform.parentRotation[0]),
-          BABYLON.Tools.ToRadians(-boneTransform.parentRotation[1]),
-          BABYLON.Tools.ToRadians(boneTransform.parentRotation[2])
-        );
-
-        rotationNode.position = new BABYLON.Vector3(
-          (pivotX - boneTransform.parentPivot[0]) / 16,
-          (pivotY - boneTransform.parentPivot[1]) / 16,
-          -(pivotZ - boneTransform.parentPivot[2]) / 16
-        );
-
-        rotationNode.parent = parentRotNode;
-        this._applyMeshSettings(mesh);
-        return parentRotNode as unknown as BABYLON.Mesh;
-      }
-
-      // If bone itself has rotation, wrap in bone rotation
-      if (hasBoneRotation) {
-        const boneRotNode = new BABYLON.TransformNode(name + "_bonerot", this._scene);
-
-        boneRotNode.position = new BABYLON.Vector3(
-          boneTransform.pivot[0] / 16,
-          boneTransform.pivot[1] / 16,
-          -boneTransform.pivot[2] / 16
-        );
-
-        boneRotNode.rotation = new BABYLON.Vector3(
-          BABYLON.Tools.ToRadians(-boneTransform.rotation[0]),
-          BABYLON.Tools.ToRadians(-boneTransform.rotation[1]),
-          BABYLON.Tools.ToRadians(boneTransform.rotation[2])
-        );
-
-        rotationNode.position = new BABYLON.Vector3(
-          (pivotX - boneTransform.pivot[0]) / 16,
-          (pivotY - boneTransform.pivot[1]) / 16,
-          -(pivotZ - boneTransform.pivot[2]) / 16
-        );
-
-        rotationNode.parent = boneRotNode;
-        this._applyMeshSettings(mesh);
-        return boneRotNode as unknown as BABYLON.Mesh;
-      }
-
-      this._applyMeshSettings(mesh);
-      return rotationNode as unknown as BABYLON.Mesh;
-    } else if (hasParentRotation) {
-      // Parent bone has rotation (this is a child bone like head/legs)
-      const rotationNode = new BABYLON.TransformNode(name + "_parentrot", this._scene);
-
-      rotationNode.position = new BABYLON.Vector3(
-        boneTransform.parentPivot[0] / 16,
-        boneTransform.parentPivot[1] / 16,
-        -boneTransform.parentPivot[2] / 16
-      );
-
-      rotationNode.rotation = new BABYLON.Vector3(
-        BABYLON.Tools.ToRadians(-boneTransform.parentRotation[0]),
-        BABYLON.Tools.ToRadians(-boneTransform.parentRotation[1]),
-        BABYLON.Tools.ToRadians(boneTransform.parentRotation[2])
-      );
-
-      mesh.position = new BABYLON.Vector3(
-        (cubeCenterX - boneTransform.parentPivot[0]) / 16,
-        (cubeCenterY - boneTransform.parentPivot[1]) / 16,
-        -(cubeCenterZ - boneTransform.parentPivot[2]) / 16
-      );
-
-      mesh.parent = rotationNode;
-      this._applyMeshSettings(mesh);
-      return rotationNode as unknown as BABYLON.Mesh;
-    } else if (hasBoneRotation) {
-      // Bone rotation only (no cube rotation)
-      // Create a transform node for the mesh with bone rotation
-      const rotationNode = new BABYLON.TransformNode(name + "_bonerot", this._scene);
-
-      // Use bone pivot as the rotation center
-      const bonePivotX = boneTransform.pivot[0];
-      const bonePivotY = boneTransform.pivot[1];
-      const bonePivotZ = boneTransform.pivot[2];
-
-      // Position the rotation node at the bone pivot
-      rotationNode.position = new BABYLON.Vector3(bonePivotX / 16, bonePivotY / 16, -bonePivotZ / 16);
-
-      // Apply bone rotation
-      // When Z is negated for Babylon, X rotation direction is also inverted
-      // (rotating around X in a left-handed vs right-handed system)
-      rotationNode.rotation = new BABYLON.Vector3(
-        BABYLON.Tools.ToRadians(-boneTransform.rotation[0]),
-        BABYLON.Tools.ToRadians(-boneTransform.rotation[1]),
-        BABYLON.Tools.ToRadians(boneTransform.rotation[2])
-      );
-
-      // Mesh position relative to bone pivot (with Z negation for the offset)
-      mesh.position = new BABYLON.Vector3(
-        (cubeCenterX - bonePivotX) / 16,
-        (cubeCenterY - bonePivotY) / 16,
-        -(cubeCenterZ - bonePivotZ) / 16
-      );
-
-      mesh.parent = rotationNode;
-      this._applyMeshSettings(mesh);
-
-      return rotationNode as unknown as BABYLON.Mesh;
-    } else {
-      // No rotation - position at world space
-      mesh.position = new BABYLON.Vector3(cubeCenterX / 16, cubeCenterY / 16, -cubeCenterZ / 16);
-
-      this._applyMeshSettings(mesh);
-      return mesh;
-    }
-  }
-
-  _createPlaneMesh(
-    name: string,
-    cube: IGeometryBoneCube,
-    size: number[],
-    texWidth: number,
-    texHeight: number,
-    material: BABYLON.StandardMaterial,
-    isPlaneX: boolean,
-    isPlaneY: boolean,
-    isPlaneZ: boolean
   ): BABYLON.Mesh {
-    // Dimensions of the plane in Babylon units. The flat axis is dropped.
-    const w = size[0];
-    const h = size[1];
-    const d = size[2];
-
-    let planeWidth: number;
-    let planeHeight: number;
-
-    if (isPlaneX) {
-      // YZ plane (facing X direction): depth becomes width, height stays height
-      planeWidth = d / 16;
-      planeHeight = h / 16;
-    } else if (isPlaneY) {
-      // XZ plane (facing Y direction)
-      planeWidth = w / 16;
-      planeHeight = d / 16;
-    } else {
-      // XY plane (facing Z direction)
-      planeWidth = w / 16;
-      planeHeight = h / 16;
-    }
-
-    // Resolve the UVs for the two visible faces of the plane.
-    //
-    // CRITICAL: a zero-thickness cube still uses Minecraft's *box* UV net. The two
-    // visible faces live in the side strip of that net (offset by the flat-axis
-    // depth), NOT at the raw [u, v] origin. Sampling the raw origin lands on the
-    // top/bottom strip, which for many parts (e.g. the allay's wings, mapped at
-    // [16,14] on a 32x32 texture) is fully transparent — so the plane renders
-    // invisible. We mirror the face-offset math in _calculateFaceUVs so planes
-    // pick up the same art a real (non-degenerate) box would show.
-    let frontUV: BABYLON.Vector4;
-    let backUV: BABYLON.Vector4;
-
-    if (Array.isArray(cube.uv) && cube.uv.length === 2) {
-      const u = Math.abs(cube.uv[0]);
-      const v = Math.abs(cube.uv[1]);
-
-      if (isPlaneX) {
-        // west (-X) / east (+X)
-        frontUV = this._uvToVector4(u, v + d, d, h, texWidth, texHeight);
-        backUV = this._uvToVector4(u + d + w, v + d, d, h, texWidth, texHeight);
-      } else if (isPlaneY) {
-        // up (+Y) / down (-Y)
-        frontUV = this._uvToVector4(u + d, v, w, d, texWidth, texHeight);
-        backUV = this._uvToVector4(u + d + w, v, w, d, texWidth, texHeight);
-      } else {
-        // north (-Z) / south (+Z); d === 0 so these reduce to the [u, v] origin
-        frontUV = this._uvToVector4(u + d, v + d, w, h, texWidth, texHeight);
-        backUV = this._uvToVector4(u + d + w + d, v + d, w, h, texWidth, texHeight);
-      }
-    } else if (cube.uv && typeof cube.uv === "object") {
-      // Per-face UV: pick the opposing pair for this plane's orientation.
-      const uvFaces = cube.uv as IGeometryUVFaces;
-      if (isPlaneX) {
-        frontUV = this._faceUVToVector4(uvFaces.west, texWidth, texHeight);
-        backUV = this._faceUVToVector4(uvFaces.east, texWidth, texHeight);
-      } else if (isPlaneY) {
-        frontUV = this._faceUVToVector4(uvFaces.up, texWidth, texHeight);
-        backUV = this._faceUVToVector4(uvFaces.down, texWidth, texHeight);
-      } else {
-        frontUV = this._faceUVToVector4(uvFaces.north, texWidth, texHeight);
-        backUV = this._faceUVToVector4(uvFaces.south, texWidth, texHeight);
-      }
-    } else {
-      frontUV = new BABYLON.Vector4(0, 0, 1, 1);
-      backUV = frontUV;
-    }
-
-    // Create a double-sided plane
-    const plane = BABYLON.MeshBuilder.CreatePlane(
+    const inflate = cube.inflate || 0;
+    const dimensions = cube.size.map((value) => value + inflate * 2);
+    const flatAxes = [0, 1, 2].filter((axis) => dimensions[axis] === 0);
+    const mesh = BABYLON.MeshBuilder.CreateBox(
       name,
       {
-        width: planeWidth,
-        height: planeHeight,
-        sideOrientation: BABYLON.Mesh.DOUBLESIDE,
-        frontUVs: frontUV,
-        backUVs: backUV,
+        width: (dimensions[0] || 1) / 16,
+        height: (dimensions[1] || 1) / 16,
+        depth: (dimensions[2] || 1) / 16,
+        faceUV: this._calculateFaceUVs(cube, cube.size, texWidth, texHeight),
+        wrap: true,
       },
       this._scene
     );
-
-    plane.material = material;
-
-    // Rotate plane to face the correct direction
-    if (isPlaneX) {
-      plane.rotation.y = Math.PI / 2;
-    } else if (isPlaneY) {
-      plane.rotation.x = Math.PI / 2;
+    if (flatAxes.length > 0) {
+      const positions = mesh.getVerticesData(BABYLON.VertexBuffer.PositionKind)!;
+      for (let index = 0; index < positions.length; index += 3) {
+        for (const axis of flatAxes) positions[index + axis] = 0;
+      }
+      if (flatAxes.length === 1) {
+        this._shareFlatFaceTriangles(mesh, positions, flatAxes[0]);
+      }
+      mesh.setVerticesData(BABYLON.VertexBuffer.PositionKind, positions);
+      mesh.refreshBoundingInfo();
     }
-    // isPlaneZ is default orientation (facing Z)
-
-    return plane;
+    mesh.material = material;
+    return mesh;
   }
 
   /**
@@ -1105,8 +603,8 @@ export class ModelMeshFactory {
     const planeWidth = texWidth / 16;
     const planeHeight = texHeight / 16;
 
-    // Full-texture UV covering the entire image
-    const fullUV = new BABYLON.Vector4(0, 0, 1, 1);
+    // Orient the sprite like a north face, so it reads correctly from the model's front.
+    const fullUV = this._xSign < 0 ? new BABYLON.Vector4(1, 0, 0, 1) : new BABYLON.Vector4(0, 0, 1, 1);
 
     const plane = BABYLON.MeshBuilder.CreatePlane(
       meshName,
@@ -1137,101 +635,90 @@ export class ModelMeshFactory {
     return plane;
   }
 
+  /**
+   * Turns a zero-thickness cube into one two-sided surface: its two faces keep their own UVs but
+   * share one face's triangles (reversed for the other), and the zero-area side faces are dropped.
+   * Entity materials such as entity_alphatest disable culling, so the game draws both faces: the
+   * allay's wings, whose art is only in the west slot, still show from the east. CreateBox splits
+   * the ±Z faces along different diagonals, so faces left as built would depth-fight. The south,
+   * east, or down face draws second, in either handedness, so it covers the other where both are
+   * opaque.
+   */
+  _shareFlatFaceTriangles(mesh: BABYLON.Mesh, positions: BABYLON.FloatArray, axis: number) {
+    const outerFace = [2, 4, 0][axis]; // CreateBox faces: +Z, -Z, +X, -X, +Y, -Y
+    const table = this._scene.useRightHandedSystem ? BOX_FACES_RIGHT_HANDED : BOX_FACES_LEFT_HANDED;
+    const [first, second] = ["south", "east", "down"].includes(table[outerFace].face)
+      ? [outerFace + 1, outerFace]
+      : [outerFace, outerFace + 1];
+    const samePoint = (a: number, b: number) =>
+      [0, 1, 2].every((k) => Math.abs(positions[a * 3 + k] - positions[b * 3 + k]) < 1e-6);
+    const partner = (vertex: number) => {
+      for (let other = second * 4; other < second * 4 + 4; other++) if (samePoint(vertex, other)) return other;
+      throw new Error("A flat cube's faces don't share corners.");
+    };
+    const kept = Array.from(mesh.getIndices()!.slice(first * 6, first * 6 + 6));
+    const mirrored = [0, 3].flatMap((t) => [partner(kept[t]), partner(kept[t + 2]), partner(kept[t + 1])]);
+    mesh.setIndices([...kept, ...mirrored]);
+  }
+
+  /**
+   * Returns the UV rect for each Babylon CreateBox face (+Z, -Z, +X, -X, +Y, -Y) so every face
+   * shows its texture as it appears in game. See FACE UV ORIENTATION in the header.
+   */
   _calculateFaceUVs(cube: IGeometryBoneCube, size: number[], texWidth: number, texHeight: number): BABYLON.Vector4[] {
-    // Build a map: minecraft face name -> UV data
-    const mcFaceUVs: { [key: string]: BABYLON.Vector4 } = {};
+    const faces: Partial<Record<BedrockFace, BABYLON.Vector4>> = {};
 
     if (Array.isArray(cube.uv) && cube.uv.length === 2) {
-      // Standard Minecraft box UV layout:
+      // Box UV net, left to right in the texture:
       //
-      //            u    u+d  u+d+w u+d+w+d u+2d+2w
-      //        v        +-----+----+
-      //                 | Up  |Down|     <- Top row: height = d
-      //      v+d   +----+-----+----+----+
-      //            |East|North|West|South|  <- Bottom row: height = h
-      //    v+d+h   +----+-----+----+----+
-      //            | d  | w   | d  | w  |
-
-      // Legacy UV format - single [u, v] offset for standard box unwrap
+      //          u    u+d    u+d+w  u+2d+w  u+2d+2w
+      //     v         +------+------+
+      //               |  up  | down |              <- height d
+      //     v+d  +----+------+------+------+
+      //          |west|north | east |south |       <- height h
+      //   v+d+h  +----+------+------+------+
+      //
+      // West is the model's right side: on a player skin it is the outer face of the right arm.
       const u = cube.uv[0];
       const v = cube.uv[1];
-      const w = size[0]; // width (X dimension)
-      const h = size[1]; // height (Y dimension)
-      const d = size[2]; // depth (Z dimension)
+      const w = size[0];
+      const h = size[1];
+      const d = size[2];
+      faces.west = this._uvToVector4(u, v + d, d, h, texWidth, texHeight);
+      faces.north = this._uvToVector4(u + d, v + d, w, h, texWidth, texHeight);
+      faces.east = this._uvToVector4(u + d + w, v + d, d, h, texWidth, texHeight);
+      faces.south = this._uvToVector4(u + d + w + d, v + d, w, h, texWidth, texHeight);
+      faces.up = this._uvToVector4(u + d, v, w, d, texWidth, texHeight);
+      faces.down = this._uvToVector4(u + d + w, v, w, d, texWidth, texHeight);
 
-      // Bedrock BoxUV strip layout (left -> right in the texture):
-      //
-      //     [ West (d) ][ North (w) ][ East (d) ][ South (w) ]
-      //
-      // with top/bottom rectangles directly above the north slot:
-      //
-      //     [ blank ][ Up (w x d) ][ Down (w x d) ][ blank ]
-      //     [ West  ][ North      ][ East         ][ South ]
-      //
-      // Cross-check with the Steve player skin (head uv [0,0] size [8,8,8]): the
-      // leftmost side-strip slot (u=0..7, v=8..15) is the OUTER face of the right
-      // arm. Steve faces -Z, so Steve's right side is -X (west). Therefore the
-      // leftmost strip slot is the WEST face.
-      //
-      // For the NORTH and SOUTH faces, additionally, Babylon's CreateBox places its
-      // front-face uMin at +X and its back-face uMin at -X -- the OPPOSITE of what
-      // Bedrock's strip says (north uMin = -X, south uMin = +X). So we mirror the
-      // U axis on those two rects.
-      //
-      // The previous version of this file had two bugs that partially cancelled:
-      //   (1) It labeled the leftmost slot "east" and the third slot "west", which
-      //       puts the artist's head-front content on the tail-back side of the model.
-      //   (2) It did not U-mirror the north/south rects, which put side-face features
-      //       drawn at the head-end of the strip slots on the tail end of the model.
-      // Both must be fixed for correct rendering. Symptom of fixing only (1): side
-      // eye still appears on the tail end. Symptom of fixing only (2): side eye is
-      // correct, but the fish's "face" appears on the tail end of the model.
-      mcFaceUVs["west"] = this._uvToVector4(u, v + d, d, h, texWidth, texHeight);
-      const northRect = this._uvToVector4(u + d, v + d, w, h, texWidth, texHeight);
-      mcFaceUVs["north"] = new BABYLON.Vector4(northRect.z, northRect.y, northRect.x, northRect.w);
-      mcFaceUVs["east"] = this._uvToVector4(u + d + w, v + d, d, h, texWidth, texHeight);
-      const southRect = this._uvToVector4(u + d + w + d, v + d, w, h, texWidth, texHeight);
-      mcFaceUVs["south"] = new BABYLON.Vector4(southRect.z, southRect.y, southRect.x, southRect.w);
-      mcFaceUVs["up"] = this._uvToVector4(u + d, v, w, d, texWidth, texHeight);
-      mcFaceUVs["down"] = this._uvToVector4(u + d + w, v, w, d, texWidth, texHeight);
+      // Bedrock's mirror flag reflects the unwrap across X; per-face UVs are authored explicitly.
+      if (cube.mirror) {
+        const west = faces.west;
+        faces.west = flipU(faces.east);
+        faces.east = flipU(west);
+        for (const face of ["north", "south", "up", "down"] as const) {
+          faces[face] = flipU(faces[face]!);
+        }
+      }
     } else if (cube.uv && typeof cube.uv === "object") {
-      // Per-face UV format
       const uvFaces = cube.uv as IGeometryUVFaces;
-      mcFaceUVs["east"] = this._faceUVToVector4(uvFaces.east, texWidth, texHeight);
-      mcFaceUVs["north"] = this._faceUVToVector4(uvFaces.north, texWidth, texHeight);
-      mcFaceUVs["west"] = this._faceUVToVector4(uvFaces.west, texWidth, texHeight);
-      mcFaceUVs["south"] = this._faceUVToVector4(uvFaces.south, texWidth, texHeight);
-      mcFaceUVs["up"] = this._faceUVToVector4(uvFaces.up, texWidth, texHeight);
-      mcFaceUVs["down"] = this._faceUVToVector4(uvFaces.down, texWidth, texHeight);
+      for (const face of ["north", "south", "east", "west", "up", "down"] as const) {
+        faces[face] = this._faceUVToVector4(uvFaces[face], texWidth, texHeight);
+      }
+      // A per-face `down` rect runs toward +Z, the opposite of the box-UV `down` slot.
+      faces.down = flipV(faces.down!);
     } else {
-      // Default UV - use full texture
       const defaultUV = new BABYLON.Vector4(0, 0, 1, 1);
       return [defaultUV, defaultUV, defaultUV, defaultUV, defaultUV, defaultUV];
     }
 
-    // Babylon.js CreateBox faceUV order (verified from BabylonJS source):
-    //   [0] = front  (+Z in Babylon local space)
-    //   [1] = back   (-Z in Babylon local space)
-    //   [2] = right  (+X in Babylon local space)
-    //   [3] = left   (-X in Babylon local space)
-    //   [4] = top    (+Y in Babylon local space)
-    //   [5] = bottom (-Y in Babylon local space)
-
-    // We negate Z when positioning meshes (Minecraft +Z -> Babylon -Z):
-    //   Minecraft North (-Z) -> Babylon (+Z) = front [0]
-    //   Minecraft South (+Z) -> Babylon (-Z) = back [1]
-    //   Minecraft East  (+X) -> Babylon (+X) = right [2]
-    //   Minecraft West  (-X) -> Babylon (-X) = left [3]
-    //   Minecraft Up    (+Y) -> Babylon (+Y) = top [4]
-    //   Minecraft Down  (-Y) -> Babylon (-Y) = bottom [5]
-    let faceMapping = ["north", "south", "east", "west", "up", "down"];
-
-    const faceUVs: BABYLON.Vector4[] = [];
-    for (const faceName of faceMapping) {
-      faceUVs.push(mcFaceUVs[faceName] || new BABYLON.Vector4(0, 0, 1, 1));
-    }
-
-    return faceUVs;
+    const table = this._scene.useRightHandedSystem ? BOX_FACES_RIGHT_HANDED : BOX_FACES_LEFT_HANDED;
+    return table.map((slot) => {
+      let uv = faces[slot.face] || new BABYLON.Vector4(0, 0, 1, 1);
+      if (slot.flipU) uv = flipU(uv);
+      if (slot.flipV) uv = flipV(uv);
+      return uv;
+    });
   }
 
   _uvToVector4(
@@ -1290,6 +777,7 @@ export class ModelMeshFactory {
     const srcNormals = polyMesh.normals || [];
     const srcUVs = polyMesh.uvs || [];
     const normalizedUVs = polyMesh.normalized_uvs || false;
+    const reflects = this._xSign > 0;
 
     // Handle different poly formats
     if (Array.isArray(polyMesh.polys)) {
@@ -1305,15 +793,17 @@ export class ModelMeshFactory {
           const normIdx = vertex[1];
           const uvIdx = vertex[2];
 
-          // Position (convert from Minecraft coords and apply pivot offset)
-          // Negate Z for coordinate system conversion
           const pos = srcPositions[posIdx];
-          positions.push((pos[0] - bonePivot[0]) / 16, (pos[1] - bonePivot[1]) / 16, -(pos[2] - bonePivot[2]) / 16);
+          const scenePosition = this._toScenePosition(
+            pos[0] - bonePivot[0],
+            pos[1] - bonePivot[1],
+            pos[2] - bonePivot[2]
+          );
+          positions.push(scenePosition.x, scenePosition.y, scenePosition.z);
 
-          // Normal (negate Z)
           if (srcNormals[normIdx]) {
             const norm = srcNormals[normIdx];
-            normals.push(norm[0], norm[1], -norm[2]);
+            normals.push(this._xSign * norm[0], norm[1], -norm[2]);
           } else {
             normals.push(0, 1, 0);
           }
@@ -1331,10 +821,14 @@ export class ModelMeshFactory {
           }
         }
 
-        // Create triangles (fan triangulation for quads/polygons)
-        // Reverse winding order due to Z flip
+        // Fan-triangulate. The right-handed conversion negates one axis, which reverses
+        // the polygon's winding, so the indices are reversed to keep its front face.
         for (let i = 1; i < vertexCount - 1; i++) {
-          indices.push(vertexIndex, vertexIndex + i + 1, vertexIndex + i);
+          if (reflects) {
+            indices.push(vertexIndex, vertexIndex + i + 1, vertexIndex + i);
+          } else {
+            indices.push(vertexIndex, vertexIndex + i, vertexIndex + i + 1);
+          }
         }
 
         vertexIndex += vertexCount;
@@ -1358,18 +852,6 @@ export class ModelMeshFactory {
 
     this._applyMeshSettings(mesh);
     return mesh;
-  }
-
-  _createBoxOptions(width: number, height: number, depth: number, faceUV?: BABYLON.Vector4[] | undefined) {
-    const options = {
-      width: width,
-      height: height,
-      depth: depth,
-      updatable: false,
-      faceUV: faceUV,
-    };
-
-    return options;
   }
 
   _applyMeshSettings(mesh: BABYLON.Mesh) {
@@ -1514,7 +996,11 @@ export class ModelMeshFactory {
         );
 
         // Decode TGA asynchronously and update the texture
-        this._decodeTgaAndUpdateMaterial(mat, imageData, textureWidth || 64, textureHeight || 64);
+        this._trackTextureLoad(
+          mat,
+          texture,
+          this._decodeTgaAndUpdateMaterial(mat, imageData, textureWidth || 64, textureHeight || 64)
+        );
       } else if (imageData && imageData.length > 0 && (isPng || isJpeg)) {
         // PNG/JPG - decode to raw RGBA pixels and use RawTexture
         // This approach is more reliable than using data URLs which can cause
@@ -1534,7 +1020,11 @@ export class ModelMeshFactory {
         );
 
         // Decode PNG/JPEG asynchronously and update material
-        this._decodePngAndUpdateMaterial(mat, imageData, textureWidth || 64, textureHeight || 64);
+        this._trackTextureLoad(
+          mat,
+          texture,
+          this._decodePngAndUpdateMaterial(mat, imageData, textureWidth || 64, textureHeight || 64)
+        );
       } else if (textureUrl) {
         // Check if the URL points to a TGA file - browsers can't load TGA directly
         const urlLower = textureUrl.toLowerCase();
@@ -1556,7 +1046,11 @@ export class ModelMeshFactory {
           );
 
           // Fetch and decode TGA asynchronously
-          this._fetchAndDecodeTgaUrl(mat, textureUrl, textureWidth || 64, textureHeight || 64);
+          this._trackTextureLoad(
+            mat,
+            texture,
+            this._fetchAndDecodeTgaUrl(mat, textureUrl, textureWidth || 64, textureHeight || 64)
+          );
         } else {
           // PNG/JPG URL - load directly via Babylon.js
           texture = new BABYLON.Texture(
@@ -1614,6 +1108,14 @@ export class ModelMeshFactory {
     }
 
     return mat;
+  }
+
+  /**
+   * Records an asynchronous texture decode as material.metadata.textureLoad, resolving to whether it
+   * replaced the placeholder. CLI presentation captures wait on it (RenderPresentationScene.whenReady).
+   */
+  _trackTextureLoad(material: BABYLON.StandardMaterial, placeholder: BABYLON.BaseTexture, load: Promise<void>) {
+    material.metadata = { textureLoad: load.then(() => material.diffuseTexture !== placeholder) };
   }
 
   /**
@@ -1695,26 +1197,14 @@ export class ModelMeshFactory {
     expectedHeight: number
   ): Promise<void> {
     try {
-      // Verify this looks like a valid PNG
-      // PNG signature: 137 80 78 71 13 10 26 10
-      const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
-      let isValidPng = pngData.length >= 8;
-      for (let i = 0; i < 8 && isValidPng; i++) {
-        if (pngData[i] !== pngSignature[i]) {
-          isValidPng = false;
-          Log.debug(
-            `[ModelMeshFactory] PNG signature mismatch at byte ${i}: got ${pngData[i]}, expected ${pngSignature[i]}`
-          );
-        }
-      }
-
-      if (!isValidPng) {
-        Log.debug("[ModelMeshFactory] Invalid PNG data - does not have correct PNG signature");
+      // ensureMaterial routes both PNG and JPEG data here; createImageBitmap decodes either.
+      const isPng = ImageCodec.isPngData(pngData);
+      if (!isPng && !ImageCodec.isJpegData(pngData)) {
+        Log.debug("[ModelMeshFactory] Texture data is neither PNG nor JPEG");
         return;
       }
 
-      // Create a Blob from the PNG data
-      const blob = new Blob([pngData], { type: "image/png" });
+      const blob = new Blob([pngData], { type: isPng ? "image/png" : "image/jpeg" });
 
       // Use createImageBitmap for async decoding (available in modern browsers)
       const imageBitmap = await createImageBitmap(blob);

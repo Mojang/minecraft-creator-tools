@@ -6,7 +6,163 @@ For the full commit history, see [Releases](https://github.com/Mojang/minecraft-
 
 ---
 
-## [Unreleased]
+## [0.22.0]
+
+### Breaking changes
+
+- **One-word render and export commands are deprecated**: they still work in this release, exactly
+  like the grouped commands, but print a deprecation warning to stderr. They'll be removed in
+  0.23.0, so switch scripts and tools to the grouped commands now. Help no longer lists them.
+
+  | Deprecated command (removed in 0.23.0)       | Use instead            |
+  | -------------------------------------------- | ---------------------- |
+  | `rendermodel`, `rm`                          | `mct render model`     |
+  | `renderstructure`, `renstruct`, `renderst`   | `mct render structure` |
+  | `rendervanilla`, `rv`                        | `mct render vanilla`   |
+  | `renderbatch`, `rb`                          | `mct render batch`     |
+  | `exportaddon`                                | `mct export addon`     |
+  | `exportworld`                                | `mct export world`     |
+
+- **Export JSON records are schema 2.0.0**: `mct export addon --json` and `mct export world --json`
+  (and the deprecated one-word forms) report `schemaVersion` `"2.0.0"` with `command`
+  `"export addon"` or `"export world"`, instead of `"exportaddon"` or `"exportworld"`.
+- **`mct set` is gone**: the command was disabled and only printed an error. It now fails like any
+  unknown command, still with exit code 1.
+- **Deploy targets `mcuwp` and `mcpreview` are gone**: use `retail` and `preview`, which deploy to
+  the same folders. `mct deploy mcuwp` and `mct deploy mcpreview` are now treated like any other
+  folder name: without a folder by that name, they list the valid targets and exit with code 1.
+- **MCP image tools don't overwrite files**: `writeImageFile`, `writeImageFileFromSvg`, and
+  `writeImageFileFromPixelArt` now create a new file and refuse a path that already exists or goes
+  through a symbolic link, leaving the existing file unchanged. Choose a new, unused output path.
+- **Forbidden-file checks match whole paths, as warnings**: `mct validate` now checks the blocked
+  names it always listed against whole, case-insensitive path segments within each pack, so it
+  finds files such as `contents.json`, `ui/mcoin.png`, `credits/end.txt`, and a `shaders/` folder,
+  but not `foo_contents.json` or a pack folder that happens to be named `shaders`. In the default
+  validation suite these findings (`FORBFILE`) are now **warnings**, so a project that ships one of
+  these files still validates.
+- **`content/` counts as the content root**: the content size limit (`CONTENT_SIZE_EXCEEDED`) now
+  treats a lowercase `content/` folder like `Content/`.
+- **`mct validate` output**: errors now go to stderr, while warnings and suggestions go to stdout.
+  The `--json` format is unchanged. See *Actionable validation output* below.
+
+### Added
+
+- **`mct upgrade`**: upgrades add-on packs to a newer stable Minecraft version in a separate copy.
+  It raises engine, format, and script module versions, and rewrites old commands in functions and
+  in structures' command blocks where that's safe. It never changes the input, holds back a pack
+  whose commands can't be rewritten safely, and writes a report of what changed and what to
+  playtest. Run `mct upgrade --list` for the upgrade areas and target versions.
+- **`upgradeContent` MCP tool**: runs the same upgrade from an agent, with an `upgrade-content`
+  skill that explains when to use it and what to playtest.
+- **Skin rendering**: `mct render skin` renders one skin from a skin-pack project to an image, and
+  `mct render skinpack` renders every skin in a skin pack's catalog in one browser session.
+- **Transparent render backgrounds**: `--environment transparent` renders a model, structure, or
+  vanilla content without a sky or ground, on a transparent background.
+- **`renderProjectContent` MCP tool**: renders content that's already in a
+  project to an image, so agents can see what they made without Minecraft: a
+  mob (from its client entity's geometry and texture), an attachable, a block
+  (its geometry with its `material_instances` or `blocks.json` textures), an
+  item's inventory icon, a `.mcstructure`, or any `.geo.json`. It works on
+  Windows, macOS, and Linux, saves each image under
+  `<project>/.mct/previews/`, and lists the files it used and anything that's
+  missing. From a file with several geometries it draws only the one the
+  content uses, including the bones an older 1.8.0 geometry inherits from its
+  parent. When the headless browser can't start or a sandbox blocks its local
+  port, it returns a tool error instead of stopping the MCP server. Like the
+  image tools, it refuses paths with `..` or through symbolic links and reads
+  only files inside the project folder.
+
+- **More agent skills**: `add-script` (gameplay logic with the Script API), `override-vanilla`
+  (changing what vanilla mobs drop, where they spawn, and vanilla recipes, trades, and loot),
+  `particles` (particle effects wired to blocks, items, mobs, and events), `preview-content`
+  (rendering existing content to an image without Minecraft), and `upgrade-content`. The existing
+  skills were revised, too.
+  `mct skills` lists them, and the MCP server serves them through `getSkill`.
+
+### Changed
+
+- **Actionable validation output**: `mct validate` groups findings by file and severity,
+  shows totals without double-counting failed checks, and surfaces previously hidden warnings
+  and suggestions. Color-coded labels, spacing, and wrapped messages improve readability.
+  It lists confirmed report and index locations; `--quiet` keeps the summary and errors.
+  Errors go to stderr, while warnings and suggestions go to stdout; `--json` is unchanged.
+  Report-write failures retain exit 5 with a stderr diagnostic, even with `--warn-only`.
+  When successful writes cannot be confirmed,
+  artifact status is reported as unknown/partial rather than claiming no files were written.
+- **MCP session tool descriptions**: `createMinecraftSessionWithContent` and
+  the other Minecraft session tools now say that they run Bedrock Dedicated
+  Server, which needs Windows or Linux, and point to `renderProjectContent`
+  for seeing what content looks like.
+- **`mct render` file matching**: `render model`, `render batch`, and
+  `render structure` now prefer an exact file name over a longer one that
+  contains it (`mob.geo.json` no longer finds `big_mob.geo.json` first), and
+  among equally good matches, the file closest to the project folder.
+- **Preview Bedrock knowledge**: the Minecraft Preview data that language support and validation
+  use is updated to 1.27.0.20.
+- **Translations**: updated user interface translations.
+- **Welcome splash**: running `mct` with no command in an interactive terminal shows a short Mojang
+  Studios splash instead of the full help. `mct help` still prints the full help.
+
+### Fixed
+
+- **Models are no longer drawn as mirror images**: model previews, `mct render model`, `batch`,
+  `skin`, `skinpack`, and `vanilla`, and the `renderProjectContent` MCP tool showed every model
+  reversed left to right. Text on a skin read backwards, and a front view put the right arm on the
+  right of the image. Models now render as they do in game, including rotated bones and cubes and
+  each face's texture orientation. Side and three-quarter views still look from the model's +X
+  (east) side, so models in those images now face the other way. Manifest
+  `cameraX`/`cameraY`/`cameraZ` positions are unchanged scene positions, so they can now show a
+  model's other side.
+- **`full_block_v1` blocks are full blocks**: blocks whose `minecraft:geometry` is
+  `minecraft:geometry.full_block_v1`, which `mct upgrade` writes for format 1.26.0 and later, are
+  shown as full blocks in the block editor and in previews, instead of as missing custom geometry.
+- **Missing pack icons are warnings**: `mct validate` now reports a pack without a `pack_icon.png`
+  (`CPACKICON101`) as a warning instead of an error, because Minecraft still loads the pack and
+  shows a default icon. Add a real icon before sharing the pack.
+- **Fewer false validation errors**: `mct validate` no longer flags these add-ons that load fine
+  in the game. A loot table or recipe that names a block from its own pack, or from a pack that
+  always loads with it (one it depends on, or one its world applies), no longer gets "Link to
+  item type is not found" (UNLINK), because every block also exists as an item. A packaged copy
+  of the add-on saved in the project, such as an `.mcaddon` of `.mcpack` files next to the packs
+  or an `.mcpack` inside a pack's folder, no longer causes "Packs must have exactly one manifest"
+  (CHKMANIF) or "multiple manifests detected" (PRJINT); the packs in the archive are validated on
+  their own, and the rest of the manifest checks run again. JSON files in Creator Tools' own
+  `design_packs/` and `.mct/` folders at the project root, such as editable model designs, are no
+  longer reported as unknown JSON (UNKJSON).
+- **More false validation errors fixed**: worldgen subfolders in a behavior pack are no longer
+  treated as creator folders by the add-on checks, and resource pack animations with
+  `format_version` `1.8.0` are accepted.
+- **`mct fix` no longer raises `min_engine_version` for behavior packs with commands**: a pack's
+  `min_engine_version` also sets the command version its functions run at, so raising it could
+  break the pack's commands. `mct validate` no longer suggests the fix for these packs, and the fix
+  leaves them unchanged with a warning; use `mct upgrade`, which rewrites the commands too.
+- **HTML validation reports keep pack text inert**: pack names, descriptions, paths, and messages in
+  a saved HTML report can no longer run as script, and the report only runs its own scripts.
+- **`mct serve` and `mct mcp` retry failed vanilla downloads**: they download Minecraft's vanilla
+  packs as they need them. When a folder or file in them couldn't be downloaded, for example without
+  a network, it stayed missing until the server restarted, even after the network came back: `add`
+  kept saying it couldn't download the template, and other features that read vanilla content saw
+  none. A folder or file that fails to download because of a network error, a timeout, or a server
+  error is now requested again the next time it's needed, five seconds later at the earliest. Ones
+  that downloaded, or that the server doesn't have, still aren't requested again.
+- **MCP `addItem` no longer reports success when it can't download a template**: without a
+  network, adding a template that's downloaded, such as the `allay` entity, replied "Additional
+  items were added." but copied none or only some of its files, and could leave empty packs
+  behind. `addItem` now returns an error before it changes anything, and says it couldn't
+  download the template.
+- **MCP server keeps working when its local port is taken**: when another process holds the port,
+  the MCP server and its tools keep running instead of failing.
+- **Adding gallery content keeps your project's files**: adding an item from the gallery keeps the
+  project's existing `.lang` entries, catalog headers, and namespace instead of replacing them.
+- **The project dashboard exports a real `.mcaddon`**, and its validation progress bar hides as
+  soon as validation finishes.
+- **Saving in the web app**: saves no longer overlap after moving a folder, which made Chrome reject
+  them, and picked files are read as soon as they're picked, so Chrome on Android no longer fails to
+  read a picked file when creating a project.
+
+## 0.16.2 – 0.21.0
+
+Changes released after 0.16.1, through 0.21.0 (2026-04-06 to 2026-11-06).
 
 ### Added
 
@@ -21,6 +177,10 @@ For the full commit history, see [Releases](https://github.com/Mojang/minecraft-
 
 ### Changed
 
+- **Render and export commands are grouped by task**: render with `mct render model`,
+  `mct render structure`, `mct render vanilla`, and `mct render batch`, and package with
+  `mct export addon` and `mct export world`. They take the same arguments and options as the
+  commands they replace. `mct help render` and `mct help export` list them.
 - **Inspector view**: PASSED rule rows are now hidden by default. Errors,
   warnings, and recommendations remain visible. To show passed rows again,
   toggle the "Passed" filter chip at the top of the Inspector panel.
@@ -56,8 +216,8 @@ For the full commit history, see [Releases](https://github.com/Mojang/minecraft-
   anything and exit 1 with "`mct <command>` doesn't support --dry-run yet, so nothing was
   changed." Previously most commands ignored it and made real changes. Without `-o`, some
   wrote into the project folder, and the `docsgenerate*` commands deleted its contents.
-  `fix`, `setup`, `exportaddon`, and `rendervanilla` still support it. `add`, `rendermodel`,
-  and `renderbatch` supported it only in part, so they now reject it too. With `--dry-run`,
+  `fix`, `setup`, `export addon`, and `render vanilla` still support it. `add`, `render model`,
+  and `render batch` supported it only in part, so they now reject it too. With `--dry-run`,
   the output folder (`-o`) is no longer created, and passcode flags aren't saved. Without
   `-i`, `fix --dry-run` now names the projects in `-o` (`./out` by default), which a real
   run changes, instead of the current folder's project.
@@ -72,7 +232,7 @@ For the full commit history, see [Releases](https://github.com/Mojang/minecraft-
   no longer create an empty `./out` in the current folder (or in your project, when run from
   it), and the `mct` header line no longer names an output folder for them. Neither do `add`,
   `create`, `fix`, `view`, and `edit` given `-i` or `--if`. Commands that write reports or
-  packages there, such as `validate` and `exportaddon`, still write them to `./out` by default.
+  packages there, such as `validate` and `export addon`, still write them to `./out` by default.
   Without `-i`, `add`, `create`, `fix`, `view`, `edit`, and `world set` still use `./out` as
   before.
 - **Interrupted commands no longer exit 0**: when Ctrl+C (SIGINT) or SIGTERM stops a command
@@ -147,7 +307,6 @@ For the full commit history, see [Releases](https://github.com/Mojang/minecraft-
   reported, at most five of each. When requests to mctools.dev didn't finish, the error
   suggests checking your internet connection. URLs show only their origin and path. Timeout
   values and successful renders are unchanged.
-
 ## [0.16.1] (2026-04-03)
 
 - Bug fixes in the serve UX

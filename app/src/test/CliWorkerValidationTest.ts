@@ -71,46 +71,65 @@ describe("CLI validation worker output", function () {
     await harness?.dispose();
   });
 
+  // One run per pool path. Repeating runs only samples the race between a worker's result and its forwarded
+  // output; "CLI worker pool lifecycle" forces that race on every run with paused pipes and barriers.
   for (const threads of [1, 3]) {
-    it(`prints every complete per-check line in 15 built-CLI runs with threads=${threads}`, async function () {
-      this.timeout(120000);
-      const failures: string[] = [];
-      const counts: { iteration: number; stdout: number; stderr: number }[] = [];
-      for (let iteration = 0; iteration < 15; iteration++) {
-        const run = await harness.run({
-          id: `worker-output-${threads}-${iteration}`,
-          args: ["validate", "-i", "project", "--threads", String(threads), "--warn-only", "--isolated"],
-          timeoutSec: 15,
-        });
-        assert.isFalse(run.timedOut, "Validation must finish without killing its worker");
-        assert.equal(run.exitCode, 0, run.stderr.toString());
-        const report: IProjectInfoData = JSON.parse(
-          fs.readFileSync(path.join(harness.workFolder, "out", "project.mcr.json"), "utf8")
-        );
-        assert.isArray(report.items);
-        assert.isObject(report.info);
-        const expected = expectedChecks(report);
-        assert.isAbove(expected.stdout.length, 20, "The fixture must exercise many worker writes");
-        assert.isAbove(expected.stderr.length, 0, "The fixture must also exercise stderr");
-        counts.push({
-          iteration: iteration + 1,
-          stdout: printedChecks(run.stdout).length,
-          stderr: printedChecks(run.stderr).length,
-        });
-        for (const stream of ["stdout", "stderr"] as const) {
-          const actual = printedChecks(run[stream]);
-          if (JSON.stringify(actual) !== JSON.stringify(expected[stream])) {
-            failures.push(
-              `run ${iteration + 1} ${stream}: expected ${expected[stream].length} complete lines, got ` +
-                `${actual.length}; first missing=${expected[stream].find((line) => !actual.includes(line))}`
-            );
-          }
-        }
+    it(`drains every worker error line and returns every JSON result with threads=${threads}`, async function () {
+      this.timeout(30000);
+      const run = await harness.run({
+        id: `worker-output-${threads}`,
+        nodeArgs: ["--require", path.resolve(TestPaths.testRoot, "scenarios/workerPool/pressureValidationOutput.cjs")],
+        // Human findings are projected in the parent; JSON/verbose still exercises real worker stderr.
+        args: [
+          "validate",
+          "-i",
+          "project",
+          "--threads",
+          String(threads),
+          "--warn-only",
+          "--isolated",
+          "--json",
+          "--verbose",
+        ],
+        timeoutSec: 15,
+      });
+      assert.isFalse(run.timedOut, "Validation must finish without killing its worker");
+      assert.equal(run.exitCode, 0, run.stderr.toString());
+      const report: IProjectInfoData = JSON.parse(
+        fs.readFileSync(path.join(harness.workFolder, "out", "project.mcr.json"), "utf8")
+      );
+      assert.isArray(report.items);
+      assert.isObject(report.info);
+      const expected = expectedChecks(report);
+      assert.isAbove(expected.stdout.length, 20, "The result fixture must retain non-error check records");
+      assert.isAbove(expected.stderr.length, 1, "The fixture must exercise multiple worker stderr writes");
+      const doc = JSON.parse(run.stdout.toString("utf8"));
+      assert.lengthOf(doc.projects, 1);
+      assert.deepEqual(
+        doc.projects[0].items.map((item: { generatorId: string; path?: string; message: string; data?: unknown }) => ({
+          generatorId: item.generatorId,
+          path: item.path,
+          message: item.message,
+          data: item.data,
+        })),
+        report.items!.map((item) => ({
+          generatorId: item.gId,
+          path: item.p ?? undefined,
+          message: ProjectInfoSet.getEffectiveMessageFromData(report, item) ?? "",
+          data: item.d,
+        }))
+      );
+      // The shared JSON/MCP logger suppresses non-error worker chatter, not validation records.
+      expected.stdout = [];
+      for (const stream of ["stdout", "stderr"] as const) {
+        assert.deepEqual(printedChecks(run[stream]), expected[stream], `every complete per-check line on ${stream}`);
       }
-      const results = path.resolve(TestPaths.testRoot, "results", "cliWorkerValidation");
-      fs.mkdirSync(results, { recursive: true });
-      fs.writeFileSync(path.join(results, `threads-${threads}.json`), JSON.stringify({ counts, failures }, null, 2));
-      assert.deepEqual(failures, []);
+      const tail = run.stderr
+        .toString("utf8")
+        .split("\n")
+        .filter((line) => line.startsWith("worker-output-tail:"));
+      const expectedTail = Array.from({ length: 256 }, (_, index) => `worker-output-tail:${index}:${"x".repeat(4096)}`);
+      assert.deepEqual(tail, expectedTail, "every complete ordered line queued immediately before the result");
     });
   }
 });

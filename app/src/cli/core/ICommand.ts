@@ -75,7 +75,10 @@ export interface ICommandArgument {
  * Command metadata for registration and help text.
  */
 export interface ICommandMetadata {
-  /** Command name (e.g., 'validate', 'create', 'serve') */
+  /**
+   * Command name as users type it (e.g., 'validate', 'create', 'serve'). A command in a group
+   * (see COMMAND_GROUPS in CommandRegistry.ts) is named by its full path, such as 'render model'.
+   */
   name: string;
 
   /** Short description for help text */
@@ -84,11 +87,8 @@ export interface ICommandMetadata {
   /** Task type enum value for this command */
   taskType: TaskType;
 
-  /** Command aliases (e.g., ['v'] for 'validate') */
+  /** Command aliases (e.g., ['v'] for 'validate'). In a group, an alias replaces only the last word. */
   aliases?: string[];
-
-  /** Task-oriented route to the same command. The flat name and aliases remain supported. */
-  route?: readonly [group: "render" | "export", command: string];
 
   /**
    * Positional arguments for this command.

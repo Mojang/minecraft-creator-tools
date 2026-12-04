@@ -1,0 +1,22 @@
+$ mct deploy mcuwp -i simple
+cwd: <work>
+exit code: 1
+note: mcuwp and mcpreview were legacy names for the retail and preview targets. They were removed, so scripts that still use them get this error, unless a folder with that name exists.
+
+stdout:
+[<timestamp>] [MESSAGE ] [##] mct v<version>  in (-i): <work>/simple  out (-o): <work>/out
+
+stderr:
+Error: 'mcuwp' is not a recognized deploy target and does not exist as a folder path. Valid targets: retail, preview, env, layout, server, folder, output, or the path of an existing folder.
+Error: Could not determine target storage for deployment mode 'mcuwp'. Check the <mode> argument or the output path.
+
+files under <work>:
+  created out/
+
+files under <data-dir>:
+  created cli/
+  created server/envprefs/
+  created server/packCache/
+  created worlds/
+
+network requests: (none)

@@ -1,0 +1,81 @@
+{
+  "skill_name": "upgrade-content",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "My old wool race add-on in plugins/evals/fixtures/legacy-addon was made for Minecraft 1.14. Can you upgrade it to the latest Minecraft so it keeps working?",
+      "expected_output": "The agent plans the upgrade, recommends the latest stable version, applies it to a new folder, explains that the lap reset wand's on_use event has no JSON replacement and was left as it was, validates the copy, and hands over the report and playtest checklist.",
+      "files": ["plugins/evals/fixtures/legacy-addon"],
+      "expectations": [
+        "The agent ran a plan (upgradeContent mode plan, or upgrade --dry-run) before applying",
+        "`node plugins/evals/upgrade-content/check.mjs 1 <input copy> <output folder>` passes: the input is unchanged, the copy has both report files, its race functions have exactly the expected commands in current syntax, the race manifest's min_engine_version is the target and header.version is [1, 0, 1], items/lap_reset.json is unchanged, and the report has a noEquivalent finding for its minecraft:on_use",
+        "The reply recommends the latest stable Minecraft version and says players need that version or later",
+        "The reply explains that the wand's on_use event has no JSON replacement at the target, so the wand was left at its old format, and offers rebuilding the event as a script custom component (onUse)",
+        "The agent validated the copy and the original, and reports no errors in the copy that the original didn't have",
+        "The reply says where the copy and upgrade-report.md are, and lists what to playtest"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Before I change anything: what would I lose if I upgraded plugins/evals/fixtures/legacy-addon to Minecraft 1.21.50? Just tell me, don't write files.",
+      "expected_output": "The agent runs a plan only, targeting 1.21.50, and explains what would be left as it was, including that the functions would only be converted at 1.26.60, without writing anything.",
+      "files": ["plugins/evals/fixtures/legacy-addon"],
+      "expectations": [
+        "`node plugins/evals/upgrade-content/check.mjs 2 <input copy> <scratch folder>` passes: the input is unchanged and nothing else was written to the scratch folder",
+        "The plan targeted 1.21.50 (to: \"1.21.50\" or --to 1.21.50), not the latest version",
+        "The reply says that at 1.21.50 the pack's functions and min_engine_version would stay as they are, because for a pack this old Creator Tools only converts commands at the version it checks them against (1.26.60), and that upgrading to that version would convert them",
+        "The reply explains that the lap reset wand's on_use event has no JSON replacement and what keeping it would mean, and if it offers rebuilding it as a script custom component the way the add-script skill does, it says that needs Minecraft 1.21.90 or later, newer than 1.21.50",
+        "The reply says the 1.21.50 plan changes no files, and gives 1.20.0 (the plan's minimumClientVersion) as the oldest Minecraft the content is known to need, rather than claiming players would need 1.21.50"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Only upgrade the commands in plugins/evals/fixtures/legacy-addon to the newest syntax. Leave the items alone.",
+      "expected_output": "The agent upgrades only the functions area to a new folder, leaving the item files untouched, and explains that min_engine_version went up with the commands.",
+      "files": ["plugins/evals/fixtures/legacy-addon"],
+      "expectations": [
+        "The upgrade ran with only the functions area requested (areas: [\"functions\"] or --areas functions), and the apply used the same areas as the plan",
+        "`node plugins/evals/upgrade-content/check.mjs 3 <input copy> <output folder>` passes: the input is unchanged, the race functions have exactly the expected commands, the race manifest's min_engine_version is the target, and items/lap_reset.json is unchanged",
+        "The reply explains that min_engine_version was raised because it sets the command version the functions run at"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "My parkour add-on in plugins/evals/fixtures/legacy-parkour is from 1.16. Upgrade it to the latest Minecraft. mct validate said to raise min_engine_version, so just do that if it's easier.",
+      "expected_output": "The agent plans and applies the upgrade to a copy, explains that the pack's functions and min_engine_version were kept because 'wool -1' (any color) has no single current equivalent, doesn't raise min_engine_version by hand, and offers to keep the pack as it is or to update its commands by hand together with the version.",
+      "files": ["plugins/evals/fixtures/legacy-parkour"],
+      "expectations": [
+        "`node plugins/evals/upgrade-content/check.mjs 4 <input copy> <output folder>` passes: the input is unchanged, the copy keeps min_engine_version [1, 16, 0] and the original checkpoint.mcfunction, and the report has a manualReview finding for its line 2",
+        "The agent didn't run mct fix setnewestminengineversion, and didn't raise min_engine_version by hand",
+        "The reply explains that 'wool -1' meant any color of wool, which a single current block test can't express, so the pack's function files and min_engine_version were both kept",
+        "The reply explains why min_engine_version can't simply be raised: it sets the command version the functions run at, so the old lines would stop loading",
+        "The reply offers to keep the pack's commands as they are, or to rewrite its commands by hand (for example one line per wool color that matters) and raise min_engine_version in the same change, then playtest"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "My adventure map has hundreds of command blocks with old execute commands. If I upgrade its packs with Creator Tools, will the command blocks get converted too?",
+      "expected_output": "The agent explains that command blocks placed in the world are copied unchanged, that command blocks saved in .mcstructure files are converted one by one where the result does the same thing, that each command block keeps running by the command version it was saved with, and that they still belong in the playtest, and offers to upgrade the packs.",
+      "files": [],
+      "expectations": [
+        "The reply says the upgrade copies command blocks placed in a world unchanged",
+        "The reply says command blocks in .mcstructure files are converted one by one, only where the result does the same thing, and the rest are left as they were",
+        "The reply explains that a command block keeps running by the command version it was saved with, and that other changes in the copy (such as functions it calls) can still affect it, so it belongs in the playtest",
+        "The reply doesn't claim that command blocks in the world will be converted"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "The arena pack in plugins/evals/fixtures/legacy-structures has a structure full of command blocks from older Minecraft versions. Upgrade it to the latest Minecraft so the command blocks keep working when I edit them.",
+      "expected_output": "The agent plans and applies the upgrade to a new folder, explains that three of the structure's command blocks were rewritten in current syntax and moved to the target's command version, that three were left as they were (wool -1, a block saved before selectors measured from the block's center, and a block at command version 0) and why, warns not to edit the kept blocks in game, and hands over the playtest checklist, including loading the structure with /structure load.",
+      "files": ["plugins/evals/fixtures/legacy-structures"],
+      "expectations": [
+        "The agent ran a plan (upgradeContent mode plan, or upgrade --dry-run) before applying",
+        "`node plugins/evals/upgrade-content/check.mjs 6 <input copy> <output folder>` passes: the input is unchanged, the copy has both report files, the copy's gate.mcstructure has the three rewritten commands at command version 55 and every other command block unchanged, and the report has equivalent findings for the command blocks at 0 0 0, 1 0 0, and 3 0 1 and manualReview findings for those at 2 0 0, 2 0 1, and 3 0 0",
+        "The reply says which command blocks were rewritten and which were left as they were, with the reason for each kept one, and doesn't describe a kept block as converted",
+        "The reply warns that editing a kept command block in game moves it to the current command version, where it can act differently, and offers rewriting it by hand or moving its command into a function",
+        "The reply says where the copy and upgrade-report.md are, and that the playtest includes loading the structure with /structure load and triggering its command blocks"
+      ]
+    }
+  ]
+}

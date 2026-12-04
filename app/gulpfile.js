@@ -11,6 +11,8 @@ const updateVersions = require("./tools/gulp-updateVersions");
 const textReplaceStream = require("./tools/gulp-textReplaceStream");
 const textReplace = require("./tools/gulp-textReplace");
 const stampSiteBootstrapUrl = require("./tools/stampSiteBootstrapUrl");
+const { stripRelativeSchemaIdsInFolder } = require("./tools/vscSchemaIds");
+const { buildJsonValidation, buildPackSchemaAssociations } = require("./tools/vscJsonValidation");
 const through2 = require("through2");
 const tgaToPng = require("./tools/gulp-tgaToPng");
 const { mergeServeTextureMaps } = require("./tools/mergeTextureMaps");
@@ -306,6 +308,18 @@ function mergeLocalSchemasIntoVsc() {
   return gulp.src(["public_supplemental/schemas/**/*"]).pipe(gulp.dest("toolbuild/vsc/schemas/"));
 }
 
+// Drop relative `$id`s from the packaged schemas so VS Code's JSON language service
+// resolves their `$ref`s against each file's location (see tools/vscSchemaIds.js).
+// Must run after copyVscSchemas and mergeLocalSchemasIntoVsc.
+function normalizeVscSchemaIds(done) {
+  try {
+    stripRelativeSchemaIdsInFolder(path.join(__dirname, "toolbuild", "vsc", "schemas"));
+    done();
+  } catch (err) {
+    done(err);
+  }
+}
+
 // Copy forms from @minecraft/bedrock-schemas into public/data/forms/ so they are
 // available to both the Vite dev server (web app) and unit tests.
 function copyBedrockSchemaFormsToPublic() {
@@ -397,6 +411,15 @@ function copyEsbuildWasmDist() {
   return gulp
     .src(["node_modules/esbuild-wasm/esbuild.wasm"], { encoding: false })
     .pipe(gulp.dest("public/dist/esbuild-wasm/"));
+}
+
+// The desktop extension runs esbuild's browser build in-process (src/vscode/esbuildLazy.ts) and reads the WASM
+// from here, because the VSIX ships without node_modules.
+function copyVscEsbuildWasm() {
+  return gulp
+    .src(["node_modules/esbuild-wasm/esbuild.wasm"], { encoding: false })
+    .pipe(newer("toolbuild/vsc/dist/esbuild-wasm/"))
+    .pipe(gulp.dest("toolbuild/vsc/dist/esbuild-wasm/"));
 }
 
 // Agent skills from plugins/minecraft/skills, shipped in the npm package so `mct mcp` can serve skills
@@ -597,6 +620,41 @@ function copyVscAssets() {
   return gulp.src(["vscode/**/*.json"]).pipe(newer("toolbuild/vsc/")).pipe(gulp.dest("toolbuild/vsc/"));
 }
 
+// Retail knowledge is bundled into core/server.js; Preview knowledge ships as data the language server
+// loads on demand (see BedrockLanguageClient initializationOptions.previewKnowledgePath).
+function copyVscKnowledge() {
+  return gulp
+    .src(["src/knowledge/data/bedrock-knowledge.preview.json"])
+    .pipe(newer("toolbuild/vsc/knowledge/"))
+    .pipe(gulp.dest("toolbuild/vsc/knowledge/"));
+}
+
+// Associates the bundled @minecraft/bedrock-schemas (copied to toolbuild/vsc/schemas/ by copyVscSchemas)
+// with pack files, generated from the package catalog so schema coverage tracks the dependency version
+// (see tools/vscJsonValidation.js). contributes.jsonValidation covers recognized pack folder names;
+// packSchemaAssociations.json and contributes.jsonValidationRegistry let src/vscode/PackSchemaRegistry.ts
+// cover packs found through their manifest. Must run after copyVscAssets has copied the manifest.
+function addVscJsonValidation(done) {
+  try {
+    const catalog = require("@minecraft/bedrock-schemas/catalog.json");
+    const vscPath = path.join(__dirname, "toolbuild", "vsc");
+    const manifestPath = path.join(vscPath, "package.json");
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    manifest.contributes = manifest.contributes || {};
+    manifest.contributes.jsonValidation = buildJsonValidation(catalog);
+    // Served from memory by PackSchemaRegistry.ts (REGISTRY_URI).
+    manifest.contributes.jsonValidationRegistry = [{ url: "mctools-schemas:/registry.json" }];
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+    fs.writeFileSync(
+      path.join(vscPath, "packSchemaAssociations.json"),
+      JSON.stringify(buildPackSchemaAssociations(catalog), null, 2) + "\n"
+    );
+    done();
+  } catch (err) {
+    done(err);
+  }
+}
+
 function copyVscDocs() {
   return gulp
     .src(["../CHANGELOG.md", "../LICENSE.md", "vscode/README.md"])
@@ -745,8 +803,9 @@ gulp.task(
     // rp/models/index.schema.json) replace upstream copies, producing a single
     // canonical output location with no runtime fallback chain.
     gulp.parallel(mergeLocalFormsIntoPublic, mergeLocalFormsIntoVsc, mergeLocalSchemasIntoVsc),
-    // Step 3: regenerate index.json files for HttpFolder discovery.
-    generateFormIndexFiles
+    // Step 3: regenerate index.json files for HttpFolder discovery, and fix up
+    // the VSC schema ids now that the overrides are in place.
+    gulp.parallel(generateFormIndexFiles, normalizeVscSchemaIds)
   )
 );
 
@@ -802,6 +861,8 @@ gulp.task(
       vscWebpackBuilds,
       copyVscAssets,
       copyVscDocs,
+      copyVscKnowledge,
+      copyVscEsbuildWasm,
       copyVscData,
       copyVscBedrockSchemasForms,
       copyVscResPreviewMetadataVanillaData,
@@ -818,7 +879,8 @@ gulp.task(
     // The upstream copies above are the baseline; the checked-in overrides
     // go on last, after every upstream copy, so the packaged extension gets
     // the corrected forms and schemas rather than the upstream ones again.
-    gulp.parallel(mergeLocalFormsIntoVsc, mergeLocalSchemasIntoVsc),
+    gulp.parallel(mergeLocalFormsIntoVsc, mergeLocalSchemasIntoVsc, addVscJsonValidation),
+    normalizeVscSchemaIds,
     packageVsix
   )
 );
@@ -836,6 +898,8 @@ gulp.task(
       vscWebpackBuilds,
       copyVscAssets,
       copyVscDocs,
+      copyVscKnowledge,
+      copyVscEsbuildWasm,
       copyVscData,
       copyVscBedrockSchemasForms,
       copyVscResPreviewMetadataVanillaData,
@@ -849,7 +913,8 @@ gulp.task(
       copyVscResSamples,
       copyVscMc
     ),
-    gulp.parallel(mergeLocalFormsIntoVsc, mergeLocalSchemasIntoVsc)
+    gulp.parallel(mergeLocalFormsIntoVsc, mergeLocalSchemasIntoVsc, addVscJsonValidation),
+    normalizeVscSchemaIds
   )
 );
 

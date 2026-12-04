@@ -1,11 +1,11 @@
 {
  "formatVersion": 1,
  "channel": "preview",
- "gameVersion": "1.26.60.30",
+ "gameVersion": "1.27.0.20",
  "source": {
   "origin": "Mojang/bedrock-samples",
   "ref": "preview",
-  "revision": "4d30ae63750467771b6eccda105f732c6cb77ff7"
+  "revision": "5258bd1e0425f1c56b03292cd547af3f2620adf3"
  },
  "commands": [
   {
@@ -3487,15 +3487,9 @@
        "enumName": "GameTestModeRunSet"
       },
       {
-       "name": "tag",
-       "type": "GAMETESTTAG",
-       "optional": true,
-       "enumName": "GameTestTag"
-      },
-      {
-       "name": "rotationSteps",
-       "type": "INT",
-       "optional": true
+       "name": "tag list (optional flags 'withoutTags' and 'rotationSteps')",
+       "type": "MESSAGE_ROOT",
+       "optional": false
       }
      ]
     },
@@ -8739,6 +8733,10 @@
     "minecraft:cactus_flower",
     "minecraft:cake",
     "minecraft:calcite",
+    "minecraft:calcite_pillar",
+    "minecraft:calcite_slab",
+    "minecraft:calcite_stairs",
+    "minecraft:calcite_wall",
     "minecraft:calibrated_sculk_sensor",
     "minecraft:campfire",
     "minecraft:candle",
@@ -8778,11 +8776,13 @@
     "minecraft:chiseled_copper",
     "minecraft:chiseled_deepslate",
     "minecraft:chiseled_nether_bricks",
+    "minecraft:chiseled_packed_ice",
     "minecraft:chiseled_polished_blackstone",
     "minecraft:chiseled_quartz_block",
     "minecraft:chiseled_red_sandstone",
     "minecraft:chiseled_resin_bricks",
     "minecraft:chiseled_sandstone",
+    "minecraft:chiseled_soulshale",
     "minecraft:chiseled_stone_bricks",
     "minecraft:chiseled_sulfur",
     "minecraft:chiseled_tuff",
@@ -9354,6 +9354,10 @@
     "minecraft:oxidized_double_cut_copper_slab",
     "minecraft:oxidized_lightning_rod",
     "minecraft:packed_ice",
+    "minecraft:packed_ice_brick_slab",
+    "minecraft:packed_ice_brick_stairs",
+    "minecraft:packed_ice_brick_wall",
+    "minecraft:packed_ice_bricks",
     "minecraft:packed_mud",
     "minecraft:pale_hanging_moss",
     "minecraft:pale_moss_block",
@@ -9424,6 +9428,14 @@
     "minecraft:polished_blackstone_slab",
     "minecraft:polished_blackstone_stairs",
     "minecraft:polished_blackstone_wall",
+    "minecraft:polished_calcite",
+    "minecraft:polished_calcite_brick_slab",
+    "minecraft:polished_calcite_brick_stairs",
+    "minecraft:polished_calcite_brick_wall",
+    "minecraft:polished_calcite_bricks",
+    "minecraft:polished_calcite_slab",
+    "minecraft:polished_calcite_stairs",
+    "minecraft:polished_calcite_wall",
     "minecraft:polished_cinnabar",
     "minecraft:polished_cinnabar_double_slab",
     "minecraft:polished_cinnabar_slab",
@@ -9615,6 +9627,10 @@
     "minecraft:smooth_stone_slab",
     "minecraft:sniffer_egg",
     "minecraft:snow",
+    "minecraft:snow_brick_slab",
+    "minecraft:snow_brick_stairs",
+    "minecraft:snow_brick_wall",
+    "minecraft:snow_bricks",
     "minecraft:snow_layer",
     "minecraft:soul_campfire",
     "minecraft:soul_fire",
@@ -9933,6 +9949,7 @@
     "falldamage",
     "firedamage",
     "freezedamage",
+    "invisiblearmor",
     "keepinventory",
     "mobgriefing",
     "naturalregeneration",
@@ -10448,6 +10465,7 @@
     "minecraft:become_cichlid",
     "minecraft:become_cleric",
     "minecraft:become_clownfish",
+    "minecraft:become_cold",
     "minecraft:become_dog_fish",
     "minecraft:become_e_red_snapper",
     "minecraft:become_explosive",
@@ -11105,6 +11123,7 @@
     "double_stone_slab2",
     "double_stone_slab3",
     "double_stone_slab4",
+    "editor:comment",
     "editor:map_marker_spawn_egg",
     "emptymap",
     "fireball",
@@ -11345,6 +11364,10 @@
     "minecraft:cactus_flower",
     "minecraft:cake",
     "minecraft:calcite",
+    "minecraft:calcite_pillar",
+    "minecraft:calcite_slab",
+    "minecraft:calcite_stairs",
+    "minecraft:calcite_wall",
     "minecraft:calibrated_sculk_sensor",
     "minecraft:camel_husk_spawn_egg",
     "minecraft:camel_spawn_egg",
@@ -11394,11 +11417,13 @@
     "minecraft:chiseled_copper",
     "minecraft:chiseled_deepslate",
     "minecraft:chiseled_nether_bricks",
+    "minecraft:chiseled_packed_ice",
     "minecraft:chiseled_polished_blackstone",
     "minecraft:chiseled_quartz_block",
     "minecraft:chiseled_red_sandstone",
     "minecraft:chiseled_resin_bricks",
     "minecraft:chiseled_sandstone",
+    "minecraft:chiseled_soulshale",
     "minecraft:chiseled_stone_bricks",
     "minecraft:chiseled_sulfur",
     "minecraft:chiseled_tuff",
@@ -12062,6 +12087,7 @@
     "minecraft:music_disc_creator",
     "minecraft:music_disc_creator_music_box",
     "minecraft:music_disc_far",
+    "minecraft:music_disc_flurry",
     "minecraft:music_disc_lava_chicken",
     "minecraft:music_disc_mall",
     "minecraft:music_disc_mellohi",
@@ -12167,6 +12193,10 @@
     "minecraft:oxidized_cut_copper_stairs",
     "minecraft:oxidized_lightning_rod",
     "minecraft:packed_ice",
+    "minecraft:packed_ice_brick_slab",
+    "minecraft:packed_ice_brick_stairs",
+    "minecraft:packed_ice_brick_wall",
+    "minecraft:packed_ice_bricks",
     "minecraft:packed_mud",
     "minecraft:painting",
     "minecraft:pale_hanging_moss",
@@ -12249,6 +12279,14 @@
     "minecraft:polished_blackstone_slab",
     "minecraft:polished_blackstone_stairs",
     "minecraft:polished_blackstone_wall",
+    "minecraft:polished_calcite",
+    "minecraft:polished_calcite_brick_slab",
+    "minecraft:polished_calcite_brick_stairs",
+    "minecraft:polished_calcite_brick_wall",
+    "minecraft:polished_calcite_bricks",
+    "minecraft:polished_calcite_slab",
+    "minecraft:polished_calcite_stairs",
+    "minecraft:polished_calcite_wall",
     "minecraft:polished_cinnabar",
     "minecraft:polished_cinnabar_slab",
     "minecraft:polished_cinnabar_stairs",
@@ -12474,6 +12512,10 @@
     "minecraft:snort_pottery_sherd",
     "minecraft:snout_armor_trim_smithing_template",
     "minecraft:snow",
+    "minecraft:snow_brick_slab",
+    "minecraft:snow_brick_stairs",
+    "minecraft:snow_brick_wall",
+    "minecraft:snow_bricks",
     "minecraft:snow_golem_spawn_egg",
     "minecraft:snow_layer",
     "minecraft:snowball",
@@ -12820,6 +12862,7 @@
     "record_creator",
     "record_creator_music_box",
     "record_far",
+    "record_flurry",
     "record_lava_chicken",
     "record_mall",
     "record_mellohi",
@@ -13589,6 +13632,7 @@
   },
   "Tool": {
    "values": [
+    "editor:comment",
     "editor:map_marker_spawn_egg",
     "mainhand",
     "minecraft:acacia_boat",
@@ -13831,6 +13875,11 @@
     "minecraft:cactus_flower",
     "minecraft:cake",
     "minecraft:calcite",
+    "minecraft:calcite_double_slab",
+    "minecraft:calcite_pillar",
+    "minecraft:calcite_slab",
+    "minecraft:calcite_stairs",
+    "minecraft:calcite_wall",
     "minecraft:calibrated_sculk_sensor",
     "minecraft:camel_husk_spawn_egg",
     "minecraft:camel_spawn_egg",
@@ -13891,11 +13940,13 @@
     "minecraft:chiseled_copper",
     "minecraft:chiseled_deepslate",
     "minecraft:chiseled_nether_bricks",
+    "minecraft:chiseled_packed_ice",
     "minecraft:chiseled_polished_blackstone",
     "minecraft:chiseled_quartz_block",
     "minecraft:chiseled_red_sandstone",
     "minecraft:chiseled_resin_bricks",
     "minecraft:chiseled_sandstone",
+    "minecraft:chiseled_soulshale",
     "minecraft:chiseled_stone_bricks",
     "minecraft:chiseled_sulfur",
     "minecraft:chiseled_tuff",
@@ -14829,6 +14880,7 @@
     "minecraft:music_disc_creator",
     "minecraft:music_disc_creator_music_box",
     "minecraft:music_disc_far",
+    "minecraft:music_disc_flurry",
     "minecraft:music_disc_lava_chicken",
     "minecraft:music_disc_mall",
     "minecraft:music_disc_mellohi",
@@ -14943,6 +14995,11 @@
     "minecraft:oxidized_double_cut_copper_slab",
     "minecraft:oxidized_lightning_rod",
     "minecraft:packed_ice",
+    "minecraft:packed_ice_brick_double_slab",
+    "minecraft:packed_ice_brick_slab",
+    "minecraft:packed_ice_brick_stairs",
+    "minecraft:packed_ice_brick_wall",
+    "minecraft:packed_ice_bricks",
     "minecraft:packed_mud",
     "minecraft:painting",
     "minecraft:pale_hanging_moss",
@@ -15038,6 +15095,16 @@
     "minecraft:polished_blackstone_slab",
     "minecraft:polished_blackstone_stairs",
     "minecraft:polished_blackstone_wall",
+    "minecraft:polished_calcite",
+    "minecraft:polished_calcite_brick_double_slab",
+    "minecraft:polished_calcite_brick_slab",
+    "minecraft:polished_calcite_brick_stairs",
+    "minecraft:polished_calcite_brick_wall",
+    "minecraft:polished_calcite_bricks",
+    "minecraft:polished_calcite_double_slab",
+    "minecraft:polished_calcite_slab",
+    "minecraft:polished_calcite_stairs",
+    "minecraft:polished_calcite_wall",
     "minecraft:polished_cinnabar",
     "minecraft:polished_cinnabar_double_slab",
     "minecraft:polished_cinnabar_slab",
@@ -15300,6 +15367,11 @@
     "minecraft:snort_pottery_sherd",
     "minecraft:snout_armor_trim_smithing_template",
     "minecraft:snow",
+    "minecraft:snow_brick_double_slab",
+    "minecraft:snow_brick_slab",
+    "minecraft:snow_brick_stairs",
+    "minecraft:snow_brick_wall",
+    "minecraft:snow_bricks",
     "minecraft:snow_golem_spawn_egg",
     "minecraft:snow_layer",
     "minecraft:snowball",
@@ -17665,6 +17737,10 @@
     "minecraft:bucket",
     "minecraft:bundle",
     "minecraft:cake",
+    "minecraft:calcite_pillar",
+    "minecraft:calcite_slab",
+    "minecraft:calcite_stairs",
+    "minecraft:calcite_wall",
     "minecraft:calibrated_sculk_sensor",
     "minecraft:campfire",
     "minecraft:candle",
@@ -17700,6 +17776,7 @@
     "minecraft:chiseled_deepslate",
     "minecraft:chiseled_deepslate_from_cobbled_deepslate_stonecutting",
     "minecraft:chiseled_nether_bricks",
+    "minecraft:chiseled_packed_ice",
     "minecraft:chiseled_polished_blackstone",
     "minecraft:chiseled_resin_bricks_from_slabs",
     "minecraft:chiseled_sulfur",
@@ -18356,6 +18433,10 @@
     "minecraft:oxidized_copper_bulb",
     "minecraft:oxidized_copper_grate",
     "minecraft:packed_ice",
+    "minecraft:packed_ice_brick_slab",
+    "minecraft:packed_ice_brick_stairs",
+    "minecraft:packed_ice_brick_wall",
+    "minecraft:packed_ice_bricks",
     "minecraft:packed_mud",
     "minecraft:painting",
     "minecraft:pale_moss_carpet",
@@ -18414,6 +18495,14 @@
     "minecraft:polished_blackstone_slab",
     "minecraft:polished_blackstone_stairs",
     "minecraft:polished_blackstone_wall",
+    "minecraft:polished_calcite",
+    "minecraft:polished_calcite_brick_slab",
+    "minecraft:polished_calcite_brick_stairs",
+    "minecraft:polished_calcite_brick_wall",
+    "minecraft:polished_calcite_bricks",
+    "minecraft:polished_calcite_slab",
+    "minecraft:polished_calcite_stairs",
+    "minecraft:polished_calcite_wall",
     "minecraft:polished_cinnabar",
     "minecraft:polished_cinnabar_slab",
     "minecraft:polished_cinnabar_stairs",
@@ -18575,6 +18664,10 @@
     "minecraft:smooth_sandstone_stairs",
     "minecraft:snout_armor_trim_smithing_template_duplicate",
     "minecraft:snow",
+    "minecraft:snow_brick_slab",
+    "minecraft:snow_brick_stairs",
+    "minecraft:snow_brick_wall",
+    "minecraft:snow_bricks",
     "minecraft:snow_layer",
     "minecraft:soul_campfire",
     "minecraft:soul_lantern",
@@ -18631,9 +18724,15 @@
     "minecraft:stonecutter_bricks_from_polished_blackstone",
     "minecraft:stonecutter_brown_concrete_slab_from_brown_concrete",
     "minecraft:stonecutter_brown_concrete_stairs_from_brown_concrete",
+    "minecraft:stonecutter_calcite_pillar_from_calcite",
+    "minecraft:stonecutter_calcite_slab_from_calcite",
+    "minecraft:stonecutter_calcite_stairs_from_calcite",
+    "minecraft:stonecutter_calcite_wall_from_calcite",
     "minecraft:stonecutter_chiseled_cinnabar_from_cinnabar",
     "minecraft:stonecutter_chiseled_from_polished_blackstone",
     "minecraft:stonecutter_chiseled_nether_bricks_from_nether_brick",
+    "minecraft:stonecutter_chiseled_packed_ice_from_packed_ice",
+    "minecraft:stonecutter_chiseled_packed_ice_from_packed_ice_bricks",
     "minecraft:stonecutter_chiseled_polished_from_blackstone",
     "minecraft:stonecutter_chiseled_stone_bricks_from_cobblestone",
     "minecraft:stonecutter_chiseled_sulfur_from_sulfur",
@@ -18728,6 +18827,13 @@
     "minecraft:stonecutter_oxidized_cut_copper_to_cut_copper_slab",
     "minecraft:stonecutter_oxidized_cut_copper_to_cut_copper_stairs",
     "minecraft:stonecutter_oxidized_cut_copper_to_oxidized_chiseled_copper",
+    "minecraft:stonecutter_packed_ice_brick_slab_from_packed_ice",
+    "minecraft:stonecutter_packed_ice_brick_slab_from_packed_ice_bricks",
+    "minecraft:stonecutter_packed_ice_brick_stairs_from_packed_ice",
+    "minecraft:stonecutter_packed_ice_brick_stairs_from_packed_ice_bricks",
+    "minecraft:stonecutter_packed_ice_brick_wall_from_packed_ice",
+    "minecraft:stonecutter_packed_ice_brick_wall_from_packed_ice_bricks",
+    "minecraft:stonecutter_packed_ice_bricks_from_packed_ice",
     "minecraft:stonecutter_pink_concrete_slab_from_pink_concrete",
     "minecraft:stonecutter_pink_concrete_stairs_from_pink_concrete",
     "minecraft:stonecutter_polished_andesite",
@@ -18740,6 +18846,24 @@
     "minecraft:stonecutter_polished_brick_stairs_from_blackstone",
     "minecraft:stonecutter_polished_brick_wall_from_blackstone",
     "minecraft:stonecutter_polished_bricks_from_blackstone",
+    "minecraft:stonecutter_polished_calcite_brick_slab_from_calcite",
+    "minecraft:stonecutter_polished_calcite_brick_slab_from_polished_calcite",
+    "minecraft:stonecutter_polished_calcite_brick_slab_from_polished_calcite_bricks",
+    "minecraft:stonecutter_polished_calcite_brick_stairs_from_calcite",
+    "minecraft:stonecutter_polished_calcite_brick_stairs_from_polished_calcite",
+    "minecraft:stonecutter_polished_calcite_brick_stairs_from_polished_calcite_bricks",
+    "minecraft:stonecutter_polished_calcite_brick_wall_from_calcite",
+    "minecraft:stonecutter_polished_calcite_brick_wall_from_polished_calcite",
+    "minecraft:stonecutter_polished_calcite_brick_wall_from_polished_calcite_bricks",
+    "minecraft:stonecutter_polished_calcite_bricks_from_calcite",
+    "minecraft:stonecutter_polished_calcite_bricks_from_polished_calcite",
+    "minecraft:stonecutter_polished_calcite_from_calcite",
+    "minecraft:stonecutter_polished_calcite_slab_from_calcite",
+    "minecraft:stonecutter_polished_calcite_slab_from_polished_calcite",
+    "minecraft:stonecutter_polished_calcite_stairs_from_calcite",
+    "minecraft:stonecutter_polished_calcite_stairs_from_polished_calcite",
+    "minecraft:stonecutter_polished_calcite_wall_from_calcite",
+    "minecraft:stonecutter_polished_calcite_wall_from_polished_calcite",
     "minecraft:stonecutter_polished_cinnabar_from_cinnabar",
     "minecraft:stonecutter_polished_cinnabar_slab_from_cinnabar",
     "minecraft:stonecutter_polished_cinnabar_slab_from_polished_cinnabar",
@@ -21213,7 +21337,7 @@
    },
    {
     "name": "query.cooldown_time",
-    "description": "Returns the total cooldown time in seconds for the item held or worn by the specified equipment slot name (and if required second numerical slot id), otherwise returns 0. Uses the same name and id that the replaceitem command takes when querying entities.",
+    "description": "Returns the total cooldown time in seconds for the item held or worn by the specified equipment slot name (and if required second numerical slot id), otherwise returns 0. Uses the same name and id that the replaceitem command takes when querying entities, and also accepts 'main_hand' and 'off_hand'.",
     "minArgs": 1,
     "availability": [
      {
@@ -21228,7 +21352,7 @@
    },
    {
     "name": "query.cooldown_time_remaining",
-    "description": "Returns the cooldown time remaining in seconds for specified cooldown type or the item held or worn by the specified equipment slot name (and if required second numerical slot id), otherwise returns 0. Uses the same name and id that the replaceitem command takes when querying entities. Returns highest cooldown if no parameters are supplied.",
+    "description": "Returns the cooldown time remaining in seconds for specified cooldown type or the item held or worn by the specified equipment slot name (and if required second numerical slot id), otherwise returns 0. Uses the same name and id that the replaceitem command takes when querying entities, and also accepts 'main_hand' and 'off_hand'. Returns highest cooldown if no parameters are supplied.",
     "minArgs": 0,
     "availability": [
      {
@@ -21427,6 +21551,66 @@
     "returnType": "bool"
    },
    {
+    "name": "query.environment_attribute_bool",
+    "description": "Takes a boolean environment attribute name. Returns its resolved value as 0.0 or 1.0 at the owning entity's root position and dimension. Uses the registered default when no layer contributes. Invalid names, types, or entity contexts log an error and return 0.0.",
+    "minArgs": 1,
+    "availability": [
+     {
+      "firstVersion": "0.0.0",
+      "querySets": [
+       "default"
+      ]
+     }
+    ],
+    "maxArgs": 1,
+    "returnType": "bool"
+   },
+   {
+    "name": "query.environment_attribute_color",
+    "description": "Takes a color environment attribute name. Returns its resolved value as a struct with '.r', '.g', '.b', and '.a' members at the owning entity's root position and dimension. Assign the result to a variable before accessing its members. Uses the registered default when no layer contributes. Invalid names, types, or entity contexts log an error and return zero in every channel.",
+    "minArgs": 1,
+    "availability": [
+     {
+      "firstVersion": "0.0.0",
+      "querySets": [
+       "default"
+      ]
+     }
+    ],
+    "maxArgs": 1,
+    "returnType": "member_array"
+   },
+   {
+    "name": "query.environment_attribute_float",
+    "description": "Takes a float environment attribute name. Returns its resolved value at the owning entity's root position and dimension. Uses the registered default when no layer contributes. Invalid names, types, or entity contexts log an error and return 0.0.",
+    "minArgs": 1,
+    "availability": [
+     {
+      "firstVersion": "0.0.0",
+      "querySets": [
+       "default"
+      ]
+     }
+    ],
+    "maxArgs": 1,
+    "returnType": "float"
+   },
+   {
+    "name": "query.environment_attribute_string",
+    "description": "Takes a string environment attribute name. Returns its resolved value for string comparisons at the owning entity's root position and dimension. Uses the registered default when no layer contributes. Invalid names, types, or entity contexts log an error and return ''.",
+    "minArgs": 1,
+    "availability": [
+     {
+      "firstVersion": "0.0.0",
+      "querySets": [
+       "default"
+      ]
+     }
+    ],
+    "maxArgs": 1,
+    "returnType": "hash_type_64"
+   },
+   {
     "name": "query.equipment_count",
     "description": "Returns the number of equipped armor pieces for an actor from 0 to 5, not counting items held in hands. (To query for hand slots, use query.is_item_equipped or query.is_item_name_any).",
     "minArgs": 0,
@@ -21443,7 +21627,7 @@
    },
    {
     "name": "query.equipped_item_all_tags",
-    "description": "Takes a slot name followed by any tag you want to check for in the form of 'tag_name' and returns 1 if all of the tags are on that equipped item, 0 otherwise.",
+    "description": "Takes an equipment slot name (see the replaceitem command, or 'main_hand' and 'off_hand') followed by any tag you want to check for in the form of 'tag_name' and returns 1 if all of the tags are on that equipped item, 0 otherwise.",
     "minArgs": 0,
     "availability": [
      {
@@ -21458,7 +21642,7 @@
    },
    {
     "name": "query.equipped_item_any_tag",
-    "description": "Takes a slot name followed by any tag you want to check for in the form of 'tag_name' and returns 0 if none of the tags are on that equipped item or 1 if at least 1 tag exists.",
+    "description": "Takes an equipment slot name (see the replaceitem command, or 'main_hand' and 'off_hand') followed by any tag you want to check for in the form of 'tag_name' and returns 0 if none of the tags are on that equipped item or 1 if at least 1 tag exists.",
     "minArgs": 0,
     "availability": [
      {
@@ -21473,7 +21657,7 @@
    },
    {
     "name": "query.equipped_item_is_attachable",
-    "description": "Takes the desired hand slot as a parameter (0 or 'main_hand' for main hand, 1 or 'off_hand' for off hand), and returns whether the item is an attachable or not.",
+    "description": "Takes the desired hand slot as a parameter (0, 'main_hand' or 'slot.weapon.mainhand' for main hand, 1, 'off_hand' or 'slot.weapon.offhand' for off hand), and returns whether the item is an attachable or not.",
     "minArgs": 1,
     "availability": [
      {
@@ -21602,7 +21786,7 @@
    },
    {
     "name": "query.get_equipped_item_name",
-    "description": "DEPRECATED (Use query.is_item_name_any instead if possible so names can be changed later without breaking content.) Takes one optional hand slot as a parameter (0 or 'main_hand' for main hand, 1 or 'off_hand' for off hand), and a second parameter (0=default) if you would like the equipped item or any non-zero number for the currently rendered item, and returns the name of the item in the requested slot (defaulting to the main hand if no parameter is supplied) if there is one, otherwise returns ''.",
+    "description": "DEPRECATED (Use query.is_item_name_any instead if possible so names can be changed later without breaking content.) Returns the name of the Item in the specified hand slot, or '' if empty. Takes two optional parameters: The first to specify hand slot (0, 'main_hand' or 'slot.weapon.mainhand' for main hand, 1, 'off_hand' or 'slot.weapon.offhand' for off hand. Defaults to main hand). The second parameter allows selecting the currently equipped item over the rendered item in a first-person context. These will only be different during item swap animations where the previously held item is still rendered while animating out.",
     "minArgs": 0,
     "availability": [
      {
@@ -22413,7 +22597,7 @@
    },
    {
     "name": "query.is_cooldown_category",
-    "description": "Returns 1.0 if the specified held or worn item has the specified cooldown category, otherwise returns 0.0. First argument is the cooldown name to check for, second argument is the equipment slot name, and if required third argument is the numerical slot id. For second and third arguments, uses the same name and id that the replaceitem command takes when querying entities.",
+    "description": "Returns 1.0 if the specified held or worn item has the specified cooldown category, otherwise returns 0.0. First argument is the cooldown name to check for, second argument is the equipment slot name, and if required third argument is the numerical slot id. For second and third arguments, uses the same name and id that the replaceitem command takes when querying entities, and also accepts 'main_hand' and 'off_hand'.",
     "minArgs": 1,
     "availability": [
      {
@@ -22626,7 +22810,7 @@
    },
    {
     "name": "query.is_first_person",
-    "description": "Returns 1.0 if the entity is being rendered in first person mode, else it returns 0.0.",
+    "description": "DEPRECATED (Use 'variable.is_first_person'): Always returns 0.0.",
     "minArgs": 0,
     "availability": [
      {
@@ -22836,7 +23020,7 @@
    },
    {
     "name": "query.is_item_equipped",
-    "description": "Takes one optional hand slot as a parameter (0 or 'main_hand' for main hand, 1 or 'off_hand' for off hand), and returns 1.0 if there is an item in the requested slot (defaulting to the main hand if no parameter is supplied), otherwise returns 0.0.",
+    "description": "Takes one optional hand slot as a parameter (0, 'main_hand' or 'slot.weapon.mainhand' for main hand, 1, 'off_hand' or 'slot.weapon.offhand' for off hand), and returns 1.0 if there is an item in the requested slot (defaulting to the main hand if no parameter is supplied), otherwise returns 0.0.",
     "minArgs": 0,
     "availability": [
      {
@@ -22851,7 +23035,7 @@
    },
    {
     "name": "query.is_item_name_any",
-    "description": "Takes an equipment slot name (see the replaceitem command) and an optional slot index value. (The slot index is required for slot names that have multiple slots, for example 'slot.hotbar'.) After that, takes one or more full name (with 'namespace:') strings to check for. Returns 1.0 if an item in the specified slot has any of the specified names, otherwise returns 0.0. An empty string '' can be specified to check for an empty slot. Note that querying slot.enderchest, slot.saddle, slot.armor, or slot.chest will only work in behavior packs. A preferred query to query.get_equipped_item_name, as it can be adjusted by Mojang to avoid breaking content if names are changed.",
+    "description": "Takes an equipment slot name (see the replaceitem command, or 'main_hand' and 'off_hand') and an optional slot index value. (The slot index is required for slot names that have multiple slots, for example 'slot.hotbar'.) After that, takes one or more full name (with 'namespace:') strings to check for. Returns 1.0 if an item in the specified slot has any of the specified names, otherwise returns 0.0. An empty string '' can be specified to check for an empty slot. Note that querying slot.enderchest, slot.saddle, slot.armor, or slot.chest will only work in behavior packs. A preferred query to query.get_equipped_item_name, as it can be adjusted by Mojang to avoid breaking content if names are changed.",
     "minArgs": 2,
     "availability": [
      {
@@ -23673,7 +23857,7 @@
    },
    {
     "name": "query.item_is_charged",
-    "description": "Takes one optional hand slot as a parameter (0 or 'main_hand' for main hand, 1 or 'off_hand' for off hand), and returns 1.0 if the item is charged in the requested slot (defaulting to the main hand if no parameter is supplied), otherwise returns 0.0.",
+    "description": "Takes one optional hand slot as a parameter (0, 'main_hand' or 'slot.weapon.mainhand' for main hand, 1, 'off_hand' or 'slot.weapon.offhand' for off hand), and returns 1.0 if the item is charged in the requested slot (defaulting to the main hand if no parameter is supplied), otherwise returns 0.0.",
     "minArgs": 0,
     "availability": [
      {
@@ -23688,7 +23872,7 @@
    },
    {
     "name": "query.item_max_use_duration",
-    "description": "Returns the maximum amount of time the item can be used, else 0.0 if it doesn't make sense.",
+    "description": "Returns the maximum use duration of the item in use, falling back to the mainhand item when idle, or 0.0 if no item is available.",
     "minArgs": 0,
     "availability": [
      {
@@ -23702,7 +23886,7 @@
    },
    {
     "name": "query.item_remaining_use_duration",
-    "description": "Returns the amount of time an item has left to use, else 0.0 if it doesn't make sense. Item queried is specified by the slot name 'main_hand' or 'off_hand'. Time remaining is normalized using the normalization value, only if one is given, else it is returned in seconds.",
+    "description": "Returns the amount of time an item has left to use, else 0.0 if it doesn't make sense. Item queried is specified by the slot name 'main_hand' or 'slot.weapon.mainhand', or 'off_hand' or 'slot.weapon.offhand'. Time remaining is normalized using the normalization value, only if one is given, else it is returned in seconds.",
     "minArgs": 0,
     "availability": [
      {
@@ -23752,7 +23936,7 @@
    },
    {
     "name": "query.kinetic_weapon_damage_duration",
-    "description": "Returns the \"max_duration\" value of \"damage_conditions\" from the main-hand item's \"minecraft:kinetic_weapon\" component, or 0 if the component is not present.",
+    "description": "Returns the \"max_duration\" value of \"damage_conditions\" from the active-hand item's \"minecraft:kinetic_weapon\" component. Returns 0 if the component is not present.",
     "minArgs": 0,
     "availability": [
      {
@@ -23766,7 +23950,7 @@
    },
    {
     "name": "query.kinetic_weapon_delay",
-    "description": "Returns the \"delay\" value from the main-hand item's \"minecraft:kinetic_weapon\" component, or 0 if the component is not present.",
+    "description": "Returns the \"delay\" value from the active-hand item's \"minecraft:kinetic_weapon\" component. Returns 0 if the component is not present.",
     "minArgs": 0,
     "availability": [
      {
@@ -23780,7 +23964,7 @@
    },
    {
     "name": "query.kinetic_weapon_dismount_duration",
-    "description": "Returns the \"max_duration\" value of \"dismount_conditions\" from the main-hand item's \"minecraft:kinetic_weapon\" component, or 0 if the component is not present.",
+    "description": "Returns the \"max_duration\" value of \"dismount_conditions\" from the active-hand item's \"minecraft:kinetic_weapon\" component. Returns 0 if the component is not present.",
     "minArgs": 0,
     "availability": [
      {
@@ -23794,7 +23978,7 @@
    },
    {
     "name": "query.kinetic_weapon_knockback_duration",
-    "description": "Returns the \"max_duration\" value of \"knockback_conditions\" from the main-hand item's \"minecraft:kinetic_weapon\" component, or 0 if the component is not present.",
+    "description": "Returns the \"max_duration\" value of \"knockback_conditions\" from the active-hand item's \"minecraft:kinetic_weapon\" component. Returns 0 if the component is not present.",
     "minArgs": 0,
     "availability": [
      {
@@ -25825,6 +26009,10 @@
    "minecraft:cactus_flower",
    "minecraft:cake",
    "minecraft:calcite",
+   "minecraft:calcite_pillar",
+   "minecraft:calcite_slab",
+   "minecraft:calcite_stairs",
+   "minecraft:calcite_wall",
    "minecraft:calibrated_sculk_sensor",
    "minecraft:camel_husk_spawn_egg",
    "minecraft:camel_spawn_egg",
@@ -25871,11 +26059,13 @@
    "minecraft:chiseled_copper",
    "minecraft:chiseled_deepslate",
    "minecraft:chiseled_nether_bricks",
+   "minecraft:chiseled_packed_ice",
    "minecraft:chiseled_polished_blackstone",
    "minecraft:chiseled_quartz_block",
    "minecraft:chiseled_red_sandstone",
    "minecraft:chiseled_resin_bricks",
    "minecraft:chiseled_sandstone",
+   "minecraft:chiseled_soulshale",
    "minecraft:chiseled_stone_bricks",
    "minecraft:chiseled_sulfur",
    "minecraft:chiseled_tuff",
@@ -26522,6 +26712,7 @@
    "minecraft:music_disc_creator",
    "minecraft:music_disc_creator_music_box",
    "minecraft:music_disc_far",
+   "minecraft:music_disc_flurry",
    "minecraft:music_disc_lava_chicken",
    "minecraft:music_disc_mall",
    "minecraft:music_disc_mellohi",
@@ -26627,6 +26818,10 @@
    "minecraft:oxidized_cut_copper_stairs",
    "minecraft:oxidized_lightning_rod",
    "minecraft:packed_ice",
+   "minecraft:packed_ice_brick_slab",
+   "minecraft:packed_ice_brick_stairs",
+   "minecraft:packed_ice_brick_wall",
+   "minecraft:packed_ice_bricks",
    "minecraft:packed_mud",
    "minecraft:painting",
    "minecraft:pale_hanging_moss",
@@ -26708,6 +26903,14 @@
    "minecraft:polished_blackstone_slab",
    "minecraft:polished_blackstone_stairs",
    "minecraft:polished_blackstone_wall",
+   "minecraft:polished_calcite",
+   "minecraft:polished_calcite_brick_slab",
+   "minecraft:polished_calcite_brick_stairs",
+   "minecraft:polished_calcite_brick_wall",
+   "minecraft:polished_calcite_bricks",
+   "minecraft:polished_calcite_slab",
+   "minecraft:polished_calcite_stairs",
+   "minecraft:polished_calcite_wall",
    "minecraft:polished_cinnabar",
    "minecraft:polished_cinnabar_slab",
    "minecraft:polished_cinnabar_stairs",
@@ -26929,6 +27132,10 @@
    "minecraft:snort_pottery_sherd",
    "minecraft:snout_armor_trim_smithing_template",
    "minecraft:snow",
+   "minecraft:snow_brick_slab",
+   "minecraft:snow_brick_stairs",
+   "minecraft:snow_brick_wall",
+   "minecraft:snow_bricks",
    "minecraft:snow_golem_spawn_egg",
    "minecraft:snow_layer",
    "minecraft:snowball",
@@ -28298,6 +28505,42 @@
     "states": []
    },
    {
+    "name": "minecraft:calcite_double_slab",
+    "states": [
+     "minecraft:vertical_half"
+    ]
+   },
+   {
+    "name": "minecraft:calcite_pillar",
+    "states": [
+     "pillar_axis"
+    ]
+   },
+   {
+    "name": "minecraft:calcite_slab",
+    "states": [
+     "minecraft:vertical_half"
+    ]
+   },
+   {
+    "name": "minecraft:calcite_stairs",
+    "states": [
+     "minecraft:corner",
+     "upside_down_bit",
+     "weirdo_direction"
+    ]
+   },
+   {
+    "name": "minecraft:calcite_wall",
+    "states": [
+     "wall_connection_type_east",
+     "wall_connection_type_north",
+     "wall_connection_type_south",
+     "wall_connection_type_west",
+     "wall_post_bit"
+    ]
+   },
+   {
     "name": "minecraft:calibrated_sculk_sensor",
     "states": [
      "minecraft:cardinal_direction",
@@ -28541,6 +28784,10 @@
     "states": []
    },
    {
+    "name": "minecraft:chiseled_packed_ice",
+    "states": []
+   },
+   {
     "name": "minecraft:chiseled_polished_blackstone",
     "states": []
    },
@@ -28560,6 +28807,10 @@
    },
    {
     "name": "minecraft:chiseled_sandstone",
+    "states": []
+   },
+   {
+    "name": "minecraft:chiseled_soulshale",
     "states": []
    },
    {
@@ -32529,6 +32780,40 @@
     "states": []
    },
    {
+    "name": "minecraft:packed_ice_brick_double_slab",
+    "states": [
+     "minecraft:vertical_half"
+    ]
+   },
+   {
+    "name": "minecraft:packed_ice_brick_slab",
+    "states": [
+     "minecraft:vertical_half"
+    ]
+   },
+   {
+    "name": "minecraft:packed_ice_brick_stairs",
+    "states": [
+     "minecraft:corner",
+     "upside_down_bit",
+     "weirdo_direction"
+    ]
+   },
+   {
+    "name": "minecraft:packed_ice_brick_wall",
+    "states": [
+     "wall_connection_type_east",
+     "wall_connection_type_north",
+     "wall_connection_type_south",
+     "wall_connection_type_west",
+     "wall_post_bit"
+    ]
+   },
+   {
+    "name": "minecraft:packed_ice_bricks",
+    "states": []
+   },
+   {
     "name": "minecraft:packed_mud",
     "states": []
    },
@@ -32959,6 +33244,74 @@
    },
    {
     "name": "minecraft:polished_blackstone_wall",
+    "states": [
+     "wall_connection_type_east",
+     "wall_connection_type_north",
+     "wall_connection_type_south",
+     "wall_connection_type_west",
+     "wall_post_bit"
+    ]
+   },
+   {
+    "name": "minecraft:polished_calcite",
+    "states": []
+   },
+   {
+    "name": "minecraft:polished_calcite_brick_double_slab",
+    "states": [
+     "minecraft:vertical_half"
+    ]
+   },
+   {
+    "name": "minecraft:polished_calcite_brick_slab",
+    "states": [
+     "minecraft:vertical_half"
+    ]
+   },
+   {
+    "name": "minecraft:polished_calcite_brick_stairs",
+    "states": [
+     "minecraft:corner",
+     "upside_down_bit",
+     "weirdo_direction"
+    ]
+   },
+   {
+    "name": "minecraft:polished_calcite_brick_wall",
+    "states": [
+     "wall_connection_type_east",
+     "wall_connection_type_north",
+     "wall_connection_type_south",
+     "wall_connection_type_west",
+     "wall_post_bit"
+    ]
+   },
+   {
+    "name": "minecraft:polished_calcite_bricks",
+    "states": []
+   },
+   {
+    "name": "minecraft:polished_calcite_double_slab",
+    "states": [
+     "minecraft:vertical_half"
+    ]
+   },
+   {
+    "name": "minecraft:polished_calcite_slab",
+    "states": [
+     "minecraft:vertical_half"
+    ]
+   },
+   {
+    "name": "minecraft:polished_calcite_stairs",
+    "states": [
+     "minecraft:corner",
+     "upside_down_bit",
+     "weirdo_direction"
+    ]
+   },
+   {
+    "name": "minecraft:polished_calcite_wall",
     "states": [
      "wall_connection_type_east",
      "wall_connection_type_north",
@@ -34114,6 +34467,40 @@
    },
    {
     "name": "minecraft:snow",
+    "states": []
+   },
+   {
+    "name": "minecraft:snow_brick_double_slab",
+    "states": [
+     "minecraft:vertical_half"
+    ]
+   },
+   {
+    "name": "minecraft:snow_brick_slab",
+    "states": [
+     "minecraft:vertical_half"
+    ]
+   },
+   {
+    "name": "minecraft:snow_brick_stairs",
+    "states": [
+     "minecraft:corner",
+     "upside_down_bit",
+     "weirdo_direction"
+    ]
+   },
+   {
+    "name": "minecraft:snow_brick_wall",
+    "states": [
+     "wall_connection_type_east",
+     "wall_connection_type_north",
+     "wall_connection_type_south",
+     "wall_connection_type_west",
+     "wall_post_bit"
+    ]
+   },
+   {
+    "name": "minecraft:snow_bricks",
     "states": []
    },
    {
@@ -36330,6 +36717,14 @@
     ]
    },
    {
+    "name": "down",
+    "type": "bool",
+    "values": [
+     false,
+     true
+    ]
+   },
+   {
     "name": "drag_down",
     "type": "bool",
     "values": [
@@ -36346,6 +36741,14 @@
      "middle",
      "base",
      "merge"
+    ]
+   },
+   {
+    "name": "east",
+    "type": "bool",
+    "values": [
+     false,
+     true
     ]
    },
    {
@@ -36924,6 +37327,14 @@
     ]
    },
    {
+    "name": "north",
+    "type": "bool",
+    "values": [
+     false,
+     true
+    ]
+   },
+   {
     "name": "occupied_bit",
     "type": "bool",
     "values": [
@@ -37285,6 +37696,14 @@
     ]
    },
    {
+    "name": "south",
+    "type": "bool",
+    "values": [
+     false,
+     true
+    ]
+   },
+   {
     "name": "sponge_type",
     "type": "string",
     "values": [
@@ -37446,6 +37865,42 @@
     ]
    },
    {
+    "name": "tipped_vine_type_east",
+    "type": "string",
+    "values": [
+     "none",
+     "base",
+     "tip"
+    ]
+   },
+   {
+    "name": "tipped_vine_type_north",
+    "type": "string",
+    "values": [
+     "none",
+     "base",
+     "tip"
+    ]
+   },
+   {
+    "name": "tipped_vine_type_south",
+    "type": "string",
+    "values": [
+     "none",
+     "base",
+     "tip"
+    ]
+   },
+   {
+    "name": "tipped_vine_type_west",
+    "type": "string",
+    "values": [
+     "none",
+     "base",
+     "tip"
+    ]
+   },
+   {
     "name": "toggle_bit",
     "type": "bool",
     "values": [
@@ -37533,6 +37988,14 @@
      23,
      24,
      25
+    ]
+   },
+   {
+    "name": "up",
+    "type": "bool",
+    "values": [
+     false,
+     true
     ]
    },
    {
@@ -37695,6 +38158,14 @@
      1,
      2,
      3
+    ]
+   },
+   {
+    "name": "west",
+    "type": "bool",
+    "values": [
+     false,
+     true
     ]
    },
    {
@@ -37929,6 +38400,7 @@
   ],
   "cooldownCategories": [
    "minecraft:chorusfruit",
+   "minecraft:editor_comment",
    "minecraft:ender_pearl",
    "minecraft:goat_horn",
    "minecraft:shield",

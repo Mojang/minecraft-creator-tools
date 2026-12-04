@@ -14,8 +14,8 @@
 
 import * as assert from "assert";
 import * as vscode from "vscode";
+import { EXTENSION_IDS, getCreatorToolsExtension } from "./extensionId";
 
-const EXTENSION_ID = "mojang.mctools-int-vsc";
 const VIEW_COMMAND = "mctools.showMinecraftPane";
 
 // Anything sent through our webview error pipeline starts with this prefix (set
@@ -30,8 +30,8 @@ describe("MCT main view (real VS Code)", function () {
   this.timeout(60000);
 
   it("activates the extension", async () => {
-    const ext = vscode.extensions.getExtension(EXTENSION_ID);
-    assert.ok(ext, `Extension ${EXTENSION_ID} not found. Did vscdevbuild run?`);
+    const ext = getCreatorToolsExtension();
+    assert.ok(ext, `Extension (${EXTENSION_IDS.join(" or ")}) not found. Did vscdevbuild run?`);
     await ext!.activate();
     assert.strictEqual(ext!.isActive, true, "Extension failed to activate");
   });

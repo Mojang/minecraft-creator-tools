@@ -51,7 +51,7 @@ EXAMPLES
   $ mct export world -i "./My Addon" -o ./packages --of ./packages/demo.mcworld --json
 
 LEARN MORE
-  JSON results retain the command name exportworld, with one record per project.
+  JSON results use schema 2.0.0, with one record per project.
   Use `mct help` to see all commands.
   Read the documentation at
   https://learn.microsoft.com/minecraft/creator/documents/mctoolsoverview

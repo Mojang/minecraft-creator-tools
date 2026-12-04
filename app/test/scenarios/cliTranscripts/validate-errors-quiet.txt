@@ -2,18 +2,24 @@ $ mct validate -i platform_version_errors -q
 cwd: <work>
 exit code: 4
 
-stdout: (empty)
+stdout:
+Validation findings: 4 errors, 5 warnings, 7 suggestions (1 project).
 
 stderr:
-Error: Test Fail: Found 4 errors in Manifest Validation check
-Error: All new content targeting published client version must conform to format version [2].: 1
-Error: All new content targeting published client version must conform to format version [2].: 1
-Error: All new content targeting published client version must conform to format version [2].: 1
-Error: [min_engine_version] is too high. To use a higher version, you need to use [format_version] [2]: 1,19,0 - /resource_packs/test_rp/manifest.json
-Error: Test Fail: Found 3 errors in Pack Icon check
-Error: pack_icon image file not found for behavior_pack. It must use the .png extension.
-Error: pack_icon image file not found for test_bp. It must use the .png extension.
-Error: pack_icon image file not found for test_rp. It must use the .png extension.
+Error: platform_version_errors / Project (no file supplied by this check)
+  Error: This manifest uses format_version 1. Update it to format_version 2 for
+         current Minecraft content.
+
+  Error: This manifest uses format_version 1. Update it to format_version 2 for
+         current Minecraft content.
+
+  Error: This manifest uses format_version 1. Update it to format_version 2 for
+         current Minecraft content.
+
+Error: platform_version_errors / resource_packs/test_rp/manifest.json
+  Error: min_engine_version 1.19.0 requires manifest format_version 2 or later.
+         Update format_version.
+
 
 files under <work>:
   created out/platform_version_errors.csv

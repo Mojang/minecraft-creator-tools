@@ -33,6 +33,11 @@
  * comes from a network lookup that falls back to an older bundled version when it fails. If an
  * updater fails or a file can't be written, the command reports what changed, then what failed,
  * and exits with an error. --dry-run returns before any fix runs, so nothing is written.
+ *
+ * COMMANDS AND min_engine_version:
+ * A behavior pack's min_engine_version also sets the command version its functions and JSON
+ * commands run at, so MinEngineVersionManager leaves a pack with commands unchanged and returns a
+ * `skipped` result. This command prints each skip as a warning; it isn't a failure.
  */
 
 import { Command } from "commander";
@@ -45,6 +50,7 @@ import FormatVersionManager from "../../../manager/FormatVersionManager";
 import MinEngineVersionManager from "../../../manager/MinEngineVersionManager";
 import ProjectUpdateResult from "../../../updates/ProjectUpdateResult";
 import { UpdateResultType } from "../../../updates/IUpdateResult";
+import { validationDisplayText } from "../validate/ValidationOutput";
 
 const AVAILABLE_FIXES = [
   "latestbetascriptversion",
@@ -68,7 +74,8 @@ const FIX_DESCRIPTIONS: Record<string, string> = {
   latestbetascriptversion: "Update @minecraft script module dependencies to the latest beta versions",
   randomizealluids: "Regenerate all UUIDs in manifest files (use when cloning projects to avoid conflicts)",
   setnewestformatversions: "Update format_version fields across all definition files to the newest supported version",
-  setnewestminengineversion: "Update min_engine_version in manifests to the newest supported version",
+  setnewestminengineversion:
+    "Update min_engine_version in manifests to the newest supported version, except in behavior packs with commands",
 };
 
 const FIX_METADATA: Record<string, { safety: "safe" | "idempotent" | "destructive"; reversible: string }> = {
@@ -281,12 +288,18 @@ export class FixCommand extends CommandBase {
     text: { updatedNoun: string; noneMessage: string }
   ): Promise<number> {
     const written: ProjectUpdateResult[] = [];
+    const skipped: ProjectUpdateResult[] = [];
     const errors: string[] = [];
     let failedWrites = 0;
 
     for (const result of results) {
       if (result.resultType === UpdateResultType.internalProcessingError) {
         errors.push(result.message);
+        continue;
+      }
+
+      if (result.resultType === UpdateResultType.skipped) {
+        skipped.push(result);
         continue;
       }
 
@@ -311,9 +324,15 @@ export class FixCommand extends CommandBase {
           context.log.info(`  ${result.message}: ${result.data || ""}`);
         }
         context.log.success(`Updated ${written.length} ${text.updatedNoun} in project: ${projectName}`);
-      } else if (errors.length === 0) {
+      } else if (errors.length === 0 && skipped.length === 0) {
         context.log.info(`${text.noneMessage} in project: ${projectName}`);
       }
+    }
+
+    // A skip is deliberate, not a failure: say which file was kept and how to update it by hand.
+    for (const result of skipped) {
+      const file = result.projectItem?.projectPath?.replace(/^\//, "");
+      context.log.warn(validationDisplayText((file ? file + ": " : "") + result.message));
     }
 
     for (const error of errors) {

@@ -59,16 +59,24 @@ describe("CLI type-check coverage", function () {
     assert.equal(packageJson.scripts["typecheck-cli"], "tsc -p src/cli/tsconfig.json");
   });
 
-  for (const entry of cliEntries) {
-    it(`reports a type error in ${entry}`, () => {
+  describe("type-error probes", () => {
+    let program: ts.Program;
+    const originals = new Map<string, string>();
+
+    // Building the program parses the whole entry graph, which is most of the cost, so both probes share one
+    // program, and each checks only its own entry file.
+    before(() => {
       const config = readCliConfig();
-      const entryPath = path.resolve(TestPaths.appRoot, entry);
-      const original = fs.readFileSync(entryPath, "utf8");
       const host = ts.createCompilerHost(config.options);
       const getSourceFile = host.getSourceFile;
+      for (const entry of cliEntries) {
+        const entryPath = path.resolve(TestPaths.appRoot, entry);
+        originals.set(entryPath, fs.readFileSync(entryPath, "utf8"));
+      }
 
       host.getSourceFile = (fileName, languageVersion, onError, shouldCreateNewSourceFile) => {
-        if (path.resolve(fileName) === entryPath) {
+        const original = originals.get(path.resolve(fileName));
+        if (original !== undefined) {
           return ts.createSourceFile(
             fileName,
             original + '\nconst cliTypecheckProbe: number = "intentional type error";\n',
@@ -79,24 +87,31 @@ describe("CLI type-check coverage", function () {
         return getSourceFile(fileName, languageVersion, onError, shouldCreateNewSourceFile);
       };
 
-      const program = ts.createProgram(config.fileNames, config.options, host);
-      assert(program.getSourceFile(entryPath), `${entry} must be in the checked program.`);
-      assert(
-        program.getSourceFile(path.resolve(TestPaths.appRoot, "src/app/Project.ts")),
-        "The entry graph must include its transitive source imports."
-      );
-      const diagnostics = ts.getPreEmitDiagnostics(program);
-      assert(
-        diagnostics.some(
-          (diagnostic) =>
-            diagnostic.code === 2322 &&
-            diagnostic.file &&
-            path.resolve(diagnostic.file.fileName) === entryPath &&
-            diagnostic.start !== undefined &&
-            diagnostic.start >= original.length
-        ),
-        `${entry} must report TS2322 for the injected string-to-number assignment.`
-      );
+      program = ts.createProgram(config.fileNames, config.options, host);
     });
-  }
+
+    for (const entry of cliEntries) {
+      it(`reports a type error in ${entry}`, () => {
+        const entryPath = path.resolve(TestPaths.appRoot, entry);
+        const sourceFile = program.getSourceFile(entryPath);
+        assert(sourceFile, `${entry} must be in the checked program.`);
+        assert(
+          program.getSourceFile(path.resolve(TestPaths.appRoot, "src/app/Project.ts")),
+          "The entry graph must include its transitive source imports."
+        );
+        const diagnostics = ts.getPreEmitDiagnostics(program, sourceFile);
+        assert(
+          diagnostics.some(
+            (diagnostic) =>
+              diagnostic.code === 2322 &&
+              diagnostic.file &&
+              path.resolve(diagnostic.file.fileName) === entryPath &&
+              diagnostic.start !== undefined &&
+              diagnostic.start >= originals.get(entryPath)!.length
+          ),
+          `${entry} must report TS2322 for the injected string-to-number assignment.`
+        );
+      });
+    }
+  });
 });

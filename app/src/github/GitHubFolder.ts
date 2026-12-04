@@ -153,16 +153,20 @@ export default class GitHubFolder extends FolderBase implements IFolder {
     };
 
     let contentListing = undefined;
+    let listingError: unknown = undefined;
 
     try {
       contentListing = await repos.getContent(options);
     } catch (e) {
+      listingError = e;
       Log.debug("Error retrieving repo information: " + this.storage.ownerName + " " + this.storage.repoName + " " + e);
     }
 
     if (contentListing === undefined) {
       Log.debug("No data retrieved from repo: " + this.storage.ownerName + " " + this.storage.repoName);
 
+      // As in HttpFolder, a missing folder (404) isn't a failed listing.
+      this.loadFailed = (listingError as { status?: number } | undefined)?.status !== 404;
       this.updateLastLoadedOrSaved();
 
       return this.lastLoadedOrSaved as Date;
@@ -200,6 +204,7 @@ export default class GitHubFolder extends FolderBase implements IFolder {
       }
     }
 
+    this.loadFailed = false;
     this.updateLastLoadedOrSaved();
 
     return this.lastLoadedOrSaved as Date;

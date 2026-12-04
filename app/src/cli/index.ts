@@ -287,7 +287,7 @@ if (options.threads) {
     const tc = parseInt(options.threads);
     if (!isNaN(tc) && tc > 0) {
       const cappedTc = Math.min(tc, 16);
-      if (!options.json) {
+      if (!options.json && (capturedTaskType !== TaskType.validate || (options.verbose && !options.quiet))) {
         if (cappedTc === 1) {
           Log.message("Using sequential processing (threads=1).");
         } else {
@@ -312,7 +312,8 @@ if (options.dryRun) {
     capturedTaskType !== TaskType.runDedicatedServer &&
     capturedTaskType !== TaskType.mcp &&
     capturedTaskType !== TaskType.renderVanilla &&
-    capturedTaskType !== TaskType.skills
+    capturedTaskType !== TaskType.skills &&
+    capturedTaskType !== TaskType.validate
   ) {
     const isEditInPlace = ClUtils.getIsEditInPlaceCommand(capturedTaskType);
     const command = commandRegistry.getByTaskType(capturedTaskType);
@@ -332,7 +333,7 @@ if (options.dryRun) {
   }
 }
 
-if (options.verbose) {
+if (options.verbose && !(capturedTaskType === TaskType.validate && options.quiet && !options.json)) {
   localEnv.displayVerbose = true;
 }
 

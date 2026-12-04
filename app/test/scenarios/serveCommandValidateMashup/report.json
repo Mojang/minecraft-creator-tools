@@ -1816,11 +1816,6 @@
           "testCompleteSuccesses": 1,
           "title": "Format Version"
         },
-        "216": {
-          "defaultMessage": "Resource animation version (1.8.0) has a lower minor version number compared to the expected version (1.10.0) or its previous minor version",
-          "recommendations": 6,
-          "title": "RP Anim Minor High"
-        },
         "256": {
           "defaultMessage": "Spawn rules version (1.8.0) has a lower minor version number compared to the expected version (1.12.0) or its previous minor version",
           "recommendations": 3
@@ -2221,7 +2216,7 @@
           "title": "Min Engine Version"
         },
         "120": {
-          "defaultMessage": "Behavior pack manifest (1.20.0) has a lower minor version number compared to the expected version (1.26.60) or its previous minor version",
+          "defaultMessage": "Behavior pack manifest (1.20.0) has a lower minor version number compared to the expected version (1.26.60) or its previous minor version. This pack has commands (in animations/sheepomelon.bp_anims.json), and min_engine_version also sets the command version they run at, so raising it can change what they do. Update the commands for the new version and raise min_engine_version by hand in the same change, since commands written for one command version may not load at another, then playtest them.",
           "recommendations": 1,
           "title": "BP Minor Low"
         },
@@ -2869,42 +2864,6 @@
       "gId": "FORMATVER",
       "gIx": 1,
       "iTp": 1
-    },
-    {
-      "gId": "FORMATVER",
-      "gIx": 216,
-      "iTp": 6,
-      "p": "/Content/resource_packs/aop_mobmwrp/animations/biceson.animation.json"
-    },
-    {
-      "gId": "FORMATVER",
-      "gIx": 216,
-      "iTp": 6,
-      "p": "/Content/resource_packs/aop_mobmwrp/animations/nardolphle.animation.json"
-    },
-    {
-      "gId": "FORMATVER",
-      "gIx": 216,
-      "iTp": 6,
-      "p": "/Content/resource_packs/aop_mobmwrp/animations/sheepomelon.animation.json"
-    },
-    {
-      "gId": "FORMATVER",
-      "gIx": 216,
-      "iTp": 6,
-      "p": "/Content/world_templates/aop_mobwt/resource_packs/aop_mobwrp/animations/biceson.animation.json"
-    },
-    {
-      "gId": "FORMATVER",
-      "gIx": 216,
-      "iTp": 6,
-      "p": "/Content/world_templates/aop_mobwt/resource_packs/aop_mobwrp/animations/nardolphle.animation.json"
-    },
-    {
-      "gId": "FORMATVER",
-      "gIx": 216,
-      "iTp": 6,
-      "p": "/Content/world_templates/aop_mobwt/resource_packs/aop_mobwrp/animations/sheepomelon.animation.json"
     },
     {
       "gId": "FORMATVER",
@@ -4408,6 +4367,7 @@
       "iTp": 1
     },
     {
+      "c": "animations/sheepomelon.bp_anims.json",
       "gId": "MINENGINEVER",
       "gIx": 120,
       "iTp": 6,

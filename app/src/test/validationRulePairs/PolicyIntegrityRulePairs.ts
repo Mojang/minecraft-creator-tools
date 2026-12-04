@@ -30,6 +30,8 @@ import WorldLevelDat from "../../minecraft/WorldLevelDat";
 import {
   BpRoot,
   RpRoot,
+  archiveBytes,
+  bpManifest,
   coveragePairFromBase,
   json,
   minimalBpFiles,
@@ -338,6 +340,7 @@ const featureDeprecationPairs: readonly ValidationRuleCoveragePair[] = [
 // ---------------------------------------------------------------------------
 // FORBFILE — allowed extensions, blocked file names, and invalid characters
 // (canAlwaysProcess; the presence of the offending file is the one mutation).
+// These run in the default suite, where FORBFILE findings are warnings.
 // ---------------------------------------------------------------------------
 
 const forbiddenFilePairs: readonly ValidationRuleCoveragePair[] = [
@@ -356,7 +359,7 @@ const forbiddenFilePairs: readonly ValidationRuleCoveragePair[] = [
       files: { [`${RpRoot}/scripts/harness_script.js`]: "// harness script\n" },
     },
     rejectingExpectation: {
-      severity: InfoItemType.error,
+      severity: InfoItemType.warning,
       count: 1,
       projectPath: /harness_script\.js$/,
       message: "File Does Not Have Allowed Extension",
@@ -379,7 +382,7 @@ const forbiddenFilePairs: readonly ValidationRuleCoveragePair[] = [
       files: { [`${RpRoot}/items_client.json`]: json({ harness_placeholder: true }) },
     },
     rejectingExpectation: {
-      severity: InfoItemType.error,
+      severity: InfoItemType.warning,
       count: 1,
       projectPath: /items_client\.json$/,
       message: "File Name Is Blocked",
@@ -401,7 +404,7 @@ const forbiddenFilePairs: readonly ValidationRuleCoveragePair[] = [
       files: { [`${BpRoot}/functions/harness$run.mcfunction`]: "say harness\n" },
     },
     rejectingExpectation: {
-      severity: InfoItemType.error,
+      severity: InfoItemType.warning,
       count: 1,
       projectPath: "harness$run.mcfunction",
       message: "File Name Contains Invalid Character",
@@ -520,6 +523,17 @@ const vanillaProtectedPairs: readonly ValidationRuleCoveragePair[] = [
 // PRJINT — orphaned files and nested manifests (canAlwaysProcess).
 // ---------------------------------------------------------------------------
 
+const nestedPackManifest = json({
+  format_version: 2,
+  header: {
+    name: "Nested Harness Pack",
+    description: "Nested manifest for the project-integrity pair",
+    uuid: "e58f1a6e-4b2d-4c6a-8f5e-1a2b3c4d5e70",
+    version: [1, 0, 0],
+  },
+  modules: [{ type: "data", uuid: "e58f1a6e-4b2d-4c6a-8f5e-1a2b3c4d5e71", version: [1, 0, 0] }],
+});
+
 const projectIntegrityPairs: readonly ValidationRuleCoveragePair[] = [
   coveragePairFromBase({
     ruleKey: "PRJINT:101",
@@ -555,16 +569,34 @@ const projectIntegrityPairs: readonly ValidationRuleCoveragePair[] = [
       id: "harness-prjint-manifest-reject",
       description: "Pack with a second, nested manifest; PRJINT:102 must flag the structure.",
       files: {
-        [`${BpRoot}/subpack/manifest.json`]: json({
-          format_version: 2,
-          header: {
-            name: "Nested Harness Pack",
-            description: "Nested manifest for the project-integrity pair",
-            uuid: "e58f1a6e-4b2d-4c6a-8f5e-1a2b3c4d5e70",
-            version: [1, 0, 0],
-          },
-          modules: [{ type: "data", uuid: "e58f1a6e-4b2d-4c6a-8f5e-1a2b3c4d5e71", version: [1, 0, 0] }],
-        }),
+        [`${BpRoot}/subpack/manifest.json`]: nestedPackManifest,
+      },
+    },
+    rejectingExpectation: {
+      severity: InfoItemType.error,
+      count: 1,
+      message: "multiple manifests detected",
+    },
+  }),
+
+  // A packaged copy saved inside the pack folder is a separate pack, not a nested manifest.
+  coveragePairFromBase({
+    ruleKey: "PRJINT:102",
+    category: "project",
+    suite: ProjectInfoSuite.defaultInDevelopment,
+    baseFiles: {
+      ...minimalBpFiles(),
+      [`${BpRoot}/test_bp.mcpack`]: archiveBytes({ "manifest.json": json(bpManifest()) }),
+    },
+    accepting: {
+      id: "harness-prjint-manifest-packaged-copy-accept",
+      description: "Pack with a packaged copy of itself (.mcpack) saved in its folder; PRJINT:102 must stay quiet.",
+    },
+    rejecting: {
+      id: "harness-prjint-manifest-packaged-copy-reject",
+      description: "The same pack and packaged copy plus a nested manifest; PRJINT:102 must still flag the structure.",
+      files: {
+        [`${BpRoot}/subpack/manifest.json`]: nestedPackManifest,
       },
     },
     rejectingExpectation: {

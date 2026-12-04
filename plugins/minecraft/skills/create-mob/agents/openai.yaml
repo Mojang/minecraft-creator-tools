@@ -4,4 +4,4 @@ interface:
   icon_small: "./assets/icon-small.png"
   icon_large: "./assets/icon.png"
   brand_color: "#52A535"
-  default_prompt: "Use $create-mob to make a hostile swamp goblin that spawns at night."
+  default_prompt: "Use $create-mob to make a hostile frost troll that spawns in taiga forests at night."

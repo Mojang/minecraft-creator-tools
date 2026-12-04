@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "minecraft",
-  "version": "1.0.0",
+  "version": "1.4.0",
   "description": "Make your own Minecraft mobs, items, and blocks by describing them. Design models and textures, fix errors, and package an add-on ready to play (Bedrock Edition).",
   "author": {
     "name": "Mojang Studios",

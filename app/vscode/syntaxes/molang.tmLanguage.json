@@ -1,0 +1,60 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Molang",
+  "scopeName": "source.molang",
+  "patterns": [{ "include": "#expression" }],
+  "repository": {
+    "expression": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#string" },
+        { "include": "#math" },
+        { "include": "#reference" },
+        { "include": "#keyword" },
+        { "include": "#number" },
+        { "include": "#operator" }
+      ]
+    },
+    "comment": { "match": "//.*$", "name": "comment.line.double-slash.molang" },
+    "string": {
+      "match": "'[^']*'",
+      "name": "string.quoted.single.molang"
+    },
+    "math": {
+      "match": "(?<![\\w./:\\-])(math)(\\.)([a-z_][a-z0-9_]*)\\b",
+      "captures": {
+        "1": { "name": "support.class.molang" },
+        "2": { "name": "punctuation.accessor.molang" },
+        "3": { "name": "support.function.math.molang" }
+      }
+    },
+    "reference": {
+      "match": "(?<![\\w./:\\-])(query|q|variable|v|temp|t|context|c|geometry|material|texture|array)(\\.)([a-z_][a-z0-9_]*)\\b",
+      "captures": {
+        "1": { "name": "storage.type.namespace.molang" },
+        "2": { "name": "punctuation.accessor.molang" },
+        "3": { "name": "variable.other.member.molang" }
+      }
+    },
+    "keyword": {
+      "patterns": [
+        { "match": "\\b(return|loop|for_each|break|continue)\\b", "name": "keyword.control.molang" },
+        { "match": "\\b(this)\\b", "name": "variable.language.this.molang" },
+        { "match": "\\b(true|false)\\b", "name": "constant.language.boolean.molang" }
+      ]
+    },
+    "number": {
+      "match": "\\b\\d+(\\.\\d+)?f?\\b|\\B\\.\\d+f?\\b",
+      "name": "constant.numeric.molang"
+    },
+    "operator": {
+      "patterns": [
+        { "match": "\\?\\?|&&|\\|\\||==|!=|<=|>=|->|[<>!]", "name": "keyword.operator.logical.molang" },
+        { "match": "=", "name": "keyword.operator.assignment.molang" },
+        { "match": "[?:]", "name": "keyword.operator.ternary.molang" },
+        { "match": "[-+*/]", "name": "keyword.operator.arithmetic.molang" },
+        { "match": ";", "name": "punctuation.terminator.statement.molang" }
+      ]
+    }
+  }
+}

@@ -175,18 +175,17 @@ const VANILLA_GEOMETRY_TRANSFORMS: IVanillaGeometryTransform[] = [
   // children pushes the head up through the shell and scatters the flippers.
   //
   // Fix: detach head and flippers so they render at world coordinates.
-  // The head at Y=1-6, Z=-13 to -7 naturally sits in front of the shell.
-  // Back flippers need Z-correction because the shell is rendered through
-  // the rotation node while detached bones use Babylon's Z-negation.
+  // The head at Y=1-6, Z=-13 to -7 naturally sits in front of the shell, and the
+  // flippers meet the shell where they are authored.
   {
     geometryPatterns: ["geometry.turtle", "geometry.turtle.*"],
     reason: "Turtle head/flippers are in world coordinates — detach from rotated body",
     boneTransforms: [
       { boneName: "head", removeParent: true },
-      { boneName: "leg0", removeParent: true, addCubeOriginOffset: [0, 0, -27] },
-      { boneName: "leg1", removeParent: true, addCubeOriginOffset: [0, 0, -27] },
-      { boneName: "leg2", removeParent: true, addCubeOriginOffset: [0, 0, -23] },
-      { boneName: "leg3", removeParent: true, addCubeOriginOffset: [0, 0, -23] },
+      { boneName: "leg0", removeParent: true },
+      { boneName: "leg1", removeParent: true },
+      { boneName: "leg2", removeParent: true },
+      { boneName: "leg3", removeParent: true },
     ],
   },
 

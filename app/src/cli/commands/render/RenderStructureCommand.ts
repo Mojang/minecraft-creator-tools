@@ -4,8 +4,8 @@ import { ICommandContext, ErrorCodes } from "../../core/ICommandContext";
 import { TaskType } from "../../ClUtils";
 import ServerManager, { ServerManagerFeatures } from "../../../local/ServerManager";
 import PlaywrightPageRenderer from "../../../local/PlaywrightPageRenderer";
+import ProjectContentRenderer from "../../../local/ProjectContentRenderer";
 import Log from "../../../core/Log";
-import ProjectItem from "../../../app/ProjectItem";
 import * as fs from "fs";
 import * as path from "path";
 import LocalUtilities from "../../../local/LocalUtilities";
@@ -38,11 +38,10 @@ function getRandomRenderPort(): number {
  */
 export class RenderStructureCommand extends CommandBase implements ICommand {
   public readonly metadata: ICommandMetadata = {
-    name: "renderstructure",
-    route: ["render", "structure"],
+    name: "render structure",
     description: "Render a structure from your project to an image.",
     taskType: TaskType.renderStructure,
-    aliases: ["renstruct", "renderst"],
+    aliases: [],
     requiresProjects: true,
     isWriteCommand: true,
     isEditInPlace: false,
@@ -120,50 +119,8 @@ export class RenderStructureCommand extends CommandBase implements ICommand {
     // Load the project to find items
     await project.inferProjectItemsFromFiles();
 
-    // Find the structure file in the project
-    // Use multi-pass search: exact match first, then partial match
-    let structureItem: ProjectItem | undefined;
-
-    // Normalize the search path: forward slashes, and if absolute, make relative to project root
-    let normalizedSearch = structurePath.replace(/\\/g, "/").toLowerCase();
-    const projectRoot = (project.projectFolder?.fullPath || "").replace(/\\/g, "/").toLowerCase();
-    if (projectRoot && normalizedSearch.startsWith(projectRoot)) {
-      normalizedSearch = normalizedSearch.substring(projectRoot.length);
-      if (normalizedSearch.startsWith("/")) {
-        normalizedSearch = normalizedSearch.substring(1);
-      }
-    }
-
-    // First pass: look for exact match (path ends with the exact filename)
-    for (const item of project.items) {
-      if (!item.projectPath) {
-        continue;
-      }
-
-      const itemPathLower = item.projectPath.toLowerCase();
-      if (
-        itemPathLower.endsWith(".mcstructure") &&
-        (itemPathLower === normalizedSearch || itemPathLower.endsWith("/" + normalizedSearch))
-      ) {
-        structureItem = item;
-        break;
-      }
-    }
-
-    // Second pass: if no exact match, look for partial match
-    if (!structureItem) {
-      for (const item of project.items) {
-        if (!item.projectPath) {
-          continue;
-        }
-
-        const itemPathLower = item.projectPath.toLowerCase();
-        if (itemPathLower.endsWith(".mcstructure") && itemPathLower.includes(normalizedSearch)) {
-          structureItem = item;
-          break;
-        }
-      }
-    }
+    // Exact path or file name matches win over paths that only contain the text.
+    const structureItem = ProjectContentRenderer.findStructureItemByPath(project, structurePath);
 
     if (!structureItem) {
       log.error(`Could not find structure file matching: ${structurePath}`);
@@ -241,18 +198,9 @@ export class RenderStructureCommand extends CommandBase implements ICommand {
       Log.verbose(`Using browser: ${renderer.getBrowserInfo()}`);
       Log.verbose(`Rendering structure...`);
 
-      // Use the structureViewer mode with structure URL and hideChrome for clean screenshots
-      let structureViewerUrl = `/?mode=structureviewer&structure=${encodeURIComponent(
-        "/temp/structure.mcstructure"
-      )}&hideChrome=true`;
-
-      // Pass skipVanilla=false to load vanilla resources for block textures
-      if (!isIsolated) {
-        structureViewerUrl += `&skipVanilla=false`;
-        structureViewerUrl += `&contentRoot=${encodeURIComponent("https://mctools.dev/")}`;
-      } else {
-        structureViewerUrl += `&skipVanilla=true`;
-      }
+      // Use the structureViewer mode with structure URL and hideChrome for clean screenshots.
+      // Vanilla resources supply block textures unless --isolated is set.
+      const structureViewerUrl = ProjectContentRenderer.structureViewerUrl("/temp/structure.mcstructure", !isIsolated);
 
       const result = await renderer.renderModel(structureViewerUrl, {
         presentation,

@@ -3,9 +3,10 @@
 
 import ProjectInfoItem from "../info/ProjectInfoItem";
 import Project from "../app/Project";
+import ProjectItem from "../app/ProjectItem";
 import IProjectInfoGenerator from "../info/IProjectInfoGenerator";
 import { ProjectItemType } from "../app/IProjectItemData";
-import { InfoItemType } from "../info/IInfoItemData";
+import IInfoItemData, { InfoItemType } from "../info/IInfoItemData";
 import BehaviorManifestDefinition from "../minecraft/BehaviorManifestDefinition";
 import Database from "../minecraft/Database";
 import IProjectUpdater from "../updates/IProjectUpdater";
@@ -24,9 +25,14 @@ import { isMinorVersionTooOld, shouldReplaceManifestVersion } from "../core/vers
 import StorageUtilities from "../storage/StorageUtilities";
 import { IValidationRuleProvider, ValidationRuleDefinition } from "../info/tests/ValidationRuleDefinition";
 import { MinEngineVersionValidationRules } from "./MinEngineVersionManagerData";
+import { findVersionedCommandFile } from "./EngineVersionCommandGuard";
 
 /**
  * Validates and updates min_engine_version settings in pack manifests.
+ *
+ * A behavior pack's min_engine_version also sets the command version its commands run at, so this
+ * never raises it for a pack that has commands (EngineVersionCommandGuard). Its older-version
+ * findings for such a pack say so instead of suggesting the update, and the updater skips it.
  *
  * @see {@link ../../../public/data/forms/mctoolsval/minenginever.form.json} for topic definitions
  */
@@ -49,6 +55,53 @@ export enum MinEngineVersionManagerTest {
   resourcePackMinEngineVersionPatchHigherThanCurrent = 231,
   retrieveLatestMinecraftVersion = 500,
   parseLatestMinecraftVersion = 501,
+}
+
+/**
+ * Appended to a behavior pack's older (or newer) min_engine_version finding when the pack has
+ * commands, so every report names the file. ValidationOutput recognizes it to word the finding.
+ */
+export function engineVersionCommandsNote(commandFile: string, change: "raise" | "lower" = "raise") {
+  return (
+    "This pack has commands (in " +
+    commandFile +
+    "), and min_engine_version also sets the command version they run at, so " +
+    (change === "raise" ? "raising" : "lowering") +
+    " it can change what they do. Update the commands for the new version and " +
+    change +
+    " min_engine_version by hand in the same change, since commands written for one command version may not load " +
+    "at another, then playtest them."
+  );
+}
+
+const HELD_FOR_COMMANDS_RULES = new Set<number>([
+  MinEngineVersionManagerTest.behaviorPackMinEngineVersionMajorLowerThanCurrent,
+  MinEngineVersionManagerTest.behaviorPackMinEngineVersionMajorHigherThanCurrent,
+  MinEngineVersionManagerTest.behaviorPackMinEngineVersionMinorLowerThanCurrent,
+  MinEngineVersionManagerTest.behaviorPackMinEngineVersionMinorHigherThanCurrent,
+]);
+
+/**
+ * Whether this is a behavior pack min_engine_version finding for a pack that has commands, so
+ * nothing should offer to change it. The finding's content field names the first file with commands.
+ */
+export function isEngineVersionHeldForCommands(item: IInfoItemData): boolean {
+  return (
+    item.gId === "MINENGINEVER" && HELD_FOR_COMMANDS_RULES.has(item.gIx) && typeof item.c === "string" && item.c !== ""
+  );
+}
+
+/** The first three parts of a manifest version in array ([1, 21, 0]) or string ("1.21.0") form. */
+function manifestVersionParts(version: unknown): number[] | undefined {
+  if (Array.isArray(version) && version.length >= 3 && version.slice(0, 3).every((n) => typeof n === "number")) {
+    return version.slice(0, 3);
+  }
+  const match = typeof version === "string" ? /^(\d+)\.(\d+)\.(\d+)/.exec(version) : null;
+  return match ? [parseInt(match[1]), parseInt(match[2]), parseInt(match[3])] : undefined;
+}
+
+function compareVersionParts(a: number[], b: number[]) {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 }
 
 export default class MinEngineVersionManager implements IProjectInfoGenerator, IProjectUpdater, IValidationRuleProvider {
@@ -172,6 +225,32 @@ export default class MinEngineVersionManager implements IProjectInfoGenerator, I
 
   summarize(info: any, infoSet: ProjectInfoSet) {}
 
+  /**
+   * A behavior pack min_engine_version finding that the updater would fix by changing the version.
+   * When the pack has commands, the message ends with engineVersionCommandsNote and the content
+   * field names the first file with commands.
+   */
+  private async _behaviorPackVersionItem(
+    itemType: InfoItemType,
+    index: MinEngineVersionManagerTest,
+    message: string,
+    pi: ProjectItem,
+    change: "raise" | "lower"
+  ) {
+    const commandFile = pi.primaryFile ? await findVersionedCommandFile(pi.primaryFile.parentFolder) : undefined;
+
+    return new ProjectInfoItem(
+      itemType,
+      this.id,
+      index,
+      commandFile ? message + ". " + engineVersionCommandsNote(commandFile, change) : message,
+      pi,
+      undefined,
+      undefined,
+      commandFile
+    );
+  }
+
   async generate(project: Project, contentIndex: ContentIndex): Promise<ProjectInfoItem[]> {
     const infoItems: ProjectInfoItem[] = [];
 
@@ -259,58 +338,58 @@ export default class MinEngineVersionManager implements IProjectInfoGenerator, I
 
                 if (bpVer[0] < parseInt(verSplit[0])) {
                   infoItems.push(
-                    new ProjectInfoItem(
+                    await this._behaviorPackVersionItem(
                       this.performPlatformVersionValidations ? InfoItemType.error : InfoItemType.recommendation,
-                      this.id,
                       MinEngineVersionManagerTest.behaviorPackMinEngineVersionMajorLowerThanCurrent,
                       "Behavior pack manifest (" +
                         bpVer.join(".") +
                         ") has a lower major version number compared to the expected version (" +
                         verShort +
                         ")",
-                      pi
+                      pi,
+                      "raise"
                     )
                   );
                 } else if (bpVer[0] > parseInt(verSplit[0])) {
                   infoItems.push(
-                    new ProjectInfoItem(
+                    await this._behaviorPackVersionItem(
                       InfoItemType.error,
-                      this.id,
                       MinEngineVersionManagerTest.behaviorPackMinEngineVersionMajorHigherThanCurrent,
                       "Behavior pack manifest (" +
                         bpVer.join(".") +
                         ") has a higher major version number compared to the expected version (" +
                         verShort +
                         ")",
-                      pi
+                      pi,
+                      "lower"
                     )
                   );
                 } else if (isMinorVersionTooOld(parseInt(verSplit[0]), parseInt(verSplit[1]), bpVer[1])) {
                   infoItems.push(
-                    new ProjectInfoItem(
+                    await this._behaviorPackVersionItem(
                       this.performPlatformVersionValidations ? InfoItemType.error : InfoItemType.recommendation,
-                      this.id,
                       MinEngineVersionManagerTest.behaviorPackMinEngineVersionMinorLowerThanCurrent,
                       "Behavior pack manifest (" +
                         bpVer.join(".") +
                         ") has a lower minor version number compared to the expected version (" +
                         verShort +
                         ") or its previous minor version",
-                      pi
+                      pi,
+                      "raise"
                     )
                   );
                 } else if (bpVer[1] > parseInt(verSplit[1])) {
                   infoItems.push(
-                    new ProjectInfoItem(
+                    await this._behaviorPackVersionItem(
                       InfoItemType.error,
-                      this.id,
                       MinEngineVersionManagerTest.behaviorPackMinEngineVersionMinorHigherThanCurrent,
                       "Behavior pack manifest (" +
                         bpVer.join(".") +
                         ") has a higher minor version number compared to the expected version (" +
                         verShort +
                         ")",
-                      pi
+                      pi,
+                      "lower"
                     )
                   );
                 }
@@ -499,7 +578,8 @@ export default class MinEngineVersionManager implements IProjectInfoGenerator, I
   /**
    * Sets min_engine_version in behavior and resource pack manifests to the latest Minecraft
    * version. Changes are made in memory only; callers save the files (`mct fix` writes them,
-   * editors save the project). Returns one result per manifest whose content changed.
+   * editors save the project). Returns one result per manifest whose content changed, plus a
+   * `skipped` result for each behavior pack it left alone because the pack has commands.
    *
    * @param options.keepNewerVersions Leave manifests that are newer than the latest version
    *   alone, so a stale target (such as the fallback used when the version lookup fails) can't
@@ -565,6 +645,37 @@ export default class MinEngineVersionManager implements IProjectInfoGenerator, I
             const mev = bpManifest.minEngineVersion;
 
             if (shouldReplaceManifestVersion(mev, [major, minor, patch], options.keepNewerVersions)) {
+              // A string version equal to the target only gets its form normalized, which doesn't
+              // change the command version, so only a real version change is held for commands.
+              const target = [major, minor, patch];
+              const current = manifestVersionParts(mev);
+              const comparison = current ? compareVersionParts(current, target) : -1;
+              const commandFile =
+                comparison !== 0 ? await findVersionedCommandFile(pi.primaryFile.parentFolder) : undefined;
+
+              if (commandFile) {
+                results.push(
+                  new ProjectUpdateResult(
+                    UpdateResultType.skipped,
+                    this.id,
+                    202,
+                    "Kept behavior pack min_engine_version " +
+                      (current ? "at '" + current.join(".") + "'" : mev === undefined ? "unset" : "as is") +
+                      " because the pack has commands (in " +
+                      commandFile +
+                      "), which run at the command version it sets. Update the commands for " +
+                      target.join(".") +
+                      " and " +
+                      (comparison > 0 ? "lower" : "raise") +
+                      " min_engine_version by hand in the same change, since commands written for one command " +
+                      "version may not load at another, then playtest them.",
+                    pi,
+                    commandFile
+                  )
+                );
+                continue;
+              }
+
               bpManifest.setMinEngineVersion([major, minor, patch], project);
 
               const changed = options.preserveComments

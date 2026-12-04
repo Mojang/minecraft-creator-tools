@@ -1,0 +1,143 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Minecraft Bedrock Function",
+  "scopeName": "source.mcfunction.bedrock",
+  "patterns": [{ "include": "#comment" }, { "include": "#command-line" }],
+  "repository": {
+    "comment": {
+      "match": "^\\s*(#.*)$",
+      "captures": { "1": { "name": "comment.line.number-sign.mcfunction" } }
+    },
+    "command-line": {
+      "begin": "^\\s*(/)?([A-Za-z_][\\w:]*)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.command.mcfunction" },
+        "2": { "name": "keyword.control.command.mcfunction" }
+      },
+      "end": "$",
+      "patterns": [{ "include": "#arguments" }]
+    },
+    "arguments": {
+      "patterns": [
+        { "include": "#rawtext" },
+        { "include": "#selector" },
+        { "include": "#string" },
+        { "include": "#nested-command" },
+        { "include": "#coordinate" },
+        { "include": "#range" },
+        { "include": "#number" },
+        { "include": "#namespaced-id" },
+        { "include": "#operator" },
+        { "include": "#block-states" },
+        { "include": "#word" }
+      ]
+    },
+    "nested-command": {
+      "match": "\\b(run)\\s+(/)?([A-Za-z_][\\w:]*)",
+      "captures": {
+        "1": { "name": "keyword.control.subcommand.mcfunction" },
+        "2": { "name": "punctuation.definition.command.mcfunction" },
+        "3": { "name": "keyword.control.command.mcfunction" }
+      }
+    },
+    "selector": {
+      "begin": "(@(?:initiator|[aenprs]))(?!\\w)(\\[)?",
+      "beginCaptures": {
+        "1": { "name": "support.variable.selector.mcfunction" },
+        "2": { "name": "punctuation.section.selector.begin.mcfunction" }
+      },
+      "end": "(?<=@[aenprs]|@initiator)(?!\\[)|(\\])",
+      "endCaptures": { "1": { "name": "punctuation.section.selector.end.mcfunction" } },
+      "patterns": [
+        { "include": "#selector-scores" },
+        {
+          "match": "([A-Za-z_]+)\\s*(=)\\s*(!)?",
+          "captures": {
+            "1": { "name": "variable.parameter.selector.mcfunction" },
+            "2": { "name": "keyword.operator.assignment.mcfunction" },
+            "3": { "name": "keyword.operator.negation.mcfunction" }
+          }
+        },
+        { "include": "#string" },
+        { "include": "#coordinate" },
+        { "include": "#range" },
+        { "include": "#number" },
+        { "include": "#namespaced-id" },
+        { "match": ",", "name": "punctuation.separator.selector.mcfunction" }
+      ]
+    },
+    "selector-scores": {
+      "begin": "\\b(scores|haspermission|has_property)\\s*(=)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "variable.parameter.selector.mcfunction" },
+        "2": { "name": "keyword.operator.assignment.mcfunction" },
+        "3": { "name": "punctuation.section.braces.begin.mcfunction" }
+      },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.braces.end.mcfunction" } },
+      "patterns": [
+        {
+          "match": "([\\w.:\\-+]+|\"[^\"]*\")\\s*(=)\\s*(!)?",
+          "captures": {
+            "1": { "name": "variable.other.objective.mcfunction" },
+            "2": { "name": "keyword.operator.assignment.mcfunction" },
+            "3": { "name": "keyword.operator.negation.mcfunction" }
+          }
+        },
+        { "include": "#range" },
+        { "include": "#number" },
+        { "include": "#word" }
+      ]
+    },
+    "block-states": {
+      "begin": "\\[",
+      "beginCaptures": { "0": { "name": "punctuation.section.block-states.begin.mcfunction" } },
+      "end": "\\]",
+      "endCaptures": { "0": { "name": "punctuation.section.block-states.end.mcfunction" } },
+      "patterns": [
+        { "include": "#string" },
+        { "include": "#number" },
+        { "match": "\\b(true|false)\\b", "name": "constant.language.boolean.mcfunction" },
+        { "match": "[=:]", "name": "keyword.operator.assignment.mcfunction" },
+        { "match": ",", "name": "punctuation.separator.mcfunction" }
+      ]
+    },
+    "rawtext": {
+      "begin": "(?=\\{)",
+      "end": "$",
+      "patterns": [{ "include": "source.json" }]
+    },
+    "string": {
+      "begin": "\"",
+      "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.mcfunction" } },
+      "end": "\"|$",
+      "endCaptures": { "0": { "name": "punctuation.definition.string.end.mcfunction" } },
+      "name": "string.quoted.double.mcfunction",
+      "patterns": [{ "match": "\\\\.", "name": "constant.character.escape.mcfunction" }]
+    },
+    "coordinate": {
+      "match": "(?<![\\w.])[~^](-?\\d*\\.?\\d+)?",
+      "name": "constant.numeric.coordinate.mcfunction"
+    },
+    "range": {
+      "match": "(?<![\\w.])(-?\\d*\\.?\\d+)?\\.\\.(-?\\d*\\.?\\d+)?(?![\\w.])",
+      "name": "constant.numeric.range.mcfunction"
+    },
+    "number": {
+      "match": "(?<![\\w.:])-?\\d*\\.?\\d+[bBsSlLfFdD]?(?![\\w.:])",
+      "name": "constant.numeric.mcfunction"
+    },
+    "namespaced-id": {
+      "match": "\\b[a-z0-9_.\\-]+:[a-z0-9_./\\-]+\\b",
+      "name": "entity.name.type.identifier.mcfunction"
+    },
+    "operator": {
+      "match": "(?<=\\s)(=|<|<=|>|>=|\\+=|-=|\\*=|/=|%=|><)(?=\\s)",
+      "name": "keyword.operator.mcfunction"
+    },
+    "word": {
+      "match": "\\b(true|false)\\b",
+      "name": "constant.language.boolean.mcfunction"
+    }
+  }
+}

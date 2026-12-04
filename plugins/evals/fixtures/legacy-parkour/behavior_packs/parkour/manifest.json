@@ -1,0 +1,17 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Wool Parkour",
+    "description": "Checkpoints on any color of wool",
+    "uuid": "3c1e6f0a-8d2b-4e57-9a41-6b2f0d7c9e13",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 16, 0]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "9e4b2a71-5c3d-4f80-b6e2-1a7d8c0f3b95",
+      "version": [1, 0, 0]
+    }
+  ]
+}

@@ -127,6 +127,19 @@
  *   4. Call project.inferProjectItemsFromFiles() to scan for Minecraft content
  *   5. Cache for future use
  *
+ * Concurrent callers share one setup per folder (FolderStateRegistry.ensure), so none of them reads the
+ * provisional lookups a setup publishes before inference finishes. If inference
+ * rejects, createFolderState (FolderState.ts) undoes the whole setup: project item listeners, the
+ * project itself, the storage event subscriptions and lookups, and the storage with its watcher. The
+ * next request rebuilds them instead of awaiting the rejected promise until reload, and no event
+ * dispatcher keeps the failed project or its folder tree alive.
+ *
+ * A successful setup is kept in _folderStates (FolderStateRegistry.ts) keyed by folder URI. Removing the
+ * folder from the workspace (workspaceFoldersChanged) or deactivating the extension disposes that state,
+ * which also drops the project from the shared ValidationCache. A folder removed while its setup is still
+ * running is disposed when that setup finishes; re-adding it meanwhile starts a fresh setup, and the late
+ * teardown of the cancelled one only removes lookups that still point at its own storage and project.
+ *
  * NEW PROJECT CREATION (complex flow due to VS Code workspace limitations):
  *   1. User selects template from gallery (quickNewStart)
  *   2. User selects folder location
@@ -141,7 +154,10 @@
  *
  * Registered in registerLanguageProviders() for JSON files:
  *
- *   • McDiagnosticProvider - Runs MCTools validators, shows issues in Problems panel
+ *   • McDiagnosticProvider - Shows MCTools validation results in the Problems panel. Validation
+ *     runs in the background through the shared ValidationCache (also used by @minecraft
+ *     /validate and the validateProject LM tool) and reruns when watched files change. It skips
+ *     the world-data block scan; "Validate Project Including World Data" runs it on demand.
  *   • McCodeActionProvider - Provides Quick Fix actions from MCTools updaters
  *   • McCompletionProvider - Cross-file completions (textures, geometries, events)
  *   • McHoverProvider - Rich documentation on hover (components, Molang, versions)
@@ -302,8 +318,13 @@ import StorageProxy from "../storage/StorageProxy";
 import { MinecraftTaskProvider } from "./MinecraftTaskProvider";
 import { MinecraftPushWorldType } from "../app/MinecraftPush";
 import Project from "../app/Project";
+import { createExtensionProject } from "./ExtensionProject";
+import { formatValidationReport } from "./WorldDataValidation";
+import { runWorldValidationProcess, WorldValidationOutcome } from "./WorldValidationProcess";
 import ProjectExporter from "../app/ProjectExporter";
 import VsFsStorage from "./VsFsStorage";
+import { createFolderState, IFolderState } from "./FolderState";
+import FolderStateRegistry from "./FolderStateRegistry";
 import IStorage from "../storage/IStorage";
 import StartPageProvider from "./StartPageProvider";
 import IMinecraft from "../app/IMinecraft";
@@ -328,6 +349,7 @@ import {
   McToolsLmTools,
 } from "./providers";
 import McPreviewPanel from "./McPreviewPanel";
+import ValidationCache, { affectsValidation, watchProjectItemSet } from "./ValidationCache";
 import MinecraftDebuggerExtension, {
   MinecraftDebuggerExtensionId,
   MinecraftDebuggerGuidanceFlavor,
@@ -376,6 +398,14 @@ export default class ExtensionManager {
   // Language integration: Chat participant and LM tools
   _chatParticipant: McToolsChatParticipant | undefined;
   _lmTools: McToolsLmTools | undefined;
+
+  // One validation per project, shared by the Problems panel, @minecraft /validate, and the LM tool.
+  _validationCache = new ValidationCache();
+  _worldValidationOutput: vscode.OutputChannel | undefined;
+  // Storage, watcher, registrations, and project per workspace folder, released when the folder is removed.
+  // Also shares each folder's in-flight setup; a failed setup is dropped so the next request retries.
+  _folderStates = new FolderStateRegistry<IFolderState<VsFsStorage, Project>>();
+  _pendingProjectsByWorkspaceFolder: { [workspaceUriPath: string]: Promise<Project | undefined> } = {};
 
   static _pendingFolderPopulationRequests: {
     name: string;
@@ -559,6 +589,10 @@ export default class ExtensionManager {
     );
 
     context.subscriptions.push(
+      vscode.commands.registerCommand("mctools.validateWithWorldData", () => this.validateWithWorldDataCommand())
+    );
+
+    context.subscriptions.push(
       vscode.commands.registerCommand("mctools.showMinecraftPane", () => {
         if (this.context) {
           const panel = vscode.window.createWebviewPanel("mctools", "Minecraft Viewer", vscode.ViewColumn.One, {
@@ -641,8 +675,8 @@ export default class ExtensionManager {
     };
 
     // 1. Diagnostics - wire MCTools validators to Problems panel
-    this._diagnosticProvider = new McDiagnosticProvider(storageProvider);
-    this._diagnosticProvider.activate(context);
+    this._diagnosticProvider = new McDiagnosticProvider((uri) => this.getProjectForUri(uri), this._validationCache);
+    context.subscriptions.push(this._diagnosticProvider);
 
     // 2. Code Actions / Quick Fixes - wire MCTools updaters to fix menu
     this._codeActionProvider = new McCodeActionProvider(storageProvider);
@@ -699,53 +733,87 @@ export default class ExtensionManager {
       return this._storageByWorkspaceFolder[workspaceFolder.uri.toString()];
     };
 
-    // Project provider - gets or creates a project for a workspace folder
-    const projectProvider = async (uri: vscode.Uri): Promise<Project | undefined> => {
-      const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
-      if (!workspaceFolder) {
-        return undefined;
-      }
-
-      const key = workspaceFolder.uri.toString();
-
-      // Return cached project if available
-      if (this._projectsByWorkspaceFolder[key]) {
-        return this._projectsByWorkspaceFolder[key];
-      }
-
-      // Try to create a new project
-      const storage = this._storageByWorkspaceFolder[key];
-      if (!storage) {
-        return undefined;
-      }
-
-      try {
-        const creatorTools = CreatorToolsHost.getCreatorTools();
-        if (!creatorTools) {
-          return undefined;
-        }
-
-        const project = new Project(creatorTools, workspaceFolder.name, null);
-        await project.setProjectFolder(storage.rootFolder);
-        await project.inferProjectItemsFromFiles();
-
-        this._projectsByWorkspaceFolder[key] = project;
-        return project;
-      } catch (error) {
-        Log.debug(`Failed to create project for AI integration: ${error}`);
-        return undefined;
-      }
-    };
+    const projectProvider = (uri: vscode.Uri) => this.getProjectForUri(uri);
 
     // 1. Register Chat Participant (@minecraft)
-    this._chatParticipant = new McToolsChatParticipant(storageProvider, projectProvider);
+    this._chatParticipant = new McToolsChatParticipant(storageProvider, projectProvider, this._validationCache);
     this._chatParticipant.register(context);
 
     // 2. Register Language Model Tools
-    this._lmTools = new McToolsLmTools(storageProvider, projectProvider);
+    this._lmTools = new McToolsLmTools(storageProvider, projectProvider, this._validationCache);
     this._lmTools.register(context);
 
     Log.debug("Minecraft AI integration registered successfully");
+  }
+
+  /**
+   * Gets the project for the workspace folder containing uri, creating its storage
+   * and project on first use, and waits until its items have been inferred.
+   */
+  async getProjectForUri(uri: vscode.Uri): Promise<Project | undefined> {
+    const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
+    if (!workspaceFolder) {
+      return undefined;
+    }
+
+    const key = workspaceFolder.uri.toString();
+
+    try {
+      if (!this._folderStates.get(key)) {
+        if (!this.context) {
+          return undefined;
+        }
+
+        await this.ensureStorageAndProjectForFolder(this.context, workspaceFolder);
+      }
+    } catch (error) {
+      Log.debug(`Failed to load project for ${workspaceFolder.name}: ${error}`);
+      return undefined;
+    }
+
+    if (this._projectsByWorkspaceFolder[key]) {
+      return this._projectsByWorkspaceFolder[key];
+    }
+
+    // Storage registered without a project (e.g. by a Minecraft folder init request).
+    if (!this._pendingProjectsByWorkspaceFolder[key]) {
+      this._pendingProjectsByWorkspaceFolder[key] = this._createProjectForStorage(
+        workspaceFolder,
+        this._storageByWorkspaceFolder[key]
+      ).finally(() => delete this._pendingProjectsByWorkspaceFolder[key]);
+    }
+
+    return this._pendingProjectsByWorkspaceFolder[key];
+  }
+
+  private async _createProjectForStorage(
+    workspaceFolder: vscode.WorkspaceFolder,
+    storage: IStorage
+  ): Promise<Project | undefined> {
+    let project: Project | undefined;
+    let unwatch: (() => void) | undefined;
+
+    try {
+      const creatorTools = CreatorToolsHost.getCreatorTools();
+      if (!creatorTools) {
+        return undefined;
+      }
+
+      project = createExtensionProject(creatorTools, workspaceFolder.name);
+      unwatch = this._watchProjectItems(project, workspaceFolder.uri.toString());
+      await project.setProjectFolder(storage.rootFolder);
+      await project.inferProjectItemsFromFiles();
+
+      this._projectsByWorkspaceFolder[workspaceFolder.uri.toString()] = project;
+      return project;
+    } catch (error) {
+      Log.debug(`Failed to create project for ${workspaceFolder.name}: ${error}`);
+      // Project.dispose() would also dispose the folder tree of this storage, which stays registered for the
+      // folder, so the failed project is only detached from the storage's events.
+      unwatch?.();
+      project?.detachFromProjectFolder();
+      return undefined;
+    }
   }
 
   /**
@@ -1342,7 +1410,7 @@ export default class ExtensionManager {
       return false;
     }
 
-    const storage = new VsFsStorage(this.context, workspaceFolderUri.fsPath, "");
+    const storage = new VsFsStorage(this.context, workspaceFolderUri.fsPath, "", false);
 
     const folder = storage.rootFolder;
 
@@ -1391,7 +1459,7 @@ export default class ExtensionManager {
   ) {
     const installedExtension = vscode.extensions.getExtension(MinecraftDebuggerExtensionId);
     const installedVersion = installedExtension
-      ? (installedExtension.packageJSON?.version as string | undefined) ?? "unknown"
+      ? ((installedExtension.packageJSON?.version as string | undefined) ?? "unknown")
       : undefined;
 
     MinecraftDebuggerExtension.displayGuidanceOnce(
@@ -1532,6 +1600,8 @@ export default class ExtensionManager {
     if (this._minecraftTaskProviderDisposable) {
       this._minecraftTaskProviderDisposable.dispose();
     }
+
+    this._folderStates.releaseAll();
   }
 
   processWorkspaceFolderMessages(sender: any, args: { command: string; id: string; data: any }) {
@@ -1621,39 +1691,198 @@ export default class ExtensionManager {
     }
   }
 
-  registerStorage(storage: IStorage, path: string) {
-    this._storageProxyByWorkspaceFolder[path] = new StorageProxy(storage, path, this.sendMessageToBrowser, this);
-    this._storageProxyByWorkspaceFolder[path].encodeBinary = true;
+  /** Registers a workspace folder's storage; the returned function removes the registration and its subscriptions. */
+  registerStorage(storage: IStorage, path: string): () => void {
+    const proxy = new StorageProxy(storage, path, this.sendMessageToBrowser, this);
+    proxy.encodeBinary = true;
+    this._storageProxyByWorkspaceFolder[path] = proxy;
     this._storageByWorkspaceFolder[path] = storage;
+
+    // Each storage covers one workspace folder (keyed by path), so a change there only invalidates that folder's
+    // project. Projects of other folders keep their results.
+    const markStale = (storageRelativePath: string) => {
+      if (!affectsValidation(storageRelativePath)) {
+        return false;
+      }
+      const project = this._projectsByWorkspaceFolder[path];
+      if (project) {
+        this._validationCache.markStale(project.indevInfoSet);
+      }
+      return true;
+    };
+
+    // Project re-infers items for created and deleted files asynchronously, so those refreshes are scheduled
+    // from the project's item events (see _watchProjectItems) once the new item set is in place.
+    const unsubscribers = [
+      storage.onFileAdded.subscribe((_sender, file) => markStale(file.storageRelativePath)),
+      storage.onFileRemoved.subscribe((_sender, storageRelativePath) => markStale(storageRelativePath)),
+      storage.onFileContentsUpdated.subscribe((_sender, event) => {
+        if (markStale(event.file.storageRelativePath)) {
+          this._diagnosticProvider?.scheduleRefresh(path);
+        }
+      }),
+    ];
+
+    return () => {
+      unsubscribers.forEach((unsubscribe) => unsubscribe());
+
+      if (this._storageByWorkspaceFolder[path] === storage) {
+        delete this._storageByWorkspaceFolder[path];
+      }
+      if (this._storageProxyByWorkspaceFolder[path] === proxy) {
+        delete this._storageProxyByWorkspaceFolder[path];
+      }
+    };
+  }
+
+  private _watchProjectItems(project: Project, workspaceFolderPath: string) {
+    return watchProjectItemSet(project, () => {
+      this._validationCache.markStale(project.indevInfoSet);
+      this._diagnosticProvider?.scheduleRefresh(workspaceFolderPath);
+    });
   }
 
   async ensureStorageAndProjectForFolder(context: vscode.ExtensionContext, folder: vscode.WorkspaceFolder) {
     const ct = CreatorToolsHost.getCreatorTools();
     const path = folder.uri.toString();
 
-    if (this._storageByWorkspaceFolder[path]) {
-      return { storage: this._storageByWorkspaceFolder[path], project: this._projectsByWorkspaceFolder[path] };
+    try {
+      // Joins the committed state or the setup in progress, never the provisional lookups of a cancelled setup.
+      const state = await this._folderStates.ensure(path, () => {
+        this.activeProjectPath = path;
+        Log.assert(ct !== undefined);
+
+        return createFolderState<VsFsStorage, Project>({
+          createStorage: () => {
+            const storage = new VsFsStorage(context, path, folder.name);
+            return [
+              storage,
+              () => {
+                // The storage registers itself for disposal on deactivation; a discarded one mustn't stay there.
+                const index = context.subscriptions.indexOf(storage);
+                if (index >= 0) {
+                  context.subscriptions.splice(index, 1);
+                }
+                storage.dispose();
+              },
+            ];
+          },
+          registerStorage: (storage) => this.registerStorage(storage, path),
+          createProject: (storage) => {
+            if (!ct) {
+              return undefined;
+            }
+            const project = createExtensionProject(ct, folder.name);
+            this._projectsByWorkspaceFolder[path] = project;
+            project.setProjectFolder(storage.rootFolder);
+            return project;
+          },
+          watchProject: (project) => {
+            const unwatch = this._watchProjectItems(project, path);
+            return () => {
+              unwatch();
+              this._validationCache.forget(project.indevInfoSet);
+              if (this._projectsByWorkspaceFolder[path] === project) {
+                delete this._projectsByWorkspaceFolder[path];
+              }
+            };
+          },
+          inferProject: (project) => project.inferProjectItemsFromFiles(),
+        });
+      });
+
+      // A project created later for storage that was set up without one isn't part of the folder state.
+      return { storage: state.storage, project: state.project ?? this._projectsByWorkspaceFolder[path] };
+    } catch (error) {
+      Log.debug(`Failed to infer project items for ${folder.name}; will retry on next request: ${error}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Validates a workspace folder including the world-data block scan that background
+   * validation skips, and writes the report to an output channel. The scan runs in a
+   * separate process with its own heap limit (see WorldValidationProcess) so a large world
+   * can't exhaust the extension host shared with other extensions.
+   */
+  async validateWithWorldDataCommand() {
+    const folders = vscode.workspace.workspaceFolders;
+
+    if (!this.context || !folders || folders.length === 0) {
+      vscode.window.showWarningMessage("Open a Minecraft project folder to validate it.");
+      return;
     }
 
-    const newStorage = new VsFsStorage(context, path, folder.name);
-    let project = undefined;
+    const activeUri = vscode.window.activeTextEditor?.document.uri;
+    let folder: vscode.WorkspaceFolder | undefined =
+      (activeUri && vscode.workspace.getWorkspaceFolder(activeUri)) || (folders.length === 1 ? folders[0] : undefined);
 
-    this.activeProjectPath = path;
-
-    this.registerStorage(newStorage, path);
-
-    Log.assert(ct !== undefined);
-    if (ct) {
-      project = new Project(ct, folder.name, null);
-
-      this._projectsByWorkspaceFolder[path] = project;
-
-      project.setProjectFolder(newStorage.rootFolder);
-
-      await project.inferProjectItemsFromFiles();
+    if (!folder) {
+      folder = await vscode.window.showWorkspaceFolderPick({ placeHolder: "Folder to validate" });
+      if (!folder) {
+        return;
+      }
     }
 
-    return { storage: newStorage, project: project };
+    const context = this.context;
+    const selectedFolder = folder;
+
+    // The scan needs a Node process reading the folder from disk, which a remote or virtual
+    // workspace and VS Code for the Web don't have.
+    if (CreatorToolsHost.hostType === HostType.vsCodeWebService || selectedFolder.uri.scheme !== "file") {
+      vscode.window.showErrorMessage(
+        "Validation including world data needs a folder on this computer. Open the project from a local folder and try again."
+      );
+      return;
+    }
+
+    let outcome: WorldValidationOutcome;
+
+    try {
+      outcome = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: `Validating ${selectedFolder.name} including world data (this can take several minutes)`,
+          cancellable: true,
+        },
+        async (progress, token) => {
+          const abort = new AbortController();
+          const cancellation = token.onCancellationRequested(() => abort.abort());
+
+          try {
+            return await runWorldValidationProcess({
+              modulePath: vscode.Uri.joinPath(context.extensionUri, "core", "worldValidationWorker.js").fsPath,
+              folderPath: selectedFolder.uri.fsPath,
+              contentRoot: context.extensionUri.fsPath,
+              signal: abort.signal,
+              onProgress: (message) => progress.report({ message }),
+            });
+          } finally {
+            cancellation.dispose();
+          }
+        }
+      );
+    } catch (error) {
+      outcome = { status: "failed", message: String(error), outOfMemory: false };
+    }
+
+    if (outcome.status === "cancelled") {
+      return;
+    }
+
+    if (outcome.status === "failed") {
+      vscode.window.showErrorMessage(`Validation including world data failed: ${outcome.message}`);
+      return;
+    }
+
+    if (!this._worldValidationOutput) {
+      this._worldValidationOutput = vscode.window.createOutputChannel("Minecraft World Validation");
+      context.subscriptions.push(this._worldValidationOutput);
+    }
+
+    this._worldValidationOutput.clear();
+    this._worldValidationOutput.appendLine(formatValidationReport(outcome.items, selectedFolder.name));
+    this._worldValidationOutput.show(true);
   }
 
   async updatePackageBuilds() {
@@ -1895,7 +2124,29 @@ export default class ExtensionManager {
       return;
     }
 
+    for (const folder of e.removed) {
+      this._releaseWorkspaceFolder(folder.uri.toString());
+    }
+
     this.updateProjectsAndFolders();
+  }
+
+  /** Releases everything set up for a workspace folder: its watcher, registrations, project, and cached validation. */
+  private _releaseWorkspaceFolder(path: string) {
+    const released = this._folderStates.release(path);
+
+    // A project created later for storage that was set up without one isn't owned by the folder state.
+    const leftover = this._projectsByWorkspaceFolder[path];
+    if (released && leftover) {
+      this._validationCache.forget(leftover.indevInfoSet);
+      leftover.detachFromProjectFolder();
+    }
+
+    // A setup cancelled mid-inference disposes itself when it finishes; until then its provisional lookups
+    // mustn't be served for this folder. Its own teardown only removes lookups that still point at its objects.
+    delete this._projectsByWorkspaceFolder[path];
+    delete this._storageByWorkspaceFolder[path];
+    delete this._storageProxyByWorkspaceFolder[path];
   }
 
   doInit(context: vscode.ExtensionContext) {
@@ -2140,7 +2391,7 @@ export default class ExtensionManager {
     });
 
     // this is access to the binary files and assets of the extension itself.
-    this._extensionStorage = new VsFsStorage(context, context.extensionUri.toString(), "extension");
+    this._extensionStorage = new VsFsStorage(context, context.extensionUri.toString(), "extension", false);
 
     this._extensionStorageProxy = new StorageProxy(
       this._extensionStorage,

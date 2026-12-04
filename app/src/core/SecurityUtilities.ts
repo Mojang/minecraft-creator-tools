@@ -169,7 +169,8 @@ export default class SecurityUtilities {
       normalized = normalized.substring(1);
     }
 
-    return normalized.startsWith(SecurityUtilities.CONTENT_PATH_PREFIX);
+    // Marketplace ingestion routes "content/" case-insensitively, so "content/..." counts too.
+    return normalized.toLowerCase().startsWith(SecurityUtilities.CONTENT_PATH_PREFIX.toLowerCase());
   }
 
   /**

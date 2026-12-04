@@ -316,6 +316,9 @@ export interface ICommandContext {
   /** True if the user explicitly specified -i / --input-folder on the command line */
   inputFolderSpecified: boolean;
 
+  /** The package path from --if / --input-file, when one was given. */
+  inputFile?: string;
+
   /** True if the input folder was auto-discovered by walking up from cwd to find a project root */
   inputFolderAutoDiscovered: boolean;
 
@@ -429,7 +432,7 @@ export interface ICommandContext {
    * own typed field on the context. Prefer adding a typed field for options that
    * are shared by multiple commands.
    *
-   * Example: `context.commandOptions.format` for `mct exportaddon --format mcaddon`.
+   * Example: `context.commandOptions.format` for `mct export addon --format mcaddon`.
    */
   commandOptions: Record<string, any>;
 

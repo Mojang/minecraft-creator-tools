@@ -7,6 +7,7 @@ import Utilities from "../core/Utilities";
 import MinecraftUtilities from "../minecraft/MinecraftUtilities";
 import IInfoItemData from "./IInfoItemData";
 import { InfoItemType } from "./IInfoItemData";
+import type { ISerializableInfoItem } from "../workers/IProjectWorkerMessage";
 
 export default class ProjectInfoItem {
   #data: IInfoItemData;
@@ -424,5 +425,27 @@ export default class ProjectInfoItem {
     };
 
     this.#projectItem = projectItem;
+  }
+
+  /**
+   * Rebuilds a finding that a validation worker serialized, linking it to the project item at its
+   * path. Both worker result paths (streaming and one-shot) use this so they can't drift apart; the
+   * content field carries markers such as the held-for-commands file (isEngineVersionHeldForCommands).
+   */
+  static fromSerializable(s: ISerializableInfoItem, itemsByPath: Map<string, ProjectItem>): ProjectInfoItem {
+    const infoItem = new ProjectInfoItem(
+      s.itemType,
+      s.generatorId,
+      s.generatorIndex,
+      s.message,
+      s.projectItemStoragePath ? itemsByPath.get(s.projectItemStoragePath) : undefined,
+      s.data,
+      undefined,
+      s.content
+    );
+    if (s.featureSets) {
+      infoItem.featureSets = s.featureSets;
+    }
+    return infoItem;
   }
 }

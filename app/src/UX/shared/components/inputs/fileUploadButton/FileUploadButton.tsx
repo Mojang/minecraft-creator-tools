@@ -2,6 +2,7 @@ import * as React from "react";
 import { styled } from "@mui/material/styles";
 import { Box } from "@mui/material";
 import { ChangeEvent, ReactNode, useState, useRef, KeyboardEvent } from "react";
+import { useIntl } from "react-intl";
 import { mcColors } from "../../../../hooks/theme/mcColors";
 
 const VisuallyHiddenInput = styled("input")({
@@ -40,6 +41,7 @@ interface FileUploadButtonProps {
  * The button and file input are siblings (not nested) to avoid accessibility issues.
  */
 export default function FileUploadButton({ children, onFileSelect }: FileUploadButtonProps) {
+  const intl = useIntl();
   const [isPressed, setIsPressed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const px = 2; // Pixel size for corners
@@ -77,7 +79,7 @@ export default function FileUploadButton({ children, onFileSelect }: FileUploadB
         component="div"
         role="button"
         tabIndex={0}
-        aria-label="Choose files to upload"
+        aria-label={intl.formatMessage({ id: "common.choose_files_aria" })}
         onMouseDown={handleMouseDown}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseLeave}

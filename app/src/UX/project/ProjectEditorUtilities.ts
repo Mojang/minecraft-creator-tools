@@ -2,6 +2,7 @@ import CreatorTools from "../../app/CreatorTools";
 import { ProjectItemCreationType, ProjectItemStorageType, ProjectItemType } from "../../app/IProjectItemData";
 import Project, { FolderContext } from "../../app/Project";
 import ProjectExporter from "../../app/ProjectExporter";
+import ProjectStandard from "../../app/ProjectStandard";
 import ProjectItem from "../../app/ProjectItem";
 import ProjectItemUtilities from "../../app/ProjectItemUtilities";
 import ProjectUtilities from "../../app/ProjectUtilities";
@@ -402,7 +403,7 @@ export default class ProjectEditorUtilities {
    * Extracts the contents of a zip-based file (mcworld, mcaddon, mcpack, mctemplate, mcproject, zip)
    * directly to the project root folder, rather than saving the zip file as-is.
    */
-  static async extractZipContentsToProject(project: Project, file: File) {
+  static async extractZipContentsToProject(project: Project, file: File, content?: Uint8Array) {
     if (!project.projectFolder) {
       return;
     }
@@ -415,11 +416,11 @@ export default class ProjectEditorUtilities {
       "Extracting '" + file.name + "' contents to project"
     );
 
-    const buffer = await file.arrayBuffer();
+    const bytes = content ?? new Uint8Array(await file.arrayBuffer());
 
     // Load the zip contents
     const zipStorage = new ZipStorage();
-    await zipStorage.loadFromUint8Array(new Uint8Array(buffer), file.name);
+    await zipStorage.loadFromUint8Array(bytes, file.name);
 
     // Extract contents to project root folder
     await StorageUtilities.syncFolderTo(
@@ -1058,6 +1059,48 @@ export default class ProjectEditorUtilities {
         await creatorTools.notifyStatusUpdate("Export to folder failed: " + message);
       }
     }
+  }
+
+  /**
+   * Downloads the project's packs as `<name>.mcaddon`, ready to open in Minecraft. Both
+   * Export > "Download Add-On" and the dashboard's .mcaddon card use this. Compare
+   * launchZipExport, which zips the raw project folder as a backup.
+   *
+   * Reports its own outcome: on failure it ends its status operation, posts the error as a
+   * status message, and returns false, so callers don't report it again. (The collapsed status
+   * area skips operations that ended with errors, so their messages wouldn't be seen.)
+   */
+  public static async launchMcAddonExport(creatorTools: CreatorTools, project: Project): Promise<boolean> {
+    telemetryService.trackEvent({
+      name: TelemetryEvents.SHARE_ADDON_FILE,
+      properties: {
+        [TelemetryProperties.SHARE_METHOD]: "mcaddon",
+        [TelemetryProperties.SHARE_TYPE]: "download",
+      },
+    });
+
+    const projName = await project.loc.getTokenValue(project.name);
+    const operId = await creatorTools.notifyOperationStarted("Exporting '" + projName + "' as MCAddon");
+
+    try {
+      await ProjectStandard.ensureIsStandard(project);
+
+      const zipBinary = (await ProjectExporter.generateMCAddonAsZip(creatorTools, project, true)) as Blob | undefined;
+
+      if (!zipBinary) {
+        throw new Error("the project's scripts could not be built.");
+      }
+
+      saveAs(zipBinary, projName + ".mcaddon");
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      await creatorTools.notifyOperationEnded(operId);
+      await creatorTools.notifyStatusUpdate("Export of '" + projName + "' as MCAddon failed: " + message);
+      return false;
+    }
+
+    await creatorTools.notifyOperationEnded(operId, "Export of '" + projName + "' as MCAddon complete; downloading");
+    return true;
   }
 
   public static async launchZipExport(creatorTools: CreatorTools, project: Project) {

@@ -51,9 +51,7 @@ These work with every command, though each command only uses the ones that apply
 Use `mct help <group>` or `mct help <group> <command>` to explore a task.
 
 - `export`: `addon`, `world`.
-- `render`: `model`, `batch`, `vanilla`, `structure`.
-
-Existing flat commands and their aliases remain supported; each task command lists them below.
+- `render`: `model`, `batch`, `skin`, `skinpack`, `vanilla`, `structure`.
 
 ## Commands
 
@@ -132,24 +130,26 @@ Fixes or updates the project with a set of desired fixes.
 
 Arguments:
 
-- `[fix]`: Desired fix name: latestbetascriptversion - Update @minecraft script module dependencies to the latest beta versions randomizealluids - Regenerate all UUIDs in manifest files (use when cloning projects to avoid conflicts) setnewestformatversions - Update format_version fields across all definition files to the newest supported version setnewestminengineversion - Update min_engine_version in manifests to the newest supported version. One of: `latestbetascriptversion`, `randomizealluids`, `setnewestformatversions`, `setnewestminengineversion`.
+- `[fix]`: Desired fix name: latestbetascriptversion - Update @minecraft script module dependencies to the latest beta versions randomizealluids - Regenerate all UUIDs in manifest files (use when cloning projects to avoid conflicts) setnewestformatversions - Update format_version fields across all definition files to the newest supported version setnewestminengineversion - Update min_engine_version in manifests to the newest supported version, except in behavior packs with commands. One of: `latestbetascriptversion`, `randomizealluids`, `setnewestformatversions`, `setnewestminengineversion`.
 
 Options:
 
 - `--list`: List all available fixes with safety/reversibility metadata, then exit.
 
+#### `upgrade`
+
+Upgrades add-on packs to a newer stable Minecraft version in a separate copy. Raises engine, format, and script module versions and rewrites old commands in functions and in structures' command blocks where that's safe, never changes the input, and writes a report of what changed and what to playtest.
+
+Options:
+
+- `--to <version>`: Stable Minecraft version to upgrade to, or "latest". Default: `latest`.
+- `--areas <list>`: Comma-separated areas to upgrade. Default: all. See --list.
+- `--include-base-game-version`: Also raise a world template's base_game_version. This changes vanilla behavior such as world generation.
+- `--list`: List the upgrade areas and target versions, then exit.
+
 #### `setup`
 
 Ensures project configuration files are up to date and healthy.
-
-#### `set [propertyName] [propertyValue]`
-
-Temporarily disabled in CLI.
-
-Arguments:
-
-- `[propertyName]`: Property name to set. Valid: name, title, description, bpscriptentrypoint, bpuuid, rpuuid.
-- `[propertyValue]`: Property value to set.
 
 #### `deploy <mode>`
 
@@ -159,7 +159,7 @@ Deploys Minecraft project packs to a destination. Use 'retail' or 'preview' for 
 
 Arguments:
 
-- `<mode>`: Deployment target: 'retail' (Minecraft GDK), 'preview' (Minecraft Preview GDK), 'env' (reads MINECRAFT_PRODUCT from .env), 'layout' (flat packs to -o folder), 'server' (dedicated server, use --server-path), 'folder'/'output' (dev packs to -o folder), 'mcuwp'/'mcpreview' (legacy aliases), or a custom path.
+- `<mode>`: Deployment target: 'retail' (Minecraft GDK), 'preview' (Minecraft Preview GDK), 'env' (reads MINECRAFT_PRODUCT from .env), 'layout' (flat packs to -o folder), 'server' (dedicated server, use --server-path), 'folder'/'output' (dev packs to -o folder), or a custom path.
 
 Options:
 
@@ -169,8 +169,6 @@ Options:
 
 #### `export addon`
 
-Compatibility commands: `exportaddon`. Same arguments, flags, results, and exit codes.
-
 Package your project's packs for sharing. Produces .mcaddon when both a behavior and resource pack are present, .mcpack for single-pack projects.
 
 Options:
@@ -179,15 +177,11 @@ Options:
 
 #### `export world`
 
-Compatibility commands: `exportworld`. Same arguments, flags, results, and exit codes.
-
 Export a flat GameTest world with your project's packs.
 
 ### Render
 
 #### `render model <geometryPath> [outputPath]`
-
-Compatibility commands: `rendermodel`, `rm`. Same arguments, flags, results, and exit codes.
 
 Render a model from your project to an image. Uses a related texture when available.
 
@@ -205,7 +199,7 @@ Options:
 - `--all-views`: Combine three-quarter, front, side, and back in one labeled 2x2 image.
 - `--no-grid`: Hide the ground grid while keeping the ground plane and shadows.
 - `--skeleton`: Overlay bone pivots and their parent connections on named model geometry.
-- `--environment <preset>`: Choose neutral or biome-inspired lighting, sky, and ground. One of: `neutral`, `plains`, `desert`, `snowy`. Default: `neutral`.
+- `--environment <preset>`: Choose neutral or biome-inspired lighting, sky, and ground. One of: `neutral`, `plains`, `desert`, `snowy`, `transparent`. Default: `neutral`.
 - `--time-of-day <time>`: Choose the time for a biome environment (default: noon) One of: `noon`, `sunset`, `night`.
 - `--width <pixels>`: Set each view's width in pixels; a four-view sheet is twice as wide. Default: `1024`.
 - `--height <pixels>`: Set each view's height in pixels, including sheet labels; scaled canvases are limited to 4096 pixels per side and 32 Mi pixels combined. Default: `1024`.
@@ -218,8 +212,6 @@ Options:
 - `--canvas-timeout-ms <milliseconds>`: Milliseconds to wait for the viewer canvas. Default: `15000`.
 
 #### `render batch <manifestPath>`
-
-Compatibility commands: `renderbatch`, `rb`. Same arguments, flags, results, and exit codes.
 
 Render model images from a JSON manifest in one process.
 
@@ -236,7 +228,7 @@ Options:
 - `--all-views`: Combine three-quarter, front, side, and back in one labeled 2x2 image.
 - `--no-grid`: Hide the ground grid while keeping the ground plane and shadows.
 - `--skeleton`: Overlay bone pivots and their parent connections on named model geometry.
-- `--environment <preset>`: Choose neutral or biome-inspired lighting, sky, and ground. One of: `neutral`, `plains`, `desert`, `snowy`. Default: `neutral`.
+- `--environment <preset>`: Choose neutral or biome-inspired lighting, sky, and ground. One of: `neutral`, `plains`, `desert`, `snowy`, `transparent`. Default: `neutral`.
 - `--time-of-day <time>`: Choose the time for a biome environment (default: noon) One of: `noon`, `sunset`, `night`.
 - `--width <pixels>`: Set each view's width in pixels; a four-view sheet is twice as wide. Default: `1024`.
 - `--height <pixels>`: Set each view's height in pixels, including sheet labels; scaled canvases are limited to 4096 pixels per side and 32 Mi pixels combined. Default: `1024`.
@@ -249,9 +241,64 @@ Options:
 - `--render-wait-ms <milliseconds>`: Default milliseconds to wait after loading each model before capture.
 - `--canvas-timeout-ms <milliseconds>`: Milliseconds to wait for the viewer canvas to become visible. Default: `15000`.
 
-#### `render vanilla <type> <identifier> [outputPath]`
+#### `render skin <skin> [outputPath]`
 
-Compatibility commands: `rendervanilla`, `rv`. Same arguments, flags, results, and exit codes.
+Render one skin from a skin-pack project to an image.
+
+Arguments:
+
+- `<skin>`: Exact localization name or texture path from skins.json.
+- `[outputPath]`: PNG path. Defaults to <localization_name>.png.
+
+Options:
+
+- `--gpu`: Prefer hardware GPU rendering instead of SwiftShader software WebGL.
+- `--no-gpu`: Use software WebGL and skip hardware detection, for repeatable images.
+- `--appearance <mode>`: Choose how to show the model. One of: `textured`, `clay`, `wireframe`, `bones`. Default: `textured`.
+- `--view <view>`: Choose a camera view (default: three-quarter) One of: `three-quarter`, `front`, `side`, `back`.
+- `--all-views`: Combine three-quarter, front, side, and back in one labeled 2x2 image.
+- `--no-grid`: Hide the ground grid while keeping the ground plane and shadows.
+- `--skeleton`: Overlay bone pivots and their parent connections on named model geometry.
+- `--environment <preset>`: Choose neutral or biome-inspired lighting, sky, and ground. One of: `neutral`, `plains`, `desert`, `snowy`, `transparent`. Default: `neutral`.
+- `--time-of-day <time>`: Choose the time for a biome environment (default: noon) One of: `noon`, `sunset`, `night`.
+- `--width <pixels>`: Set each view's width in pixels; a four-view sheet is twice as wide. Default: `1024`.
+- `--height <pixels>`: Set each view's height in pixels, including sheet labels; scaled canvases are limited to 4096 pixels per side and 32 Mi pixels combined. Default: `1024`.
+- `--skins-json <path>`: Skin catalog path within the project. Default: `skins.json`.
+- `--port <port>`: Use a specific localhost port for the temporary render server.
+- `--port-start <port>`: First port in the random temporary render server range. Default: `6200`.
+- `--port-end <port>`: Last port in the random temporary render server range. Default: `6299`.
+- `--render-wait-ms <milliseconds>`: Extra milliseconds to wait before capture; capture always waits for the skin texture to load. Default: `0`.
+- `--canvas-timeout-ms <milliseconds>`: Milliseconds to wait for the viewer canvas. Default: `15000`.
+
+#### `render skinpack <skinsJsonPath> [outputFolder]`
+
+Render every skin in a skin-pack catalog while reusing one browser session.
+
+Arguments:
+
+- `<skinsJsonPath>`: Path to skins.json within the project.
+- `[outputFolder]`: Folder for rendered PNGs. Defaults to a folder based on the catalog serialize_name.
+
+Options:
+
+- `--gpu`: Prefer hardware GPU rendering instead of SwiftShader software WebGL.
+- `--no-gpu`: Use software WebGL and skip hardware detection, for repeatable images.
+- `--appearance <mode>`: Choose how to show the model. One of: `textured`, `clay`, `wireframe`, `bones`. Default: `textured`.
+- `--view <view>`: Choose a camera view (default: three-quarter) One of: `three-quarter`, `front`, `side`, `back`.
+- `--all-views`: Combine three-quarter, front, side, and back in one labeled 2x2 image.
+- `--no-grid`: Hide the ground grid while keeping the ground plane and shadows.
+- `--skeleton`: Overlay bone pivots and their parent connections on named model geometry.
+- `--environment <preset>`: Choose neutral or biome-inspired lighting, sky, and ground. One of: `neutral`, `plains`, `desert`, `snowy`, `transparent`. Default: `neutral`.
+- `--time-of-day <time>`: Choose the time for a biome environment (default: noon) One of: `noon`, `sunset`, `night`.
+- `--width <pixels>`: Set each view's width in pixels; a four-view sheet is twice as wide. Default: `1024`.
+- `--height <pixels>`: Set each view's height in pixels, including sheet labels; scaled canvases are limited to 4096 pixels per side and 32 Mi pixels combined. Default: `1024`.
+- `--port <port>`: Use a specific localhost port for the temporary render server.
+- `--port-start <port>`: First port in the random temporary render server range. Default: `6200`.
+- `--port-end <port>`: Last port in the random temporary render server range. Default: `6299`.
+- `--render-wait-ms <milliseconds>`: Extra milliseconds to wait before each capture; capture always waits for skin textures to load. Default: `0`.
+- `--canvas-timeout-ms <milliseconds>`: Milliseconds to wait for the viewer canvas. Default: `15000`.
+
+#### `render vanilla <type> <identifier> [outputPath]`
 
 Render vanilla blocks, entities, or items to images. Use comma-separated identifiers or @filename to render several at once.
 
@@ -270,14 +317,12 @@ Options:
 - `--all-views`: Combine three-quarter, front, side, and back in one labeled 2x2 image.
 - `--no-grid`: Hide the ground grid while keeping the ground plane and shadows.
 - `--skeleton`: Overlay bone pivots and their parent connections on named model geometry.
-- `--environment <preset>`: Choose neutral or biome-inspired lighting, sky, and ground. One of: `neutral`, `plains`, `desert`, `snowy`. Default: `neutral`.
+- `--environment <preset>`: Choose neutral or biome-inspired lighting, sky, and ground. One of: `neutral`, `plains`, `desert`, `snowy`, `transparent`. Default: `neutral`.
 - `--time-of-day <time>`: Choose the time for a biome environment (default: noon) One of: `noon`, `sunset`, `night`.
 - `--width <pixels>`: Set each view's width in pixels; a four-view sheet is twice as wide. Default: `1024`.
 - `--height <pixels>`: Set each view's height in pixels, including sheet labels; scaled canvases are limited to 4096 pixels per side and 32 Mi pixels combined. Default: `1024`.
 
 #### `render structure <structureName> [outputPath]`
-
-Compatibility commands: `renderstructure`, `renstruct`, `renderst`. Same arguments, flags, results, and exit codes.
 
 Render a structure from your project to an image.
 
@@ -295,7 +340,7 @@ Options:
 - `--all-views`: Combine three-quarter, front, side, and back in one labeled 2x2 image.
 - `--no-grid`: Hide the ground grid while keeping the ground plane and shadows.
 - `--skeleton`: Overlay bone pivots and their parent connections on named model geometry.
-- `--environment <preset>`: Choose neutral or biome-inspired lighting, sky, and ground. One of: `neutral`, `plains`, `desert`, `snowy`. Default: `neutral`.
+- `--environment <preset>`: Choose neutral or biome-inspired lighting, sky, and ground. One of: `neutral`, `plains`, `desert`, `snowy`, `transparent`. Default: `neutral`.
 - `--time-of-day <time>`: Choose the time for a biome environment (default: noon) One of: `noon`, `sunset`, `night`.
 - `--width <pixels>`: Set each view's width in pixels; a four-view sheet is twice as wide. Default: `1024`.
 - `--height <pixels>`: Set each view's height in pixels, including sheet labels; scaled canvases are limited to 4096 pixels per side and 32 Mi pixels combined. Default: `1024`.
@@ -410,9 +455,13 @@ Validate the current project.
 
 Arguments:
 
-- `[suite]`: Specifies the type of validation suite to run: 'main' (default, most common checks), 'addon' (add-on packaging and structure checks), 'currentplatform' (platform-specific compatibility checks), 'all' (every available validator), 'default' (alias for main) One of: `all`, `default`, `addon`, `currentplatform`, `main`. Default: `main`.
+- `[suite]`: Specifies the type of validation suite to run: 'main' (default, most common checks), 'addon' (add-on packaging and structure checks), 'currentplatform' (platform-specific compatibility checks), 'marketplace' (Marketplace submission zip layout, Store Art, and image formats), 'all' (every available validator), 'default' (alias for main) One of: `all`, `default`, `addon`, `currentplatform`, `main`, `marketplace`. Default: `main`.
 - `[exclusions]`: Specifies a comma-separated list of tests to exclude, e.g., PATHLENGTH,PACKSIZE.
 - `[aggregateReports]`: Specify 'aggregate' to aggregate reports across projects at the end of the run. One of: `aggregatenoindex`, `aggregate`, `true`, `false`, `1`, `0`.
+
+Options:
+
+- `--offer-type <type>`: The Marketplace offer the package is for. The marketplace suite needs it for offer-specific layout and Store Art checks. One of: `world`, `addon`, `skin`, `texture`, `persona`, `music`, `mashup`, `edu`.
 
 #### `aggregatereports [buildContentIndex]`
 

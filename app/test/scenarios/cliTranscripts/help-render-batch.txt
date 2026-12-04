@@ -29,7 +29,7 @@ FLAGS
                                    connections on named model geometry
   --environment <preset>           Choose neutral or biome-inspired lighting,
                                    sky, and ground (choices: neutral, plains,
-                                   desert, snowy; default: neutral)
+                                   desert, snowy, transparent; default: neutral)
   --time-of-day <time>             Choose the time for a biome environment
                                    (default: noon) (choices: noon, sunset,
                                    night)

@@ -15,10 +15,11 @@
  *
  * Non-interactive isn't consent: `cliYesFlagEulaConsent` asserts that --yes and
  * --json (which implies --yes) never accept the Minecraft EULA. Only
- * `eula --accept`, the environment variable, or an interactive yes does. Those
- * cases keep their saved state in a temporary MCTOOLS_DATA_DIR and never
- * inherit the EULA environment variable, so they can't accept the EULA in the
- * real user profile.
+ * `eula --accept`, the environment variable, or an interactive yes does. Each
+ * case keeps its saved state in a temporary MCTOOLS_DATA_DIR and reads it back
+ * through LocalEnvironment instead of starting another CLI just to read it.
+ * Cases never inherit the EULA environment variable, so they can't accept the
+ * EULA in the real user profile.
  */
 
 import { assert } from "chai";
@@ -27,6 +28,7 @@ import * as fs from "fs";
 import * as path from "path";
 import "../app/Project";
 import { collectLines, removeResultFolder, ensureResultFolder } from "./CommandLineTestHelpers";
+import { saveEulaNotAccepted, savedEulaAcceptance } from "./SavedEulaPreference";
 import TestPaths from "./TestPaths";
 import { EULA_ENV, cliEnv, createTestDataDir, setEnvironmentVariable } from "./TestDataDir";
 
@@ -45,8 +47,7 @@ describe("cliYesFlag", () => {
     removeResultFolder(RESULT_NAME);
     ensureResultFolder(RESULT_NAME);
 
-    // We pass --yes plus all positional args so create has nothing to prompt for.
-    // Args (positional): name, template, creator, description.
+    // Omit the description so --yes must supply its default without prompting.
     const proc = spawn(
       "node",
       [
@@ -58,7 +59,6 @@ describe("cliYesFlag", () => {
         "testname",
         "Add-on Template",
         "TestCreator",
-        "TestDescription",
       ],
       {
         // Detach stdin so a regression that prompts for input cannot block
@@ -92,6 +92,11 @@ describe("cliYesFlag", () => {
   it("should exit (i.e. did not hang on stdin)", () => {
     assert.notEqual(exitCode, null, "Process should have exited; --yes appears to be hanging on input");
   }).timeout(120000);
+
+  it("should exit with 0 without asking for anything", () => {
+    assert.equal(exitCode, 0, "stderr: " + stderrLines.join("\n"));
+    assert.notInclude(stderrLines.join("\n"), "Can't ask");
+  });
 
   it("should produce a non-empty output directory", () => {
     assert(fs.existsSync(RESULT_DIR_ABS), "Output directory should exist: " + RESULT_DIR_ABS);
@@ -239,7 +244,7 @@ interface IEulaConsentCase {
   expectStdout?: string;
   /** The one JSON document expected on stdout. When omitted, stdout must have no JSON document. */
   expectJson?: object;
-  /** Saved acceptance afterwards, read with `eula --status --json` without the environment variable. */
+  /** Saved acceptance afterwards, read through LocalEnvironment without the environment variable. */
   expectAccepted: boolean;
 }
 
@@ -383,7 +388,6 @@ describe("cliYesFlagEulaConsent", () => {
     describe(c.name, () => {
       let dataDir = "";
       let run: ICliRun;
-      let status: ICliRun;
 
       before(async function () {
         this.timeout(120000);
@@ -392,9 +396,10 @@ describe("cliYesFlagEulaConsent", () => {
         if (c.acceptFirst) {
           const accept = await runCliWithDataDir(["eula", "--accept"], dataDir);
           assert.equal(accept.exitCode, 0, "eula --accept failed." + outputOf(accept));
+        } else if (!c.expectAccepted) {
+          await saveEulaNotAccepted(dataDir);
         }
         run = await runCliWithDataDir(c.args(dataDir), dataDir, c.eulaEnvironment);
-        status = await runCliWithDataDir(["eula", "--status", "--json"], dataDir);
       });
 
       after(() => {
@@ -432,9 +437,8 @@ describe("cliYesFlagEulaConsent", () => {
         }
       });
 
-      it(`leaves the EULA ${c.expectAccepted ? "accepted" : "not accepted"}`, () => {
-        assert.equal(status.exitCode, 0, outputOf(status));
-        assert.deepEqual(JSON.parse(status.stdout.join("\n")), eulaStatus(c.expectAccepted), outputOf(status));
+      it(`leaves the EULA ${c.expectAccepted ? "accepted" : "not accepted"}`, async () => {
+        assert.equal(await savedEulaAcceptance(dataDir), c.expectAccepted, outputOf(run));
       });
     });
   }

@@ -1,0 +1,22 @@
+{
+  "format_version": "1.20.0",
+  "minecraft:item": {
+    "description": {
+      "identifier": "race:lap_reset",
+      "menu_category": { "category": "equipment" }
+    },
+    "components": {
+      "minecraft:display_name": { "value": "Lap Reset Wand" },
+      "minecraft:max_stack_size": 1,
+      "minecraft:foil": true,
+      "minecraft:on_use": {
+        "on_use": { "event": "race:reset_laps", "target": "self" }
+      }
+    },
+    "events": {
+      "race:reset_laps": {
+        "run_command": { "command": ["scoreboard players set @s laps 0"], "target": "holder" }
+      }
+    }
+  }
+}

@@ -972,37 +972,37 @@ export default class ProjectExporter {
   ): Promise<Blob | Uint8Array | undefined> {
     const operId = await creatorTools.notifyOperationStarted("Exporting '" + project.name + "' as MCPack");
 
-    const zipStorage = new ZipStorage();
+    // End this operation on every path, or the status area keeps showing it as active.
+    // Failures end it without a message: callers report them.
+    let completionMessage: string | undefined;
+    try {
+      const zipStorage = new ZipStorage();
 
-    const projectBuild = await ProjectExporter.prepareProject(project);
+      const projectBuild = await ProjectExporter.prepareProject(project);
 
-    if (!projectBuild) {
-      return undefined;
-    }
+      if (!projectBuild) {
+        return undefined;
+      }
 
-    await ProjectExporter.deployProjectPacks(
-      project,
-      projectBuild,
-      zipStorage.rootFolder,
-      undefined,
-      FolderDeploy.noFolders
-    );
-
-    await zipStorage.rootFolder.saveAll();
-
-    if (returnAsBlob) {
-      const zipBinary = await zipStorage.generateBlobAsync();
-
-      await creatorTools.notifyOperationEnded(
-        operId,
-        "Export MCPack of '" + project.name + "' created; downloading..."
+      await ProjectExporter.deployProjectPacks(
+        project,
+        projectBuild,
+        zipStorage.rootFolder,
+        undefined,
+        FolderDeploy.noFolders
       );
 
-      return zipBinary;
-    } else {
-      const zipBytes = await zipStorage.generateUint8ArrayAsync();
+      await zipStorage.rootFolder.saveAll();
 
-      return zipBytes;
+      if (returnAsBlob) {
+        const zipBinary = await zipStorage.generateBlobAsync();
+        completionMessage = "Export MCPack of '" + project.name + "' created; downloading...";
+        return zipBinary;
+      }
+
+      return await zipStorage.generateUint8ArrayAsync();
+    } finally {
+      await creatorTools.notifyOperationEnded(operId, completionMessage);
     }
   }
 

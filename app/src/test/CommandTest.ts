@@ -14,203 +14,18 @@
 import { expect, assert } from "chai";
 import { Command } from "commander";
 import { ICommand } from "../cli/core/ICommand";
-import {
-  ICommandContext,
-  ILogger,
-  IWorkerPool,
-  IWorkerTask,
-  IWorkerResult,
-  ErrorCodes,
-} from "../cli/core/ICommandContext";
+import { IWorkerPool, IWorkerTask, IWorkerResult, ErrorCodes } from "../cli/core/ICommandContext";
 import { CommandRegistry } from "../cli/core/CommandRegistry";
 import { createCliProgram } from "../cli/core/CliProgram";
 import { getAllCommands } from "../cli/commands/index";
-import { TaskType, OutputType } from "../cli/ClUtils";
+import { DEPLOY_TARGETS } from "../cli/commands/project/DeployCommand";
+import { TaskType } from "../cli/ClUtils";
 import { CommandContextFactory } from "../cli/core/CommandContextFactory";
 import Project from "../app/Project";
 import CreatorTools from "../app/CreatorTools";
-import LocalEnvironment from "../local/LocalEnvironment";
 import { InfoItemType } from "../info/IInfoItemData";
 import IProjectMetaState from "../info/IProjectMetaState";
-
-// ============================================================================
-// MOCK IMPLEMENTATIONS
-// ============================================================================
-
-/**
- * Mock logger that captures all log messages for verification.
- */
-class MockLogger implements ILogger {
-  messages: { level: string; message: string }[] = [];
-
-  info(message: string): void {
-    this.messages.push({ level: "info", message });
-  }
-
-  warn(message: string): void {
-    this.messages.push({ level: "warn", message });
-  }
-
-  error(message: string): void {
-    this.messages.push({ level: "error", message });
-  }
-
-  verbose(message: string): void {
-    this.messages.push({ level: "verbose", message });
-  }
-
-  debug(message: string): void {
-    this.messages.push({ level: "debug", message });
-  }
-
-  success(message: string): void {
-    this.messages.push({ level: "success", message });
-  }
-
-  data(message: string): void {
-    this.messages.push({ level: "data", message });
-  }
-
-  progress(_current: number, _total: number, _message?: string): void {
-    // No-op for tests
-  }
-
-  clear(): void {
-    this.messages = [];
-  }
-
-  hasMessage(level: string, contains: string): boolean {
-    return this.messages.some((m) => m.level === level && m.message.includes(contains));
-  }
-}
-
-/**
- * Mock worker pool that executes tasks synchronously.
- */
-class MockWorkerPool implements IWorkerPool {
-  readonly concurrency: number = 1;
-
-  async executeBatch<TArgs, TResult>(
-    tasks: IWorkerTask<TArgs, TResult>[],
-    onProgress?: (completed: number, total: number) => void
-  ): Promise<IWorkerResult<TResult>[]> {
-    const results: IWorkerResult<TResult>[] = [];
-    for (let i = 0; i < tasks.length; i++) {
-      results.push(await this.execute(tasks[i]));
-      if (onProgress) {
-        onProgress(i + 1, tasks.length);
-      }
-    }
-    return results;
-  }
-
-  async execute<TArgs, TResult>(_task: IWorkerTask<TArgs, TResult>): Promise<IWorkerResult<TResult>> {
-    // Return a mock success result
-    return {
-      success: true,
-      result: undefined as unknown as TResult,
-    };
-  }
-
-  async shutdown(): Promise<void> {
-    // No-op
-  }
-}
-
-/**
- * Create a minimal mock context for testing commands.
- * Commands can be tested with various context configurations.
- */
-function createMockContext(overrides: Partial<ICommandContext> = {}): ICommandContext {
-  const mockLogger = new MockLogger();
-  const mockWorkerPool = new MockWorkerPool();
-
-  let _exitCode = 0;
-
-  const baseContext: ICommandContext = {
-    // Core Infrastructure
-    creatorTools: undefined as unknown as CreatorTools,
-    localEnv: undefined as unknown as LocalEnvironment,
-    workerPool: mockWorkerPool,
-    log: mockLogger,
-
-    // Projects
-    projects: [],
-    projectCount: 0,
-    isSingleProject: false,
-
-    // Input/Output
-    inputFolder: "/mock/input",
-    inputFolderSpecified: false,
-    inputFolderAutoDiscovered: false,
-    outputFolder: "/mock/output",
-    inputStorage: undefined as any,
-    outputStorage: undefined as any,
-    inputWorkFolder: undefined as any,
-    outputWorkFolder: undefined as any,
-
-    // Global Options
-    threads: 1,
-    force: false,
-    isolated: true,
-    debug: false,
-    verbose: false,
-    quiet: false,
-    json: false,
-    yes: false,
-    dryRun: false,
-    outputType: OutputType.normal,
-    taskType: TaskType.noCommand,
-
-    // Command Arguments
-    subCommand: undefined,
-    propertyValue: undefined,
-    searchTerm: undefined,
-    mode: undefined,
-    type: undefined,
-    newName: undefined,
-    projectStartsWith: undefined,
-    commandOptions: {},
-
-    // Grouped Options
-    server: {
-      port: 6126,
-      runOnce: false,
-    },
-    world: {
-      betaApis: false,
-      editor: false,
-      ensureWorld: false,
-      testWorld: false,
-      launch: false,
-    },
-    validation: {
-      suite: undefined,
-      exclusionList: undefined,
-      outputMci: false,
-      aggregateReports: false,
-      warnOnly: false,
-    },
-
-    // Exit State
-    exitCode: 0,
-    setExitCode(code: number): void {
-      if (code > _exitCode) {
-        _exitCode = code;
-      }
-      (this as any).exitCode = _exitCode;
-    },
-
-    // Utility Methods
-    async forEachProject(fn: (project: Project, index: number) => Promise<void>, _label?: string): Promise<void> {
-      for (let i = 0; i < this.projects.length; i++) {
-        await fn(this.projects[i], i);
-      }
-    },
-  };
-
-  return { ...baseContext, ...overrides };
-}
+import { MockLogger, createMockContext } from "./stubs/cli/MockCommandContext";
 
 // ============================================================================
 // TEST SUITES
@@ -651,8 +466,8 @@ describe("EditInPlace Commands", () => {
     expect(cmd?.metadata.isEditInPlace).to.be.true;
   });
 
-  it("exportaddon command should NOT be edit-in-place", () => {
-    const cmd = commands.find((c) => c.metadata.name === "exportaddon");
+  it("export addon command should NOT be edit-in-place", () => {
+    const cmd = commands.find((c) => c.metadata.name === "export addon");
     expect(cmd?.metadata.isEditInPlace).to.be.false;
   });
 });
@@ -794,25 +609,6 @@ describe("FixCommand Execution", () => {
   });
 });
 
-describe("SetCommand Execution", () => {
-  it("should return disabled error", async () => {
-    const mockLogger = new MockLogger();
-    const context = createMockContext({
-      log: mockLogger,
-      subCommand: "name",
-      propertyValue: "value",
-    });
-    const commands = getAllCommands();
-    const setCmd = commands.find((c) => c.metadata.name === "set");
-    expect(setCmd).to.exist;
-    if (setCmd) {
-      await setCmd.execute(context);
-      expect(mockLogger.hasMessage("error", "temporarily disabled")).to.be.true;
-      expect(context.exitCode).to.be.greaterThan(0);
-    }
-  });
-});
-
 describe("DeployCommand Execution", () => {
   it("should error when no mode is specified", async () => {
     const mockLogger = new MockLogger();
@@ -853,7 +649,7 @@ describe("DeployCommand Execution", () => {
     const ct = { local: undefined } as unknown as CreatorTools;
     const context = createMockContext({
       log: mockLogger,
-      mode: "mcuwp",
+      mode: "retail",
       projects: [{ name: "test" } as Project],
       projectCount: 1,
       creatorTools: ct,
@@ -889,23 +685,75 @@ describe("DeployCommand Execution", () => {
     }
   });
 
-  it("should error when custom path does not exist", async () => {
+  // mcuwp and mcpreview were legacy names for retail and preview. They're unknown targets now, like any other name.
+  // Any other <mode> must name an existing folder, so a missing path, an existing file (this test), and a name too
+  // long for the filesystem to check are rejected.
+  for (const [label, mode] of [
+    ["mcuwp", "mcuwp"],
+    ["mcpreview", "mcpreview"],
+    ["a missing path", "/nonexistent/path/that/does/not/exist"],
+    ["an existing file", __filename],
+    ["an overlong name", "x".repeat(300)],
+  ]) {
+    it(`rejects ${label}, which is neither a target nor an existing folder, and lists the targets`, async () => {
+      const mockLogger = new MockLogger();
+      const ct = {
+        local: { minecraftPath: "/mock/mc", minecraftPreviewPath: "/mock/mc-preview" },
+      } as unknown as CreatorTools;
+      const context = createMockContext({
+        log: mockLogger,
+        mode,
+        projects: [{ name: "test", inferProjectItemsFromFiles: async () => {} } as unknown as Project],
+        projectCount: 1,
+        creatorTools: ct,
+      });
+      const deployCmd = getAllCommands().find((c) => c.metadata.name === "deploy");
+      expect(deployCmd).to.exist;
+
+      await deployCmd!.execute(context);
+
+      expect(mockLogger.hasMessage("error", `'${mode}' is not a recognized deploy target`)).to.be.true;
+      expect(
+        mockLogger.hasMessage(
+          "error",
+          `Valid targets: ${DEPLOY_TARGETS.join(", ")}, or the path of an existing folder.`
+        )
+      ).to.be.true;
+      expect(mockLogger.messages.filter((m) => m.level !== "error")).to.deep.equal([]);
+      expect(context.exitCode).to.equal(ErrorCodes.INIT_ERROR);
+    });
+  }
+
+  it("escapes control characters, including newline and tab, in the <mode> it reports", async () => {
     const mockLogger = new MockLogger();
     const ct = { local: { minecraftPath: "/mock/mc" } } as unknown as CreatorTools;
     const context = createMockContext({
       log: mockLogger,
-      mode: "/nonexistent/path/that/does/not/exist",
+      mode: "mc\u001b[31m\nuw\tp",
       projects: [{ name: "test", inferProjectItemsFromFiles: async () => {} } as unknown as Project],
       projectCount: 1,
       creatorTools: ct,
     });
-    const commands = getAllCommands();
-    const deployCmd = commands.find((c) => c.metadata.name === "deploy");
+    const deployCmd = getAllCommands().find((c) => c.metadata.name === "deploy");
     expect(deployCmd).to.exist;
-    if (deployCmd) {
-      await deployCmd.execute(context);
-      expect(mockLogger.hasMessage("error", "not a recognized deploy target")).to.be.true;
-      expect(context.exitCode).to.be.greaterThan(0);
+
+    await deployCmd!.execute(context);
+
+    const errors = mockLogger.messages.filter((m) => m.level === "error").map((m) => m.message);
+    expect(errors).to.have.length(2);
+    for (const error of errors) {
+      expect(error).to.include("'mc\\u001b[31m\\u000auw\\u0009p'");
+      for (const raw of ["\u001b", "\n", "\t"]) expect(error).not.to.include(raw);
+    }
+  });
+
+  it("describes every deploy target in the <mode> argument", () => {
+    const deployCmd = getAllCommands().find((c) => c.metadata.name === "deploy");
+    const description = deployCmd?.metadata.arguments?.find((argument) => argument.name === "mode")?.description;
+    expect(description).to.be.a("string");
+
+    for (const target of DEPLOY_TARGETS) {
+      expect(description).to.include(`'${target}'`);
     }
   });
 });
@@ -919,7 +767,7 @@ describe("ExportAddonCommand Execution", () => {
       projectCount: 0,
     });
     const commands = getAllCommands();
-    const exportCmd = commands.find((c) => c.metadata.name === "exportaddon");
+    const exportCmd = commands.find((c) => c.metadata.name === "export addon");
     expect(exportCmd).to.exist;
     if (exportCmd) {
       await exportCmd.execute(context);
@@ -1212,7 +1060,7 @@ describe("ExportAddonCommand Error Handling", () => {
       projectCount: 0,
     });
     const commands = getAllCommands();
-    const exportCmd = commands.find((c) => c.metadata.name === "exportaddon");
+    const exportCmd = commands.find((c) => c.metadata.name === "export addon");
     expect(exportCmd).to.exist;
     if (exportCmd) {
       await exportCmd.execute(context);
@@ -1233,7 +1081,7 @@ describe("ExportAddonCommand Error Handling", () => {
       dryRun: true,
     });
     const commands = getAllCommands();
-    const exportCmd = commands.find((c) => c.metadata.name === "exportaddon");
+    const exportCmd = commands.find((c) => c.metadata.name === "export addon");
     expect(exportCmd).to.exist;
     if (exportCmd) {
       await exportCmd.execute(context);
@@ -1241,6 +1089,32 @@ describe("ExportAddonCommand Error Handling", () => {
       expect(context.exitCode).to.equal(0);
     }
   });
+});
+
+// ============================================================================
+// EXPORT JSON RECORDS
+// ============================================================================
+
+describe("Export JSON records", () => {
+  // Each export command builds every record from one constant, so one outcome per command covers them all.
+  for (const command of ["export addon", "export world"]) {
+    it(`${command} reports schema 2.0.0 with its full command name`, async () => {
+      const mockLogger = new MockLogger();
+      const project = {
+        name: "demo",
+        inferProjectItemsFromFiles: async () => {
+          throw new Error("Can't read the project");
+        },
+      } as unknown as Project;
+
+      await getAllCommands()
+        .find(({ metadata }) => metadata.name === command)!
+        .execute(createMockContext({ log: mockLogger, projects: [project], projectCount: 1, json: true }));
+
+      const records = mockLogger.messages.filter((m) => m.level === "data").map((m) => JSON.parse(m.message));
+      expect(records.map((record) => [record.schemaVersion, record.command])).to.deep.equal([["2.0.0", command]]);
+    });
+  }
 });
 
 // ============================================================================
@@ -1283,35 +1157,6 @@ describe("VersionCommand JSON Completeness", () => {
       }
     }
   });
-});
-
-// ============================================================================
-// SET COMMAND ALL PROPERTIES
-// ============================================================================
-
-describe("SetCommand All Properties", () => {
-  const validProperties = ["name", "title", "description", "bpscriptentrypoint", "bpuuid", "rpuuid"];
-
-  for (const prop of validProperties) {
-    it(`should accept '${prop}' as a valid property name`, async () => {
-      const mockLogger = new MockLogger();
-      const context = createMockContext({
-        log: mockLogger,
-        subCommand: prop,
-        propertyValue: "test-value-for-" + prop,
-        projects: [],
-        projectCount: 0,
-      });
-      const commands = getAllCommands();
-      const setCmd = commands.find((c) => c.metadata.name === "set");
-      expect(setCmd).to.exist;
-      if (setCmd) {
-        await setCmd.execute(context);
-        expect(mockLogger.hasMessage("error", "temporarily disabled"), `Property '${prop}' should be disabled`).to.be
-          .true;
-      }
-    });
-  }
 });
 
 // ============================================================================
@@ -1358,26 +1203,6 @@ describe("Logger MockLogger", () => {
 // ============================================================================
 
 describe("Dry Run Mode Commands", () => {
-  it("set command should fail while disabled, even in dry run", async () => {
-    const mockLogger = new MockLogger();
-    const context = createMockContext({
-      log: mockLogger,
-      subCommand: "name",
-      propertyValue: "new-name",
-      dryRun: true,
-      projects: [],
-      projectCount: 0,
-    });
-    const commands = getAllCommands();
-    const setCmd = commands.find((c) => c.metadata.name === "set");
-    expect(setCmd).to.exist;
-    if (setCmd) {
-      await setCmd.execute(context);
-      expect(context.exitCode).to.be.greaterThan(0);
-      expect(mockLogger.hasMessage("error", "temporarily disabled")).to.be.true;
-    }
-  });
-
   it("deploy command should error before dry-run check when no mode", async () => {
     const mockLogger = new MockLogger();
     const context = createMockContext({
@@ -1402,7 +1227,7 @@ describe("Dry Run Mode Commands", () => {
 describe("Command Metadata Consistency", () => {
   it("all write commands should have isWriteCommand=true", () => {
     const commands = getAllCommands();
-    const writeCommands = ["create", "add", "fix", "set", "deploy", "exportaddon", "exportworld"];
+    const writeCommands = ["create", "add", "fix", "deploy", "export addon", "export world"];
 
     for (const cmdName of writeCommands) {
       const cmd = commands.find((c) => c.metadata.name === cmdName);

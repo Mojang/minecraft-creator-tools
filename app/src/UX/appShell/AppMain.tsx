@@ -1,4 +1,5 @@
 import { Component } from "react";
+import { FormattedMessage } from "react-intl";
 import ProjectEditor, { ProjectStatusAreaMode } from "../project/ProjectEditor";
 import ExporterTool from "../io/ExporterTool";
 import Home from "../home/Home";
@@ -41,6 +42,13 @@ import telemetryService from "../../analytics/Telemetry";
 import { TelemetryEvents, TelemetryProperties, TelemetrySeverity } from "../../analytics/TelemetryConstants";
 import ErrorService from "../../core/ErrorService";
 import ImportFiles from "../io/ImportFiles";
+import {
+  copyPickedFiles,
+  IPickedFileContent,
+  PickedFileReadError,
+  readPickedFiles,
+  toInMemoryFile,
+} from "../io/PickedFiles";
 import { ensureCreatorToolsReady } from "./CreatorToolsReady";
 import { getModeFromString, AppMode } from "./AppMode";
 import { AppRouter } from "../../routing/AppRouter";
@@ -1089,6 +1097,13 @@ export default class AppMain extends Component<AppProps, AppState> {
     }
   }
 
+  componentDidUpdate() {
+    // The import dialog's files are copies held in memory; let them go once it closes.
+    if (this.state.mode !== AppMode.importFiles && this.state.submittedFiles) {
+      this.setState({ submittedFiles: undefined });
+    }
+  }
+
   componentWillUnmount() {
     if (typeof window !== "undefined") {
       window.removeEventListener("hashchange", this._handleHashChange, false);
@@ -1145,53 +1160,68 @@ export default class AppMain extends Component<AppProps, AppState> {
   }
 
   private async _considerSubmittedFiles(path: string, files: File[]) {
-    let shouldIndividuallyIntegrateFiles = false;
-
-    for (const file of files) {
-      if (!StorageUtilities.isContainerFile(file.name)) {
-        shouldIndividuallyIntegrateFiles = true;
-      }
-    }
-
-    if (shouldIndividuallyIntegrateFiles) {
-      this.setState((prevState) => ({
-        ...prevState,
-        mode: AppMode.importFiles,
-        submittedFiles: files,
-      }));
-
-      return;
-    }
-
-    let fileName = "File";
-
     if (files.length < 1) {
       return;
     }
 
-    if (files[0].name) {
-      fileName = files[0].name;
+    const shouldIndividuallyIntegrateFiles = files.some((file) => !StorageUtilities.isContainerFile(file.name));
+    const fileName = files[0].name ? StorageUtilities.getBaseFromName(files[0].name) : "File";
 
-      fileName = StorageUtilities.getBaseFromName(fileName);
+    if (this.state && this._isMountedInternal) {
+      this._doLog("Loading " + fileName + "...");
     }
 
-    this._handleNewProject(
-      {
-        name: fileName,
-      },
-      NewProjectTemplateType.empty,
-      path,
-      files,
-      undefined,
-      undefined
-    );
+    // Callers don't await this, so failures are reported here rather than rejected.
+    let picked: IPickedFileContent[];
+
+    try {
+      if (shouldIndividuallyIntegrateFiles) {
+        // The import dialog reads these after the user reviews it, so give it copies in memory.
+        const copies = await copyPickedFiles(files);
+
+        this.setState((prevState) => ({
+          ...prevState,
+          mode: AppMode.importFiles,
+          submittedFiles: copies,
+        }));
+
+        return;
+      }
+
+      picked = await readPickedFiles(files);
+    } catch (e) {
+      const readError = e instanceof PickedFileReadError ? e.readError : e;
+      const failedFileName = e instanceof PickedFileReadError ? e.fileName : undefined;
+
+      Log.error("Failed to read submitted files: " + (e instanceof Error ? e.message : String(e)));
+      this.setHomeWithError(this._describeImportFileError(readError, failedFileName));
+      return;
+    }
+
+    try {
+      await this._handleNewProject(
+        {
+          name: fileName,
+        },
+        NewProjectTemplateType.empty,
+        path,
+        picked,
+        undefined,
+        undefined
+      );
+    } catch (e) {
+      Log.error("Failed to create project from submitted files: " + (e instanceof Error ? e.message : String(e)));
+      this.setHomeWithError(
+        this._describeImportFileError(e, files.length === 1 ? files[0].name : undefined, { fileWasRead: true })
+      );
+    }
   }
 
   private async _handleNewProject(
     newProjectSeed: IProjectSeed,
     newProjectType: NewProjectTemplateType,
     additionalFilePath?: string,
-    additionalFiles?: File[],
+    additionalFiles?: IPickedFileContent[],
     editorStartMode?: ProjectEditorMode,
     startInReadOnly?: boolean
   ) {
@@ -1242,11 +1272,14 @@ export default class AppMain extends Component<AppProps, AppState> {
     }
 
     if (additionalFiles && additionalFilePath) {
-      for (const additionalFile of additionalFiles) {
-        if (StorageUtilities.isContainerFile(additionalFile.name)) {
+      // Take each file off the list once it's added, so its bytes can be freed before the project saves.
+      let additionalFile: IPickedFileContent | undefined;
+
+      while ((additionalFile = additionalFiles.shift()) !== undefined) {
+        if (StorageUtilities.isContainerFile(additionalFile.file.name)) {
           // For container files (zip, mcworld, mcaddon, etc.), extract contents to project root
           // Track container file opened
-          const fileExtension = additionalFile.name.split(".").pop()?.toLowerCase() || "unknown";
+          const fileExtension = additionalFile.file.name.split(".").pop()?.toLowerCase() || "unknown";
           telemetryService.trackEvent({
             name: TelemetryEvents.PROJECT_IMPORTED,
             properties: {
@@ -1255,12 +1288,16 @@ export default class AppMain extends Component<AppProps, AppState> {
               [TelemetryProperties.ACTION_SOURCE]: "newProjectWithFiles",
             },
           });
-          await ProjectEditorUtilities.extractZipContentsToProject(newProject, additionalFile);
+          await ProjectEditorUtilities.extractZipContentsToProject(
+            newProject,
+            additionalFile.file,
+            additionalFile.content
+          );
         } else {
           await ProjectEditorUtilities.integrateBrowserFileDefaultAction(
             newProject,
             additionalFilePath,
-            additionalFile
+            toInMemoryFile(additionalFile)
           );
         }
       }
@@ -1422,15 +1459,19 @@ export default class AppMain extends Component<AppProps, AppState> {
    * operation that depends on state cached in an interface object was made but
    * the state had changed since it was read from disk." We translate it into
    * actionable guidance instead of letting it escape as an unhandled rejection.
+   *
+   * Pass `fileWasRead` once the file's bytes are in memory: a later failure, such as
+   * a save error that also mentions "read from disk", isn't the picked file's fault.
    */
-  private _describeImportFileError(e: unknown, fileName?: string): string {
+  private _describeImportFileError(e: unknown, fileName?: string, options?: { fileWasRead?: boolean }): string {
     const named = fileName ? "'" + fileName + "'" : "the selected file";
     const raw = e instanceof Error ? e.message : typeof e === "string" ? e : "";
     const name = typeof (e as any)?.name === "string" ? (e as any).name : "";
 
     const isStaleOrUnreadableFile =
-      /read from disk|cached in an interface object|could not be read/i.test(raw) ||
-      /NotReadableError|NotFoundError|InvalidStateError/.test(name);
+      !options?.fileWasRead &&
+      (/read from disk|cached in an interface object|could not be read/i.test(raw) ||
+        /NotReadableError|NotFoundError|InvalidStateError/.test(name));
 
     if (isStaleOrUnreadableFile) {
       return (
@@ -1456,9 +1497,9 @@ export default class AppMain extends Component<AppProps, AppState> {
 
     this._doLog("Creating new project '" + finalProjectName + "' from imported files...");
 
-    // The File objects here are read via arrayBuffer()/text() inside the
-    // integrate/extract helpers, and those reads can reject for a stale or
-    // unreadable picked File. This handler is invoked fire-and-forget from
+    // The File objects here are in-memory copies made when the files were submitted
+    // (_considerSubmittedFiles), so reading them can't fail; creating or saving the
+    // project still can. This handler is invoked fire-and-forget from
     // ImportFiles._handleCreate (the prop is typed `=> void`), so an unguarded
     // rejection would escape as an unhandledrejection and the import would fail
     // silently. Catch it, log it, and tell the user what happened.
@@ -1475,7 +1516,10 @@ export default class AppMain extends Component<AppProps, AppState> {
         ProjectScriptLanguage.typeScript
       );
 
-      for (const fileInfo of files) {
+      // Take each file off the list once it's added, so its in-memory copy can be freed.
+      let fileInfo: (typeof files)[number] | undefined;
+
+      while ((fileInfo = files.shift()) !== undefined) {
         currentFileName = fileInfo.file?.name;
 
         if (fileInfo.vanillaOverridePath) {
@@ -1520,7 +1564,7 @@ export default class AppMain extends Component<AppProps, AppState> {
       }
     } catch (e) {
       Log.error("Failed to create project from imported files: " + (e instanceof Error ? e.message : String(e)));
-      this.setHomeWithError(this._describeImportFileError(e, currentFileName));
+      this.setHomeWithError(this._describeImportFileError(e, currentFileName, { fileWasRead: true }));
     }
   }
 
@@ -1532,14 +1576,17 @@ export default class AppMain extends Component<AppProps, AppState> {
 
     this._doLog("Updating project '" + project.name + "' with imported files...");
 
-    // See _handleNewProjectFromImportFiles: file.arrayBuffer() can reject for a
-    // stale/unreadable picked File, and this handler is also invoked
-    // fire-and-forget from ImportFiles._handleCreate. Guard so it can't become
-    // an unhandledrejection and so the user gets a clear message on failure.
+    // See _handleNewProjectFromImportFiles: the files are in-memory copies, but
+    // updating or saving the project can still fail, and this handler is also
+    // invoked fire-and-forget from ImportFiles._handleCreate. Guard so it can't
+    // become an unhandledrejection and so the user gets a clear message on failure.
     let currentFileName: string | undefined;
 
     try {
-      for (const fileInfo of files) {
+      // Take each file off the list once it's used, so its in-memory copy can be freed.
+      let fileInfo: (typeof files)[number] | undefined;
+
+      while ((fileInfo = files.shift()) !== undefined) {
         currentFileName = fileInfo.file?.name ?? fileInfo.name;
 
         // Find matching item in project
@@ -1569,7 +1616,7 @@ export default class AppMain extends Component<AppProps, AppState> {
       }
     } catch (e) {
       Log.error("Failed to update project from imported files: " + (e instanceof Error ? e.message : String(e)));
-      this.setHomeWithError(this._describeImportFileError(e, currentFileName));
+      this.setHomeWithError(this._describeImportFileError(e, currentFileName, { fileWasRead: true }));
     }
   }
 
@@ -2313,7 +2360,7 @@ export default class AppMain extends Component<AppProps, AppState> {
   private renderSkipLink() {
     return (
       <a key="app-skipLink" className="app-skipLink" href="#main-content">
-        Skip to main content
+        <FormattedMessage id="app.skip_to_main_content" />
       </a>
     );
   }

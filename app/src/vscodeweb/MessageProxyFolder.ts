@@ -221,42 +221,51 @@ export default class MessageProxyFolder extends FolderBase implements IFolder {
       throw new Error();
     }
 
-    const results = (await MessageProxy.sendAsync(
+    // StorageProxy.readDir replies with { names, loadFailed } when the backing listing is incomplete.
+    const response = (await MessageProxy.sendAsync(
       MessageProxyCommands.fsReaddir,
       this.storage.channelId,
       this.fullPath
-    )) as string[];
+    )) as string[] | { names: string[]; loadFailed?: boolean } | undefined;
+    const results = Array.isArray(response) ? response : (response?.names ?? []);
+
+    // An incomplete or missing listing, or an entry that can't be stat'ed, may be missing content.
+    let listingFailed = !Array.isArray(response) && response?.loadFailed !== false;
 
     for (const fileName of results) {
-      if (StorageUtilities.isUsableFile(fileName)) {
-        let filePath = this.fullPath;
+      let filePath = this.fullPath;
 
-        if (!filePath.endsWith(MessageProxyStorage.messageFolderDelimiter)) {
-          filePath += MessageProxyStorage.messageFolderDelimiter;
-        }
+      if (!filePath.endsWith(MessageProxyStorage.messageFolderDelimiter)) {
+        filePath += MessageProxyStorage.messageFolderDelimiter;
+      }
 
-        filePath += fileName;
+      filePath += fileName;
 
-        const stat = await MessageProxy.sendAsync(MessageProxyCommands.fsStat, this.storage.channelId, filePath);
+      // Classify the entry before filtering: the file-extension allowlist would drop folders whose
+      // names contain a dot, such as functions/legacy.v1/.
+      const stat = await MessageProxy.sendAsync(MessageProxyCommands.fsStat, this.storage.channelId, filePath);
 
-        // Handle case where stat is undefined (file/folder doesn't exist or message not processed)
-        if (!stat) {
-          Log.debug(`MessageProxyFolder.load: stat returned undefined for ${filePath}`);
-          continue;
-        }
+      // Handle case where stat is undefined (file/folder doesn't exist or message not processed)
+      if (!stat) {
+        Log.debug(`MessageProxyFolder.load: stat returned undefined for ${filePath}`);
+        listingFailed = true;
+        continue;
+      }
 
-        if (stat.isDirectory) {
+      if (stat.isDirectory) {
+        if (!StorageUtilities.isIgnorableChildFolder(this, fileName)) {
           this.ensureFolder(fileName);
-        } else if (stat.isFile && StorageUtilities.isUsableFile(filePath)) {
-          const file = this.ensureFile(fileName);
+        }
+      } else if (stat.isFile && StorageUtilities.isUsableFile(filePath)) {
+        const file = this.ensureFile(fileName);
 
-          if (stat.mtime) {
-            file.modifiedAtLoad = new Date(stat.mtime);
-          }
+        if (stat.mtime) {
+          file.modifiedAtLoad = new Date(stat.mtime);
         }
       }
     }
 
+    this.loadFailed = listingFailed;
     this.updateLastLoadedOrSaved();
 
     return this.lastLoadedOrSaved as Date;
