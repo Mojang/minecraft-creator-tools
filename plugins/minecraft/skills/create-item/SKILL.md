@@ -1,6 +1,6 @@
 ---
 name: create-item
-description: Create a new item for a Minecraft Bedrock Edition add-on from a plain description, or change an existing one, such as a weapon, tool, food, armor piece, throwable, or collectible, including its icon and crafting recipe. Use this whenever someone wants a new item or wants to change one of their items, for example "add a magic hammer", "make a food that restores lots of hunger", "create ruby armor", "add a crafting recipe for my sword", or "make my sword do more damage". For mobs use create-mob, for placeable blocks use create-block, and for custom icon art use design-model. Not for Minecraft Java Edition mods.
+description: Create a new item for a Minecraft Bedrock Edition add-on from a plain description, or change one of the add-on's own items (for an icon-only change use design-model), such as a weapon, tool, food, armor piece, throwable, or collectible, including its icon and crafting recipe (for vanilla recipes and items, use override-vanilla). Use this whenever someone wants a new item or wants to change one of their items, for example "add a magic hammer", "make a food that restores lots of hunger", "create ruby armor", "add a crafting recipe for my sword", or "make my sword do more damage". For mobs use create-mob, for placeable blocks use create-block, and for custom icon art use design-model. Not for Minecraft Java Edition mods (Forge, Fabric).
 ---
 
 # Create or change an item
@@ -11,98 +11,121 @@ An item needs a behavior pack definition, an icon texture registered in `item_te
 
 Work out, or choose sensible defaults for:
 
-- Name and a short lowercase ID (`magic_hammer`).
+- Name and a short lowercase ID (`quartz_shovel`).
 - What it is: weapon, tool (and which blocks it mines), food, armor (which slot), throwable, bow, or a plain material.
 - Numbers that matter to the user: damage, durability, mining tier, nutrition, stack size.
 - How players get it: a crafting recipe, a mob drop (see create-mob), or creative inventory only.
-- Icon look (colors, or pixel art if they describe it).
+- How the icon looks (step 6).
 
 Only ask when an answer would change the design a lot; otherwise pick defaults and say what you chose.
 
-If the item should _do_ something custom when used (right-click to teleport, heal nearby players, place a structure), that needs the Script API, which these skills don't cover yet. Create the item itself, and tell the user the custom behavior needs scripting.
+If the item should _do_ something custom when used, eaten, or when it hits or mines something, create the item first and route the behavior to add-script.
 
 ## 2. Pick the project folder and namespace
 
 - Existing project: reuse its namespace from existing `identifier` values.
 - New project: an empty folder and a short lowercase namespace (letters, digits, underscores). Never `minecraft`.
+- Packs go in `behavior_packs/<pack>/` and `resource_packs/<pack>/` inside the project folder; never put a `manifest.json` directly in the project folder. Write files with paths relative to the project folder, and never outside it.
 
 ## 3. Generate with `createMinecraftContent`
 
-Pass `outputPath` as the project folder itself. Put items in `itemTypes` and recipes in `recipes`:
+Pass `outputPath` as an absolute path:
+
+- **New project:** the project folder itself; don't add a subfolder. Use a folder that doesn't exist yet or is empty, and not one inside another project: the tool writes into a parent folder that has `behavior_packs/`, `resource_packs/`, or `package.json`. Check the `projectRoot` it returns.
+- **The project already has packs:** a new scratch folder that doesn't exist yet, such as `<project>/.mct/scratch/<id>-1` (choose another number if it exists), never the project folder. If `<project>/.mct` or `<project>/.mct/scratch` is a symbolic link, use a new folder outside the project instead. Generating into an existing project rewrites the `manifest.json` of the first behavior pack and the first resource pack it finds: it drops extra modules (such as a `script` module) and dependencies (such as `@minecraft/server`), and resets `header.name`, `format_version`, and `min_engine_version`. Then merge the new files as "Adding to an existing project" describes.
+
+The tool returns the `projectRoot` it used and the `filesWritten`; check them before you continue. Put items in `itemTypes` (each with an `icon`, step 6) and recipes in `recipes`:
 
 ```json
 {
   "schemaVersion": "1.0.0",
-  "namespace": "fungi",
+  "namespace": "tinker",
   "itemTypes": [
     {
-      "id": "magic_hammer",
-      "displayName": "Magic Hammer",
-      "traits": ["pickaxe"],
-      "tool": { "durability": 500 },
-      "weapon": { "damage": 7 },
-      "glint": true,
-      "color": "#8A5CFF"
+      "id": "quartz_shovel",
+      "displayName": "Quartz Shovel",
+      "traits": ["shovel"],
+      "tool": { "durability": 300 }
     },
     {
-      "id": "deluxe_stew",
-      "displayName": "Deluxe Stew",
+      "id": "honey_bun",
+      "displayName": "Honey Bun",
       "traits": ["food"],
-      "maxStackSize": 1,
-      "food": { "nutrition": 8, "saturation": 1.2 }
-    },
-    {
-      "id": "vine_bow",
-      "displayName": "Vine Bow",
-      "traits": ["bow"],
-      "projectile": { "projectile": "minecraft:arrow", "chargeable": true }
+      "food": { "nutrition": 5, "saturation": 0.6 }
     }
   ],
   "recipes": [
     {
-      "id": "magic_hammer",
+      "id": "quartz_shovel",
       "type": "shaped",
-      "pattern": ["III", " S ", " S "],
-      "key": { "I": "minecraft:iron_ingot", "S": "minecraft:stick" },
-      "result": "fungi:magic_hammer"
+      "pattern": ["Q", "S", "S"],
+      "key": { "Q": "minecraft:quartz", "S": "minecraft:stick" },
+      "result": "tinker:quartz_shovel"
     }
   ]
 }
 ```
 
-Pick traits by what the item does: `sword`, `pickaxe`, `axe`, `shovel`, `hoe`, `bow`, `crossbow`, `food`, `armor_helmet`, `armor_chestplate`, `armor_leggings`, `armor_boots`, `throwable`, `placeable`. Numbers go in their sub-objects (`weapon.damage`, `tool.durability`, `armor.defense`, `food.nutrition`), not at the top level. Bows, crossbows, and throwables only work with a `projectile` entry (`chargeable: true` for bows and crossbows).
+Pick traits by what the item does: `sword`, `pickaxe`, `axe`, `shovel`, `hoe`, `bow`, `crossbow`, `food`, `armor_helmet`, `armor_chestplate`, `armor_leggings`, `armor_boots`, `throwable`, `placeable`. Numbers go in their sub-objects (`weapon.damage`, `tool.durability`, `armor.defense`, `food.nutrition`), not at the top level. Throwables only work with a `projectile` entry, such as `"projectile": { "projectile": "minecraft:snowball" }`. Bows and crossbows need the fix in step 4 either way.
 
 ## 4. Check what was generated
 
-Open `behavior_packs/<pack>/items/<id>.json` and compare it with the request. Known gaps as of Creator Tools 0.17:
+Open `behavior_packs/<pack>/items/<id>.json` and compare it with the request. Known gaps as of Creator Tools 0.18:
 
-- **Unknown fields are silently dropped.** A top-level `"damage": 7` is ignored, and the trait default is used instead. Fix the component in the generated file directly; running the tool again won't update a file that already exists.
-- **Tool tiers aren't applied.** `tool.miningLevel` is accepted but ignored, and the generated `minecraft:digger` uses a low `speed`. Raise the speed to fit the tier the user expects (roughly: wood 2, stone 4, iron 6, diamond 8, netherite 9), and tag the item with its tool type and tier using `"minecraft:tags": { "tags": ["minecraft:is_pickaxe", "minecraft:iron_tier"] }`. Ask the user to confirm in game that blocks needing that tier (such as diamond ore for iron) drop their items.
-- **Food status effects don't work.** The generator writes `effects` inside `minecraft:food`, but current item formats don't support effects there, and it sets `saturation_modifier` to `"custom"` instead of a number. Remove `effects`, set `saturation_modifier` to a number (0.6 is typical), and tell the user that effects on eating need the Script API, which these skills don't cover yet.
-- **Bows and crossbows need `projectile`.** The trait alone doesn't make the item shoot. If an item was already generated without it, generate the same definition with `projectile` into an empty scratch folder and copy its `minecraft:shooter` and related components into the real item file.
-- **Armor is invisible when worn.** The item gets `minecraft:wearable`, but nothing draws it on the player. Add an attachable and an armor texture as described in `references/armor.md`. Validation doesn't catch this.
-- **Adding to an existing project rewrites both manifests.** The behavior pack's dependency on its resource pack gets a new UUID that points at nothing, and `header.name` is reset. Check `git diff` (or compare with a copy you made first) and restore the original manifest values. The debug-addon validation script reports a broken dependency as `[PACKDEP]`.
-- **A recipe that uses one of your own blocks** can show an `UNLINK` "item type not found" warning. That's fine; blocks can be crafting ingredients, and the debug-addon summary script files it under likely noise.
+- **Unknown fields are silently dropped.** A top-level `"damage": 9` is ignored, and the trait default is used instead. Fix the component in the generated file directly; running the tool again won't update a file that already exists.
+- **Weapons and tools get no type tag, and tool tiers aren't applied.** Add `"minecraft:tags": { "tags": ["minecraft:is_shovel"] }` (or `is_sword`, `is_axe`, `is_pickaxe`, `is_hoe`) so the game treats the item as one. Mining tools also need a tier tag (such as `minecraft:iron_tier`) and a `minecraft:digger` speed that fits it (roughly wood 2, stone 4, iron 6, diamond 8, netherite 9); `tool.miningLevel` is ignored. Ask the user to confirm in game that blocks needing that tier (such as diamond ore for iron) drop their items.
+- **Food status effects don't work in JSON.** The generator puts `effects` in `minecraft:food`, which current item formats don't support, and sets `saturation_modifier` to a string. Remove `effects`, set `saturation_modifier` to a number (0.6 is typical), and apply the effect with an `onConsume` custom component from the add-script skill; if you don't, tell the user the effect isn't in yet.
+- **Bows and crossbows don't shoot as generated.** The generator writes the deprecated `minecraft:use_duration`, and with `projectile` also a `minecraft:shooter` with a `projectiles` list and a `minecraft:chargeable` component, which current item formats don't use. In the item file, remove whichever of those it has and add the native components, using arrows as ammunition (any other ammunition item needs a `minecraft:projectile` component):
+
+  ```json
+  "minecraft:shooter": {
+    "ammunition": [{ "item": "minecraft:arrow", "use_offhand": true, "search_inventory": true, "use_in_creative": true }],
+    "max_draw_duration": 1.0,
+    "scale_power_by_draw_duration": true,
+    "charge_on_draw": false
+  },
+  "minecraft:use_modifiers": { "use_duration": 3600, "movement_modifier": 0.35 }
+  ```
+
+  For a crossbow, set `charge_on_draw` to `true`. Don't add `minecraft:use_animation` `bow` or `crossbow`; for custom items they show a broken arm animation. Validation can't tell whether it fires, so ask the user to try it in game.
+- **Armor is invisible when worn.** The item gets `minecraft:wearable`, but nothing draws it on the player. Add an attachable and armor textures as described in `references/armor.md`. Validation doesn't catch this.
+- **A recipe that uses one of your own blocks** can show an `UNLINK` "item type not found" warning on older Creator Tools versions. That's fine; blocks can be crafting ingredients, and the debug-addon summary script files it under likely noise.
 
 ## 5. Give it a readable name
 
-Creator Tools doesn't create localization, so the item shows a raw key in game. Run the debug-addon skill's names script with the display names the user asked for; it adds a `minecraft:display_name` component to each item that lacks one. `<debug-addon-skill-folder>` is the debug-addon skill's folder, next to this skill's folder; if it's missing, install the debug-addon skill too.
+Creator Tools doesn't create localization, so the item shows a raw key in game. In a new project, run the debug-addon skill's names script; it adds a `minecraft:display_name` component to each item that lacks one. `<debug-addon-skill-folder>` is the debug-addon skill's folder, next to this skill's folder; if it's missing, install the debug-addon skill too.
 
 ```bash
-node "<debug-addon-skill-folder>/scripts/add-missing-names.mjs" <project-folder> --name "fungi:magic_hammer=Magic Hammer"
+node "<debug-addon-skill-folder>/scripts/add-missing-names.mjs" "<project-folder>" --name "tinker:quartz_shovel=Quartz Shovel"
 ```
+
+In a project with other content, add `"minecraft:display_name": { "value": "Quartz Shovel" }` to the new item yourself instead; the script would also name existing content the user didn't ask about.
 
 ## 6. Icon
 
-The icon is a generated placeholder based on the traits and `color`. For a specific look, either pass `icon` with `pixelArt` in the definition, or use the design-model skill's pixel-art step to draw `resource_packs/<pack>/textures/items/<id>.png` (16x16). Keep the file path and the key in `item_texture.json` unchanged so the item keeps finding its icon.
+Without `icon`, the generator draws a generic shape for the item's traits, so similar items look alike. Draw a real 16x16 icon for every new item instead: give it `icon` with a transparent background and one pixel-art layer (`"scaleMode": "exact"`). It needs no image permission; `references/icons.md` has the format, drawing tips, and an example.
+
+To restyle an existing icon or replace a generated placeholder (running the tool again won't replace it), follow "Redrawing an icon" in `references/icons.md` or design-model step 5: create a 16x16 image at an **unused filename**, such as `resource_packs/<pack>/textures/items/<id>_custom_1.png`. The image tools never overwrite existing files.
+
+After the image succeeds, use your agent's normal JSON-editing tools to update only the matching `texture_data[atlasKey].textures` value in `resource_packs/<pack>/textures/item_texture.json` to `textures/items/<id>_custom_1` (no `.png`). **Keep the atlas key and preserve unrelated entries**, including any other fields or texture variants. If another item, block, or face uses the same key, add a new key for the new image instead and point only the requested one at it, keeping the old entry. Otherwise leave the item's `minecraft:icon` reference to that key unchanged, and **keep the old image**; don't delete it to reuse its filename. If JSON editing isn't available, report the exact atlas entry still needing the change rather than claiming the new icon is connected.
 
 ## 7. Validate
 
-Follow the debug-addon skill: run its validation script, add pack icons (new projects don't have them), and fix errors until none remain.
+Follow the debug-addon skill: run its validation script, fix technical errors until none remain, and report the remaining warnings (such as missing pack icons) without fixing them unless the user asks or is preparing a Marketplace submission.
 
 ## 8. Tell the user
 
-Summarize the items and recipes created, the numbers and defaults you picked, and how to get it in game: find it in the creative inventory, craft it, or use `/give @s <namespace>:<id>`. To look at it without Minecraft, they can run `npx -y @minecraft/creator-tools@latest view -i <project-folder>`.
+Summarize the items and recipes created, the numbers and defaults you picked, and how to get it in game: find it in the creative inventory, craft it, or use `/give @s <namespace>:<id>`. If an image tool refused because image writes aren't enabled, say which icon is still the old one and offer to enable them in the `prefs.json` the refusal named (usually `<project>/.mct/mcp/prefs.json`) by setting `"allowImageFileWritesInDescendentFolders": true`. Ask whether the user wants it, and change that file only if they say yes, keeping its other settings. To check how it looks without Minecraft, follow the preview-content skill and show them the image. To browse it in 3D themselves, they can run `npx -y @minecraft/creator-tools@latest view -i "<project-folder>"`.
+
+## Adding to an existing project
+
+After generating into a scratch folder (step 3):
+
+1. Pick the target packs: the behavior and resource pack that hold the user's related content, which aren't always the first ones. If the project has no resource pack, copy the scratch resource pack in as a new pack under `resource_packs/`, with its manifest, and add its `header.uuid` and `header.version` to the behavior pack's `dependencies`. If it has no behavior pack, copy the scratch behavior pack in the same way and point its resource-pack dependency at the existing resource pack's `header.uuid` and `header.version`. Don't write through a symbolic link: if a target folder is one, stop and tell the user.
+2. Before copying anything, list the new files in the scratch `behavior_packs/<pack>/` and `resource_packs/<pack>/` (such as `items/<id>.json`, `recipes/<id>.json`, and `textures/items/<id>.png`) and check each target path. First, set aside new files that are already there with the same content, such as a slab's shared geometry; they stay as they are. If a shared file like that differs, it's usually geometry, which blocks find by its `description.identifier`, not its file name: give the new copy an unused file name **and** an unused identifier (such as `geometry.<namespace>.<id>_slab`), and update `minecraft:geometry` in the new block files. Then check the rest: a new block, item, or entity `identifier` the packs already define (in any file), or a new atlas or sound key they already have, means the ID is taken, so choose another ID and generate again. Never copy the scratch `manifest.json` files into existing packs.
+3. Copy the new files to the same paths inside the target packs.
+4. The shared catalogs (`textures/item_texture.json`, `textures/terrain_texture.json`, `blocks.json`, `sounds.json`, `sounds/sound_definitions.json`) list many things. Add only the new entries inside their lists (`texture_data`, `entity_sounds.entities`, and so on), and leave existing entries and the files' other fields as they are.
+5. Delete the scratch folder you created, then continue with step 4 on the copied files.
 
 ## Changing an existing item
 
@@ -113,4 +136,4 @@ Summarize the items and recipes created, the numbers and defaults you picked, an
 
 ## If the MCP tools aren't available
 
-This skill needs the Minecraft Creator Tools MCP server (`npx -y @minecraft/creator-tools@latest mcp`). If its tools are missing, tell the user and suggest adding that server. As a fallback, `npx -y @minecraft/creator-tools@latest add --help` lists template-based commands; these need the user to have accepted the Minecraft EULA themselves (`npx -y @minecraft/creator-tools@latest eula`). Never accept it on their behalf.
+This skill needs the Minecraft Creator Tools MCP server (`npx -y @minecraft/creator-tools@latest mcp`). If its tools are missing, tell the user and suggest adding that server. For a new, empty project only, the CLI can add content from Creator Tools' gallery templates as a fallback: run `npx -y @minecraft/creator-tools@latest add --list-types --json` to find a template ID (such as `cow` or `basicUnitCubeBlock`), then `npx -y @minecraft/creator-tools@latest add <template-id> <name> -i "<project-folder>" -y`, check that it exited with 0, and edit the files it added to match the request. The `entity`, `block`, and `item` shorthands need interactive template selection, so don't pass them with `-y`. Don't run `add` on a project that already has content: it writes into the project's packs and updates their manifests directly. There, write the files by hand following this skill, or ask the user to connect the MCP server. Adding needs the user to have accepted the Minecraft EULA themselves (`npx -y @minecraft/creator-tools@latest eula`). Never accept it on their behalf.

@@ -4,6 +4,7 @@
 import Log from "../core/Log";
 import Utilities from "../core/Utilities";
 import IFile from "./IFile";
+import { FolderErrorStatus } from "./IFolder";
 import IStorage, { IFileUpdateEvent } from "./IStorage";
 import StorageUtilities from "./StorageUtilities";
 
@@ -396,16 +397,26 @@ export default class StorageProxy {
       await folder.load();
     }
 
+    // Send real names, not the canonical map keys (such as "__constructor"), and skip removed entries.
     const fileNames: string[] = [];
 
-    for (const fileName in folder.files) {
-      fileNames.push(fileName);
+    for (const file of Object.values(folder.files)) {
+      if (file) {
+        fileNames.push(file.name);
+      }
     }
-    for (const folderName in folder.folders) {
-      fileNames.push(folderName);
+    for (const childFolder of Object.values(folder.folders)) {
+      if (childFolder) {
+        fileNames.push(childFolder.name);
+      }
     }
 
-    this._sendMessage(sender, command, requestId, fileNames);
+    // An incomplete listing (IFolder.loadFailed) must not read as complete on the other side, where
+    // EngineVersionCommandGuard would take it as command-free. MessageProxyFolder reads this shape.
+    const incomplete =
+      folder.loadFailed === true || (folder.errorStatus ?? FolderErrorStatus.none) !== FolderErrorStatus.none;
+
+    this._sendMessage(sender, command, requestId, incomplete ? { names: fileNames, loadFailed: true } : fileNames);
   }
 
   async stat(sender: any, command: string, requestId: string, data: any) {

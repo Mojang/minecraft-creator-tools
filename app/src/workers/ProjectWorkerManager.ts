@@ -39,7 +39,7 @@ import {
 import { ProjectInfoSuite } from "../info/IProjectInfoData";
 import Log from "../core/Log";
 import Utilities from "../core/Utilities";
-import IFolder from "../storage/IFolder";
+import IFolder, { FolderErrorStatus } from "../storage/IFolder";
 import IFile from "../storage/IFile";
 import StorageUtilities from "../storage/StorageUtilities";
 import BrowserFolder from "../storage/BrowserFolder";
@@ -455,6 +455,10 @@ export default class ProjectWorkerManager implements IProjectWorkerManager {
       folders: {},
     };
 
+    if (folder.loadFailed || (folder.errorStatus ?? FolderErrorStatus.none) !== FolderErrorStatus.none) {
+      serialized.loadFailed = true;
+    }
+
     // Serialize files
     for (const fileName in folder.files) {
       const file = folder.files[fileName];
@@ -462,6 +466,8 @@ export default class ProjectWorkerManager implements IProjectWorkerManager {
         const serializedFile = await ProjectWorkerManager.serializeFile(file);
         if (serializedFile) {
           serialized.files[fileName] = serializedFile;
+        } else {
+          serialized.loadFailed = true;
         }
       }
     }
@@ -469,7 +475,7 @@ export default class ProjectWorkerManager implements IProjectWorkerManager {
     // Serialize subfolders
     for (const folderName in folder.folders) {
       const subFolder = folder.folders[folderName];
-      if (subFolder && !StorageUtilities.isIgnorableFolder(folderName)) {
+      if (subFolder && !StorageUtilities.isIgnorableChildFolder(folder, subFolder.name)) {
         serialized.folders[folderName] = await ProjectWorkerManager.serializeFolder(subFolder);
       }
     }
@@ -750,24 +756,7 @@ export default class ProjectWorkerManager implements IProjectWorkerManager {
       }
     }
 
-    return serialized.map((s) => {
-      const infoItem = new ProjectInfoItem(
-        s.itemType,
-        s.generatorId,
-        s.generatorIndex,
-        s.message,
-        s.projectItemStoragePath ? itemsByPath.get(s.projectItemStoragePath) : undefined,
-        s.data,
-        s.content
-      );
-
-      // Restore featureSets from worker result
-      if (s.featureSets) {
-        infoItem.featureSets = s.featureSets;
-      }
-
-      return infoItem;
-    });
+    return serialized.map((s) => ProjectInfoItem.fromSerializable(s, itemsByPath));
   }
 
   /**

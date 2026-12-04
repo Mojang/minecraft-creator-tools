@@ -23,6 +23,9 @@ export default class HttpFolder extends FolderBase implements IFolder {
   private _pendingLoadRequests: ((value: unknown) => void)[] = [];
   private _isLoading = false;
 
+  /** When the last load failed in a way that might not last, from Date.now(). */
+  private _lastRetryableFailure?: number;
+
   get storage(): HttpStorage {
     return this._storage;
   }
@@ -169,28 +172,53 @@ export default class HttpFolder extends FolderBase implements IFolder {
     throw new Error("Deletion of all folder contents at " + this.fullPath + " is not supported.");
   }
 
-  async load(force?: boolean): Promise<Date> {
-    if (this.lastLoadedOrSaved != null && !force) {
-      return this.lastLoadedOrSaved;
-    }
+  private static isValidIndex(index: unknown): index is IIndexJson {
+    const isName = (name: unknown) =>
+      typeof name === "string" && name.length > 0 && !name.includes("/") && !name.includes("\\");
 
+    return (
+      typeof index === "object" &&
+      index !== null &&
+      "files" in index &&
+      Array.isArray(index.files) &&
+      index.files.every(isName) &&
+      "folders" in index &&
+      Array.isArray(index.folders) &&
+      index.folders.every(isName)
+    );
+  }
+
+  /**
+   * Loads the names of the folder's files and folders from its index.json, once unless forced. Loads that
+   * start while one is in progress share it.
+   *
+   * When the request fails, loadFailed is set until a load succeeds. A network error, a timeout, or a
+   * server error (see HttpFile.isRetryableLoadError) might not last: the folder keeps what it had (one that
+   * never loaded stays unloaded), and the first load after HttpStorage.failedLoadRetryDelayMs requests the
+   * index again. Long-running hosts such as mct serve keep folders like the vanilla packs for as long as
+   * they run. After any other error, the folder counts as loaded, with nothing added. A 404 isn't a
+   * failure: the host has no index for the folder, so it loads empty.
+   * Invalid indexes are retryable too: validate the whole response before adding anything, and always
+   * release waiting loads so a malformed response cannot leave this instance permanently in flight.
+   */
+  async load(force?: boolean): Promise<Date> {
     if (this._isLoading) {
       const pendingLoad = this._pendingLoadRequests;
 
-      const prom = (resolve: (value: unknown) => void, reject: (reason?: any) => void) => {
+      const prom = (resolve: (value: unknown) => void) => {
         pendingLoad.push(resolve);
       };
 
       await new Promise(prom);
 
-      if (this.lastLoadedOrSaved === null) {
-        throw new Error();
-      }
-
+      // When the load this waited for failed and will be retried, the folder still isn't loaded.
+      return this.lastLoadedOrSaved as Date;
+    } else if (this.lastLoadedOrSaved != null && !force && this._lastRetryableFailure === undefined) {
       return this.lastLoadedOrSaved;
+    } else if (!force && this._storage.isTooSoonToRetry(this._lastRetryableFailure)) {
+      return this.lastLoadedOrSaved as Date;
     } else {
       this._isLoading = true;
-      let response = undefined;
 
       try {
         // Include Authorization header if the storage has an auth token
@@ -199,44 +227,50 @@ export default class HttpFolder extends FolderBase implements IFolder {
           headers["Authorization"] = `Bearer mctauth=${this._storage.authToken}`;
         }
         const requestUrl = this.fullPath + "index.json";
-        response = await axios.get(requestUrl, {
+        const response = await axios.get<unknown>(requestUrl, {
           headers,
         });
-      } catch (e: any) {
-        Log.debug("HttpFolder: Could not load index for " + this.fullPath + " - " + (e?.message || e));
-      }
+        const index = response.data;
 
-      if (response) {
-        const index: IIndexJson = response.data;
+        if (!HttpFolder.isValidIndex(index)) {
+          throw new Error("Invalid folder index: expected arrays of file and folder names.");
+        }
 
-        if (index.files !== null && index.files !== undefined) {
-          for (let i = 0; i < index.files.length; i++) {
-            const file = index.files[i];
-
-            if (StorageUtilities.isUsableFile(file)) {
-              this.ensureFile(file);
-            }
+        for (const file of index.files) {
+          if (StorageUtilities.isUsableFile(file)) {
+            this.ensureFile(file);
           }
         }
 
-        if (index.folders !== null && index.folders !== undefined) {
-          for (let i = 0; i < index.folders.length; i++) {
-            const folder = index.folders[i];
-
-            this.ensureFolder(folder);
-          }
+        for (const folder of index.folders) {
+          this.ensureFolder(folder);
         }
-      }
 
-      this.updateLastLoadedOrSaved();
+        this.loadFailed = false;
+        this._lastRetryableFailure = undefined;
+        this.updateLastLoadedOrSaved();
+      } catch (e) {
+        Log.debug(
+          "HttpFolder: Could not load index for " + this.fullPath + " - " + (e instanceof Error ? e.message : e)
+        );
+        const error = e as { response?: { status?: number } } | null | undefined;
+        this.loadFailed = error?.response?.status !== 404;
 
-      this._isLoading = false;
+        if (HttpFile.isRetryableLoadError(e)) {
+          this._lastRetryableFailure = Date.now();
+        } else {
+          this._lastRetryableFailure = undefined;
+          this.updateLastLoadedOrSaved();
+        }
+      } finally {
+        this._isLoading = false;
 
-      const pendingLoad = this._pendingLoadRequests;
-      this._pendingLoadRequests = [];
+        const pendingLoad = this._pendingLoadRequests;
+        this._pendingLoadRequests = [];
 
-      for (const prom of pendingLoad) {
-        prom(undefined);
+        for (const prom of pendingLoad) {
+          prom(undefined);
+        }
       }
     }
 

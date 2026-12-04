@@ -154,6 +154,90 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+describe("Renders that share one browser", () => {
+  const png = PNG.sync.write(new PNG({ width: 2, height: 2 }));
+
+  /** Fake contexts whose pages wait in goto() until the test settles them, counting their closes. */
+  function sharedBrowser() {
+    const contexts: { closes: number; navigation: ReturnType<typeof deferred<void>> }[] = [];
+    const browser = {
+      isConnected: () => true,
+      close: async () => {},
+      contexts: () => contexts,
+      newContext: async () => {
+        const navigation = deferred<void>();
+        const locator = {
+          textContent: async () => null,
+          count: async () => 1,
+          first: () => locator,
+          waitFor: async () => {},
+        };
+        const page = {
+          on: () => {},
+          goto: () => navigation.promise,
+          waitForTimeout: async () => {},
+          locator: () => locator,
+          isClosed: () => false,
+          evaluate: async () => undefined,
+          screenshot: async () => png,
+        };
+        const context = {
+          closes: 0,
+          navigation,
+          newPage: async () => page,
+          close: async () => {
+            context.closes++;
+          },
+        };
+        contexts.push(context);
+        return context;
+      },
+    };
+    return { browser, contexts };
+  }
+
+  async function until(condition: () => boolean) {
+    for (let i = 0; i < 200 && !condition(); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.isTrue(condition(), "timed out waiting for the renders to start");
+  }
+
+  it("closes only its own context when it fails while another render is loading", async () => {
+    const failure = Object.assign(new Error("page.goto: Timeout 30000ms exceeded."), { name: "TimeoutError" });
+    const { browser, contexts } = sharedBrowser();
+    mock.method(chromium, "launch", async () => browser);
+    const renderer = new PlaywrightPageRenderer();
+    try {
+      assert.isTrue(await renderer.initialize());
+      const before = contexts.length;
+      const options = { width: 2, height: 2, renderWaitTime: 0 };
+      const first = renderer.renderModel("/?mode=modelviewer&first", options);
+      const second = renderer.renderModel("/?mode=modelviewer&second", options);
+      await until(() => contexts.length === before + 2);
+      const [firstContext, secondContext] = contexts.slice(before);
+
+      firstContext.navigation.reject(failure);
+      const failed = await first;
+
+      assert.include(failed.error, failure.message);
+      assert.equal(firstContext.closes, 1, "the failed render closes its own context");
+      assert.equal(secondContext.closes, 0, "the other render's context stays open while it loads");
+
+      secondContext.navigation.resolve();
+      const succeeded = await second;
+
+      assert.isUndefined(succeeded.error);
+      assert.deepEqual(Buffer.from(succeeded.imageData!), png);
+      assert.equal(secondContext.closes, 1);
+      assert.equal(firstContext.closes, 1, "nothing closes the failed render's context twice");
+    } finally {
+      await renderer.close();
+      mock.restoreAll();
+    }
+  });
+});
+
 /** The launch mock implements only the browser operations used during initialization. */
 class ProbeBrowser {
   connected = true;

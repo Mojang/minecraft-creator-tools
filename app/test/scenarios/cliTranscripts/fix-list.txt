@@ -18,7 +18,7 @@ Available fixes:
     Reversibility: Edit each file's format_version manually to the prior value, or revert via git.
 
   setnewestminengineversion  [idempotent]
-    Update min_engine_version in manifests to the newest supported version
+    Update min_engine_version in manifests to the newest supported version, except in behavior packs with commands
     Reversibility: Edit manifest min_engine_version manually to the prior value, or revert via git.
 
 

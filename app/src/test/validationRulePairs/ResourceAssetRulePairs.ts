@@ -274,7 +274,7 @@ export const ResourceAssetRulePairs: readonly ValidationRuleCoveragePair[] = [
       description: "Behavior pack without any pack icon; CPACKICON:101 must flag it.",
     },
     rejectingExpectation: {
-      severity: InfoItemType.error,
+      severity: InfoItemType.warning,
       count: 1,
       message: "pack_icon image file not found",
     },

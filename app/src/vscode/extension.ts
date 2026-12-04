@@ -5,6 +5,9 @@ import VscWebSocketServerManager from "./VscWebSocketServerManager";
 import LocalEnvironment from "../local/LocalEnvironment";
 import NodeStorage from "../local/NodeStorage";
 import CreatorToolsHost from "../app/CreatorToolsHost";
+import { registerBedrockLanguageClient, stopBedrockLanguageClient } from "./BedrockLanguageClient";
+import { registerPackSchemaRegistry } from "./PackSchemaRegistry";
+import { registerMinecraftDebuggerIntegration } from "./MinecraftDebuggerIntegration";
 
 // note that this line of code gets transformed in a post build process to ExtensionManager(true) to support the web extension variant
 const _em = new ExtensionManager(false);
@@ -13,6 +16,13 @@ const _env = new LocalEnvironment(true);
 
 export function activate(context: vscode.ExtensionContext) {
   _em.activate(context);
+
+  registerBedrockLanguageClient(context);
+  registerPackSchemaRegistry(context);
+  registerMinecraftDebuggerIntegration(context, [
+    _env.utilities.localReleaseServerLogPath,
+    _env.utilities.localPreviewServerLogPath,
+  ]);
 
   const _carto = CreatorToolsHost.getCreatorTools();
 
@@ -38,4 +48,5 @@ export function activate(context: vscode.ExtensionContext) {
 
 export function deactivate() {
   _em.deactivate();
+  return stopBedrockLanguageClient();
 }

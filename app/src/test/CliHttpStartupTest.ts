@@ -400,6 +400,7 @@ describe("HTTP startup lifecycle", function () {
       await server.init();
       await server.waitForReady(1000);
       assert(server.isListening);
+      assert.equal(server.localUrl, `http://127.0.0.1:${server.port}`);
     });
   }
 
@@ -551,6 +552,9 @@ describe("HTTP startup lifecycle", function () {
     assert.equal(server["_httpServer"], undefined);
     const httpsServer = server["_httpsServer"];
     assert(httpsServer?.listening);
+    const address = httpsServer.address();
+    assert(address && typeof address !== "string");
+    assert.equal(server.localUrl, `https://127.0.0.1:${address.port}`);
     await server.stop();
     assert.equal(httpsServer.listening, false);
     await assert.rejects(server.waitForReady(), /stopped/);

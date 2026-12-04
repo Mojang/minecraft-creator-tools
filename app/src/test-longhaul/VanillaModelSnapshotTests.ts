@@ -4,7 +4,7 @@
 /**
  * VanillaModelSnapshotTests - Comprehensive tests for all vanilla block and mob renders.
  *
- * These tests render all vanilla blocks and mobs using the `mct rendervanilla` CLI command
+ * These tests render all vanilla blocks and mobs using the `mct render vanilla` CLI command
  * (batch mode) and compare the results against baseline snapshots stored in debugoutput/res/snapshots/.
  *
  * The batch rendering is MUCH faster (~1-2s/item vs ~10s/item) because it:
@@ -124,7 +124,7 @@ async function renderBlockChunk(
 
   console.log(`      Chunk ${chunkIndex + 1}/${totalChunks}: Rendering ${blockNames.length} blocks...`);
 
-  const proc = spawn("node", [CLI_PATH, "rendervanilla", "block", `@${tempFile}`, RESULTS_DIR, "--no-gpu"]);
+  const proc = spawn("node", [CLI_PATH, "render", "vanilla", "block", `@${tempFile}`, RESULTS_DIR, "--no-gpu"]);
 
   // Stream output in real-time to show progress - capture promises
   const stdoutPromise = collectLines(proc.stdout, stdoutLines, true);
@@ -226,7 +226,7 @@ async function renderMobChunk(
 
   console.log(`      Chunk ${chunkIndex + 1}/${totalChunks}: Rendering ${mobNames.length} mobs...`);
 
-  const proc = spawn("node", [CLI_PATH, "rendervanilla", "mob", `@${tempFile}`, RESULTS_DIR, "--no-gpu"]);
+  const proc = spawn("node", [CLI_PATH, "render", "vanilla", "mob", `@${tempFile}`, RESULTS_DIR, "--no-gpu"]);
 
   // Stream output in real-time to show progress - capture promises
   const stdoutPromise = collectLines(proc.stdout, stdoutLines, true);

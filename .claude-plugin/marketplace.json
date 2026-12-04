@@ -11,7 +11,7 @@
       "name": "minecraft",
       "source": "./plugins/minecraft",
       "description": "Make your own Minecraft mobs, items, and blocks by describing them. Design models and textures, fix errors, and package an add-on ready to play (Bedrock Edition).",
-      "version": "1.0.0",
+      "version": "1.4.0",
       "author": {
         "name": "Mojang Studios",
         "url": "https://github.com/Mojang"

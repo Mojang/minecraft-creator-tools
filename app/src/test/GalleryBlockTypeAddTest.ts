@@ -9,6 +9,9 @@
  * project's versions, so the entries the first block relied on were dropped, and the
  * catalog Definition that the editor had already parsed kept describing the previous
  * file contents, so the new block could not find its texture either.
+ *
+ * Adding into an existing pack must also keep the pack's own translations and catalog header
+ * fields, and use the namespace the pack's content already uses.
  */
 
 import { assert, expect } from "chai";
@@ -323,5 +326,131 @@ describe("gallery block type add", async () => {
       const textureIds = await getTextureIds(reloaded, blockItem);
       assertBlockResolvesTexture(blockItem, textureIds, `${name} after reload`);
     }
+  });
+});
+
+describe("gallery block type add into an existing pack", async () => {
+  const OTHER_BP_MANIFEST = {
+    format_version: 2,
+    header: {
+      name: "Other pack",
+      uuid: "6f7e1c1a-5b0e-4c3e-9a51-2a0b6d4e8f10",
+      version: [1, 0, 0],
+      min_engine_version: [1, 21, 0],
+    },
+    modules: [{ type: "data", uuid: "0d3b6f2e-8c4a-4f6b-b1e2-7c9d5a3e1f20", version: [1, 0, 0] }],
+  };
+
+  let project: Project;
+
+  before(async () => {
+    project = await createEmptyProject(RESULT_FOLDER_NAME + "ExistingPack");
+
+    const bpFolder = await project.ensureDefaultBehaviorPackFolder();
+    const rpFolder = await project.ensureDefaultResourcePackFolder();
+    const otherBpFolder = must(bpFolder.parentFolder, "behavior pack should have a container").ensureFolder("other_bp");
+
+    const files: [IFolder, string, string][] = [
+      [
+        bpFolder,
+        "/blocks/lamp.json",
+        JSON.stringify({
+          format_version: "1.21.40",
+          "minecraft:block": { description: { identifier: "tho:lamp" }, components: {} },
+        }),
+      ],
+      // A second behavior pack whose namespace is used more often than the receiving pack's.
+      [otherBpFolder, "/manifest.json", JSON.stringify(OTHER_BP_MANIFEST)],
+      ...["stone_a", "stone_b"].map((name): [IFolder, string, string] => [
+        otherBpFolder,
+        `/blocks/${name}.json`,
+        JSON.stringify({
+          format_version: "1.21.40",
+          "minecraft:block": { description: { identifier: `zzz:${name}` }, components: {} },
+        }),
+      ]),
+      [rpFolder, "/texts/en_US.lang", "pack.description=Thomas's pack\ntile.tho:lamp.name=Lamp\n"],
+      [
+        rpFolder,
+        "/textures/terrain_texture.json",
+        JSON.stringify({
+          resource_pack_name: "thomas_pack",
+          texture_name: "atlas.terrain",
+          padding: 4,
+          num_mip_levels: 2,
+          texture_data: { tho_lamp: { textures: "textures/blocks/lamp" } },
+        }),
+      ],
+    ];
+
+    for (const [folder, path, content] of files) {
+      const file = await folder.ensureFileFromRelativePath(path);
+      file.setContent(content);
+      await file.saveContent();
+    }
+
+    // Like the CLI and VS Code, add without having inferred the project's items first.
+    await addBlock(project, crateBlockGalleryItem, "crateblock");
+  });
+
+  it("keeps the pack's translations and adds the new block's", async () => {
+    const rpFolder = await project.ensureDefaultResourcePackFolder();
+    const langFile = must(await rpFolder.getFileFromRelativePath("/texts/en_US.lang"), "en_US.lang should exist");
+    await langFile.loadContent(true);
+    const lang = langFile.content as string;
+
+    expect(lang).to.contain("pack.description=Thomas's pack");
+    expect(lang).to.contain("tile.tho:lamp.name=Lamp");
+    expect(lang).to.match(/^tile\.tho:crateblock\.name=/m);
+  });
+
+  it("keeps the terrain texture catalog's header and adds the new block's textures", async () => {
+    const terrainTextures = await readRpJson(project, "/textures/terrain_texture.json");
+
+    expect(terrainTextures.resource_pack_name).to.equal("thomas_pack");
+    expect(terrainTextures.padding).to.equal(4);
+    expect(terrainTextures.num_mip_levels).to.equal(2);
+    assert.isDefined(terrainTextures.texture_data.tho_lamp);
+    assert.isDefined(terrainTextures.texture_data.crateblock);
+  });
+
+  it("uses the namespace of the pack receiving the block, not another pack's", async () => {
+    const crateItem = must(
+      ProjectItemUtilities.getItemByTypeAndName(project, "crateblock", ProjectItemType.blockTypeBehavior),
+      "crate block should be added"
+    );
+
+    expect((await getBlockType(crateItem)).id).to.equal("tho:crateblock");
+  });
+
+  it("keeps another block's texture when a new block's name matches it", async () => {
+    await addBlock(project, crateBlockGalleryItem, "tho_lamp");
+
+    const terrainTextures = await readRpJson(project, "/textures/terrain_texture.json");
+    expect(terrainTextures.texture_data.tho_lamp).to.deep.equal({ textures: "textures/blocks/lamp" });
+  });
+
+  it("replaces only the re-added block's own entries when a name is reused", async () => {
+    await addBlock(project, sushiRollBlockGalleryItem, "crateblock");
+
+    const blocks = await readRpJson(project, "/blocks.json");
+    expect(blocks["tho:crateblock"].sound).to.equal("mud");
+
+    const rpFolder = await project.ensureDefaultResourcePackFolder();
+    const langFile = must(await rpFolder.getFileFromRelativePath("/texts/en_US.lang"), "en_US.lang should exist");
+    await langFile.loadContent(true);
+    const lang = langFile.content as string;
+
+    expect(lang).to.contain("tile.tho:crateblock.name=Salmon Roll");
+    expect(lang).not.to.contain("tile.tho:crateblock.name=Crate");
+    expect(lang).to.contain("tile.tho:lamp.name=Lamp");
+    expect((await readRpJson(project, "/textures/terrain_texture.json")).padding).to.equal(4);
+  });
+
+  it("still uses a namespace configured on the project", async () => {
+    project.defaultNamespace = "cfg";
+    const blockItem = await addBlock(project, crateBlockGalleryItem, "cfgcrate");
+
+    expect((await getBlockType(blockItem)).id).to.equal("cfg:cfgcrate");
   });
 });

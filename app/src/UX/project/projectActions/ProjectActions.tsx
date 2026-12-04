@@ -73,7 +73,7 @@ class ProjectActions extends Component<IProjectActionsProps, IProjectActionsStat
     this._downloadFlatWorld = this._downloadFlatWorld.bind(this);
     this._downloadProjectWorld = this._downloadProjectWorld.bind(this);
     this._exportLocal = this._exportLocal.bind(this);
-    this._exportZip = this._exportZip.bind(this);
+    this._exportMcAddon = this._exportMcAddon.bind(this);
     this._inspectProject = this._inspectProject.bind(this);
     this._editProjectDetails = this._editProjectDetails.bind(this);
     this._dismissFirstRun = this._dismissFirstRun.bind(this);
@@ -478,11 +478,14 @@ class ProjectActions extends Component<IProjectActionsProps, IProjectActionsStat
   private _dismissFirstRun() {
     this.setState({ showFirstRun: false });
   }
-  private async _exportZip() {
+  private async _exportMcAddon() {
     try {
-      await ProjectEditorUtilities.launchZipExport(this.props.creatorTools, this.props.project);
+      await ProjectEditorUtilities.launchMcAddonExport(this.props.creatorTools, this.props.project);
     } catch (error) {
-      this._notifyExportError(this.props.intl.formatMessage({ id: "project_editor.actions.error_export_zip" }), error);
+      this._notifyExportError(
+        this.props.intl.formatMessage({ id: "project_editor.actions.error_export_mcaddon" }),
+        error
+      );
     }
   }
 
@@ -564,7 +567,7 @@ class ProjectActions extends Component<IProjectActionsProps, IProjectActionsStat
                   : "project_editor.actions.download_mcaddon",
             }),
             shortLabel: intl.formatMessage({ id: "project_editor.actions.compact_mcaddon_short" }),
-            onClick: this._exportZip,
+            onClick: this._exportMcAddon,
           },
           {
             key: "exportLocal",
@@ -816,7 +819,7 @@ class ProjectActions extends Component<IProjectActionsProps, IProjectActionsStat
                   className="pact-actionCard pact-cardPrimary"
                   key="pact-exportZip"
                   theme={this.props.theme}
-                  onClick={this._exportZip}
+                  onClick={this._exportMcAddon}
                   dataBiName="Dashboard download mcaddon"
                 >
                   <div className="pact-cardContent">

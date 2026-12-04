@@ -11,6 +11,8 @@
  * accepted.
  *
  * - parseContentLogLine() parses one line.
+ * - parseContentLogEntryStart() parses a line that starts an entry, with or without the timestamp
+ *   (the Minecraft Debugger prints entries without it).
  * - ContentLogLineSplitter turns appended chunks into whole lines, holding back a partial last line.
  * - ContentLogEntryAssembler turns lines into entries, folding continuation lines into the entry
  *   before them. It holds the last entry back until it knows no more continuations are coming.
@@ -47,6 +49,9 @@ export interface IContentLogEntry {
 const LEVEL_RANK: { [level in ContentLogLevel]: number } = { verbose: 0, info: 1, warning: 2, error: 3 };
 
 const ENTRY_PATTERN = /^(\d{1,2}:\d{2}:\d{2})\[([^\]]*)\]\[([^\]]*)\]-?(.*)$/;
+
+/** An entry header without the leading timestamp, as the Minecraft Debugger prints content log entries. */
+const UNTIMED_ENTRY_PATTERN = /^\[([^\]]*)\]\[([^\]]*)\]-?(.*)$/;
 
 export function contentLogLevelRank(level: ContentLogLevel): number {
   return LEVEL_RANK[level];
@@ -108,6 +113,30 @@ export function parseContentLogLine(line: string, previous?: IContentLogEntry): 
 
 function isEntryStart(line: string) {
   return ENTRY_PATTERN.test(line);
+}
+
+/**
+ * Parses a line that starts an entry, with or without the leading timestamp (the Minecraft Debugger
+ * prints entries without it). Returns undefined for a line that doesn't start with a
+ * `[Category][level]` header, which the file reader would treat as a continuation. Without a
+ * timestamp, the level must be one normalizeContentLogLevel() knows, so other bracketed text isn't
+ * taken for a header.
+ */
+export function parseContentLogEntryStart(line: string): IContentLogEntry | undefined {
+  const timed = parseContentLogLine(line);
+
+  if (timed?.time !== undefined) {
+    return timed;
+  }
+
+  const match = UNTIMED_ENTRY_PATTERN.exec(line);
+  const level = match ? normalizeContentLogLevel(match[2]) : undefined;
+
+  if (!match || !level) {
+    return undefined;
+  }
+
+  return { category: match[1], level, message: match[3] };
 }
 
 /** Parses a whole block of content log text into entries. */

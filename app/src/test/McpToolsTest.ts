@@ -2820,7 +2820,7 @@ describe("ModelDesignUtilities", () => {
  * and compare against baselines in test/scenarios.
  *
  * Note: 3D preview rendering tests are available in the MCP client tests
- * or via CLI integration tests (e.g., rendermodel command).
+ * or via CLI integration tests (e.g., the render model command).
  */
 describe("MCP Model Design Export Baselines", function () {
   // Increase timeout for image generation

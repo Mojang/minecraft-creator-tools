@@ -15,14 +15,21 @@ ARGUMENTS
   [suite]             Specifies the type of validation suite to run: 'main'
                       (default, most common checks), 'addon' (add-on packaging
                       and structure checks), 'currentplatform'
-                      (platform-specific compatibility checks), 'all' (every
-                      available validator), 'default' (alias for main) (default:
-                      main)
+                      (platform-specific compatibility checks), 'marketplace'
+                      (Marketplace submission zip layout, Store Art, and image
+                      formats), 'all' (every available validator), 'default'
+                      (alias for main) (default: main)
   [exclusions]        Specifies a comma-separated list of tests to exclude,
                       e.g., PATHLENGTH,PACKSIZE
   [aggregateReports]  Specify 'aggregate' to aggregate reports across projects
                       at the end of the run. (choices: aggregatenoindex,
                       aggregate, true, false, 1, 0)
+
+FLAGS
+  --offer-type <type>  The Marketplace offer the package is for. The marketplace
+                       suite needs it for offer-specific layout and Store Art
+                       checks. (choices: world, addon, skin, texture, persona,
+                       music, mashup, edu)
 
 INHERITED FLAGS
   -i, --input-folder [path]   Path to the input folder. If not specified, the
@@ -80,6 +87,9 @@ EXAMPLES
 
   # Skip specific checks
   $ mct validate main PATHLENGTH,PACKSIZE -i ./my-project
+
+  # Check a Marketplace submission zip for a world offer
+  $ mct validate marketplace --if ./submission.zip --offer-type world
 
 LEARN MORE
   Use `mct help` to see all commands.

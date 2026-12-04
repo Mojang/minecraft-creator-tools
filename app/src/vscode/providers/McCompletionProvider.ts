@@ -42,6 +42,7 @@
 import * as vscode from "vscode";
 import IStorage from "../../storage/IStorage";
 import Project from "../../app/Project";
+import { createExtensionProject } from "../ExtensionProject";
 import Log from "../../core/Log";
 import CreatorToolsHost from "../../app/CreatorToolsHost";
 import { MinecraftPathUtils } from "../../langcore/shared/MinecraftPathUtils";
@@ -426,7 +427,7 @@ export default class McCompletionProvider implements vscode.CompletionItemProvid
         Log.debug(`Failed to get CreatorTools instance`);
         return undefined;
       }
-      const project = new Project(creatorTools, workspaceFolder.name, null);
+      const project = createExtensionProject(creatorTools, workspaceFolder.name);
       await project.setProjectFolder(storage.rootFolder);
       await project.inferProjectItemsFromFiles();
 

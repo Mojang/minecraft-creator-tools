@@ -879,12 +879,10 @@ export default class ModelGeometryUtilities {
     }
 
     // Apply cube rotation if present
-    // NOTE: Per-cube rotation requires matching Babylon.js coordinate handling exactly.
-    // ModelMeshFactory applies cube rotation by:
-    //   1. Creating a rotation node at the pivot with Z negated
-    //   2. Positioning the mesh offset with Z negated  
-    //   3. Applying rotation with X positive, Y negated, Z positive
-    // To match this in 2D, we simulate the full coordinate transformation:
+    // NOTE: This 2D projection has its own convention: it rotates the pivot offset in a
+    // Z-negated space with X positive, Y negated, and Z positive. That doesn't match
+    // ModelMeshFactory._toSceneRotation for cubes rotated about Z, and the 2D front view
+    // (see projectPoint) is a mirror image of the in-game front view.
     if (cube.rotation && this.hasRotation(cube.rotation)) {
       const pivot = cube.pivot || this.getCubeCenter(cube);
       corners = corners.map((c) => {

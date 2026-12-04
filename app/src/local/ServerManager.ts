@@ -23,6 +23,9 @@
  * attempt, and only a fully listening server is cached. Failed attempts release their
  * resources in HttpServer.init(); stopping clears the cache after the listeners close,
  * allowing a later call to retry without reusing a failed or stopped server.
+ * A caller's explicit port and host beat the environment's serverHostPort and serverDomainName.
+ * The MCP server pins localhost and opts into falling back to a free port when its port is taken
+ * (see HttpServer, Port and Host Selection).
  * Shutdown guards each cleanup/notification step independently, then rethrows the first
  * failure and logs later ones, so a secondary cleanup error cannot hide a startup failure.
  *
@@ -259,7 +262,7 @@ import { IDebuggerStageEventData } from "../debugger/DebuggerLifecycle";
 import Utilities from "../core/Utilities";
 import ContentLogWatcher from "./ContentLogWatcher";
 import CreatorTools from "../app/CreatorTools";
-import HttpServer from "./HttpServer";
+import HttpServer, { IHttpServerStartOptions } from "./HttpServer";
 import { DedicatedServerMode, MinecraftTrack } from "../app/ICreatorToolsData";
 import { IMinecraftStartMessage } from "../app/IMinecraftStartMessage";
 import { FileListings } from "./NodeFolder";
@@ -801,7 +804,13 @@ export default class ServerManager {
     }
   }
 
-  public ensureHttpServer(port?: number): Promise<HttpServer> {
+  /**
+   * Starts the shared HTTP server, or returns the one already running or starting, whatever
+   * host and port that one uses. An explicit `port` and `options.host` are preferred over the
+   * environment's serverHostPort and serverDomainName. See HttpServer's Port and Host Selection
+   * notes, including `fallbackToFreePort`.
+   */
+  public ensureHttpServer(port?: number, options: Omit<IHttpServerStartOptions, "port"> = {}): Promise<HttpServer> {
     if (this.#httpServerStartPromise) {
       return this.#httpServerStartPromise;
     }
@@ -811,15 +820,12 @@ export default class ServerManager {
 
     this.#httpServer = undefined;
     const httpServer = new HttpServer(this.#env, this);
-    if (port !== undefined) {
-      httpServer.port = port;
-    }
 
     // Experimental SSL configuration is command-line only, never persisted.
     httpServer.sslConfig = this.#env.sslConfig;
     httpServer.creatorTools = this.#creatorTools;
     this.#httpServerStartPromise = httpServer
-      .init()
+      .init({ port, host: options.host, fallbackToFreePort: options.fallbackToFreePort })
       .then(() => {
         this.#httpServer = httpServer;
         return httpServer;

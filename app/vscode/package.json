@@ -2,7 +2,7 @@
   "name": "mctools-vsc",
   "displayName": "Minecraft Creator Tools",
   "description": "Tools for creating Minecraft add-ons",
-  "publisher": "mojang",
+  "publisher": "mojang-studios",
   "version": "0.0.1-dev",
   "icon": "res/images/logo512.png",
   "engines": {
@@ -23,7 +23,13 @@
   ],
   "activationEvents": [
     "onStartupFinished",
-    "onView:mctools.mainView"
+    "onDebugAdapterProtocolTracker:minecraft-js",
+    "onFileSystem:mctools-schemas",
+    "onView:mctools.mainView",
+    "onLanguage:mcfunction",
+    "onLanguage:minecraft-lang",
+    "onLanguage:molang",
+    "onLanguage:minecraft-project"
   ],
   "browser": "./core/webextension.js",
   "main": "./core/extension.js",
@@ -137,6 +143,45 @@
           "minecraft",
           "entities",
           "bedrock"
+        ]
+      },
+      {
+        "name": "mctools-lookupBedrockReference",
+        "displayName": "Look Up Minecraft Bedrock Reference",
+        "toolReferenceName": "bedrockReference",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(book)",
+        "userDescription": "Look up Minecraft Bedrock commands, Molang, blocks, and identifiers for the targeted game version.",
+        "modelDescription": "Looks up authoritative, engine-derived Minecraft Bedrock reference data for the game version the user targets (Retail or Preview): slash command syntax and overloads, Molang queries and math functions (signatures, version availability), vanilla blocks and their block states, vanilla identifiers (entities, items, biomes, effects, enchantments, etc.), and command enum values. Use it before writing or explaining commands, Molang, or vanilla identifiers. A 'not found' result means the name doesn't exist in that game version.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The name to look up, e.g. '/camera', 'execute', 'q.is_sneaking', 'math.lerp', 'minecraft:oak_log', 'zombie', or a command enum name such as 'GameMode'."
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "command",
+                "molang",
+                "block",
+                "identifier",
+                "enum"
+              ],
+              "description": "What kind of name it is. Defaults to 'auto'."
+            }
+          },
+          "required": [
+            "name"
+          ]
+        },
+        "tags": [
+          "minecraft",
+          "bedrock",
+          "commands",
+          "molang"
         ]
       }
     ],
@@ -377,6 +422,105 @@
           "light": "res/images/logolight.svg",
           "dark": "res/images/logodark.svg"
         }
+      },
+      {
+        "command": "mctools.diagnoseProject",
+        "title": "Check Entire Project for Problems",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.validateWithWorldData",
+        "title": "Validate Project Including World Data",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.reindexProject",
+        "title": "Reindex Project",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.selectKnowledgeChannel",
+        "title": "Select Minecraft Version to Validate Against",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.migrateFromBlockception",
+        "title": "Migrate Settings from Blockception Extension",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.createFunctionFile",
+        "title": "Create Function File",
+        "category": "Minecraft"
+      },
+      {
+        "command": "mctools.addProjectDefinition",
+        "title": "Add Project Definition",
+        "category": "Minecraft"
+      },
+      {
+        "command": "mctools.disableDiagnosticInProject",
+        "title": "Disable Diagnostic in Project",
+        "category": "Minecraft"
+      },
+      {
+        "command": "mctools.generateManifests",
+        "title": "Generate Behavior and Resource Pack Manifests",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.addMissingLangEntries",
+        "title": "Add Missing Localization Entries",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.createCheatSheet",
+        "title": "Create Project Cheat Sheet",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.syncScriptTypings",
+        "title": "Sync Script API Typings with Pack Manifests",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.lookupReference",
+        "title": "Look Up Bedrock Reference",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.loadContentLogProblems",
+        "title": "Show Content Log Problems",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.openLatestContentLog",
+        "title": "Open Latest Content Log",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.clearContentLogProblems",
+        "title": "Clear Content Log Problems",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
+      },
+      {
+        "command": "mctools.reloadMinecraft",
+        "title": "Reload Functions and Scripts in Minecraft",
+        "category": "Minecraft",
+        "enablement": "!isWeb"
       }
     ],
     "keybindings": [
@@ -406,6 +550,84 @@
           "when": "resourceLangId == json && resourceExtname == .json",
           "group": "navigation@2"
         }
+      ],
+      "commandPalette": [
+        {
+          "command": "mctools.createFunctionFile",
+          "when": "false"
+        },
+        {
+          "command": "mctools.addProjectDefinition",
+          "when": "false"
+        },
+        {
+          "command": "mctools.disableDiagnosticInProject",
+          "when": "false"
+        },
+        {
+          "command": "mctools.developUsingDedicatedServer",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.developUsingMinecraftGame",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.diagnoseProject",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.validateWithWorldData",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.reindexProject",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.selectKnowledgeChannel",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.migrateFromBlockception",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.generateManifests",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.addMissingLangEntries",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.createCheatSheet",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.syncScriptTypings",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.lookupReference",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.loadContentLogProblems",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.openLatestContentLog",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.clearContentLogProblems",
+          "when": "!isWeb"
+        },
+        {
+          "command": "mctools.reloadMinecraft",
+          "when": "!isWeb"
+        }
       ]
     },
     "configuration": {
@@ -415,9 +637,167 @@
           "type": "boolean",
           "default": false,
           "description": "When enabled, clicking Minecraft JSON files in the MCTools sidebar opens them in VS Code's built-in text editor instead of the visual MCTools editor. You can also use 'Open with MCTools Editor' or 'Open with Text Editor' commands to switch. For files opened from VS Code's file explorer, use the 'Open With...' context menu."
+        },
+        "mctools.knowledge.channel": {
+          "type": "string",
+          "enum": [
+            "retail",
+            "preview"
+          ],
+          "default": "retail",
+          "enumDescriptions": [
+            "Validate against the released version of Minecraft Bedrock.",
+            "Validate against Minecraft Preview."
+          ],
+          "markdownDescription": "Which version of Minecraft Bedrock commands, Molang, and identifiers are validated against. Data is generated from the game itself."
+        },
+        "mctools.diagnostics.enable": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "markdownDescription": "Report problems in Minecraft content. Equivalent to Blockception's `BC-MC.Diagnostics.Enable`; can be overridden per project in `.mcattributes`."
+        },
+        "mctools.diagnostics.json": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "markdownDescription": "Report problems in commands and Molang embedded in behavior and resource pack JSON. Equivalent to Blockception's `BC-MC.Diagnostics.Json`; can be overridden per project in `.mcattributes`."
+        },
+        "mctools.diagnostics.lang": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "markdownDescription": "Report problems in `.lang` files. Equivalent to Blockception's `BC-MC.Diagnostics.Lang`; can be overridden per project in `.mcattributes`."
+        },
+        "mctools.diagnostics.mcfunction": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "markdownDescription": "Report problems in `.mcfunction` files. Equivalent to Blockception's `BC-MC.Diagnostics.Mcfunctions`; can be overridden per project in `.mcattributes`."
+        },
+        "mctools.diagnostics.objectives": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "markdownDescription": "Report scoreboard objectives that are used but never created. Equivalent to Blockception's `BC-MC.Diagnostics.Objectives`; can be overridden per project in `.mcattributes`."
+        },
+        "mctools.diagnostics.tags": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "markdownDescription": "Report tags that are tested but never added. Equivalent to Blockception's `BC-MC.Diagnostics.Tags`; can be overridden per project in `.mcattributes`."
+        },
+        "mctools.completion.json": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "markdownDescription": "Suggest commands and Molang inside pack JSON. Equivalent to Blockception's `BC-MC.Completion.JSON`; can be overridden per project in `.mcattributes`."
+        },
+        "mctools.completion.lang.comments": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "markdownDescription": "Suggest `##` comments and regions in `.lang` files. Equivalent to Blockception's `BC-MC.Completion.Lang.Comments`; can be overridden per project in `.mcattributes`."
+        },
+        "mctools.completion.lang.dynamic": {
+          "type": "boolean",
+          "scope": "resource",
+          "default": true,
+          "markdownDescription": "Suggest missing translation keys for custom entities, blocks, and items. Equivalent to Blockception's `BC-MC.Completion.Lang.Dynamic`; can be overridden per project in `.mcattributes`."
+        },
+        "mctools.scriptTypings.checkOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "When a workspace opens, check whether the @minecraft/* typings in package.json match the script module versions that your pack manifests depend on, and offer to sync them."
+        },
+        "mctools.contentLog.directories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "scope": "machine",
+          "default": [],
+          "markdownDescription": "Extra folders to search for content log files, such as a Bedrock Dedicated Server `logs` folder. The Minecraft and Minecraft Preview log folders on this PC are always searched. Can't be set in workspace settings."
+        },
+        "mctools.debugger.reloadFunctionsOnSave": {
+          "type": "boolean",
+          "scope": "application",
+          "default": false,
+          "markdownDescription": "Run `/reload` in Minecraft when you save a `.mcfunction` file in your workspace while a Minecraft Bedrock Debugger session is attached. Auto save doesn't trigger it, but another extension's save of the file you're editing does. The Debugger reloads every attached session at once, so this never runs while a session connects to another machine, or when Creator Tools can't see every session (in a remote window, or when it started after the window did). When the game connects to this PC's debugger (`listen` mode), the Debugger can't tell where it connected from, so you're asked once per session first. Script reloads are controlled separately by the Debugger's own `minecraft-debugger.reloadOnSourceChanges` settings. Can only be set in your user settings."
         }
       }
-    }
+    },
+    "languages": [
+      {
+        "id": "mcfunction",
+        "aliases": [
+          "Minecraft Bedrock Function",
+          "mcfunction"
+        ],
+        "extensions": [
+          ".mcfunction"
+        ],
+        "configuration": "./language-configuration/mcfunction.json"
+      },
+      {
+        "id": "minecraft-lang",
+        "aliases": [
+          "Minecraft Language File",
+          "lang"
+        ],
+        "extensions": [
+          ".lang"
+        ],
+        "configuration": "./language-configuration/lang.json"
+      },
+      {
+        "id": "molang",
+        "aliases": [
+          "Molang"
+        ],
+        "extensions": [
+          ".molang"
+        ],
+        "configuration": "./language-configuration/molang.json"
+      },
+      {
+        "id": "minecraft-project",
+        "aliases": [
+          "Minecraft Project File"
+        ],
+        "filenames": [
+          ".mcattributes",
+          ".mcdefinitions",
+          ".mcignore"
+        ],
+        "configuration": "./language-configuration/project.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mcfunction",
+        "scopeName": "source.mcfunction.bedrock",
+        "path": "./syntaxes/mcfunction.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.json": "json"
+        }
+      },
+      {
+        "language": "minecraft-lang",
+        "scopeName": "source.minecraft-lang",
+        "path": "./syntaxes/lang.tmLanguage.json"
+      },
+      {
+        "language": "molang",
+        "scopeName": "source.molang",
+        "path": "./syntaxes/molang.tmLanguage.json"
+      },
+      {
+        "language": "minecraft-project",
+        "scopeName": "source.minecraft-project",
+        "path": "./syntaxes/project.tmLanguage.json"
+      }
+    ]
   },
   "devDependencies": {
     "vscode": "*"

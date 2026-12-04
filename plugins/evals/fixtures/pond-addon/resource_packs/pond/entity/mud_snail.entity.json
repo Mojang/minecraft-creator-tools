@@ -1,0 +1,23 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "pond:mud_snail",
+      "materials": {
+        "default": "entity_alphatest"
+      },
+      "textures": {
+        "default": "textures/entity/mud_snail"
+      },
+      "geometry": {
+        "default": "geometry.pond.mud_snail",
+        "hiding": "geometry.pond.mud_snail_hiding"
+      },
+      "render_controllers": ["controller.render.default"],
+      "spawn_egg": {
+        "base_color": "#7A805C",
+        "overlay_color": "#96623A"
+      }
+    }
+  }
+}

@@ -60,8 +60,15 @@ export default class NodeFile extends FileBase implements IFile {
     if (force || this.lastLoadedOrSaved == null) {
       const encoding = StorageUtilities.getEncodingByFileName(this._name);
 
-      if (!fs.existsSync(this.fullPath)) {
+      const storage = this._parentFolder.storage;
+
+      if (!fs.existsSync(this.fullPath) || !storage.canReadFile(this.fullPath)) {
         this._content = null;
+      } else if (storage.skipSymbolicLinks || storage.maxFileBytes !== undefined) {
+        // Guarded storage reads with a hard byte limit (see NodeStorage.readFileBounded).
+        const bytes = storage.readFileBounded(this.fullPath);
+        this._content =
+          bytes === undefined ? null : encoding === EncodingType.ByteBuffer ? bytes : bytes.toString("utf8");
       } else if (encoding === EncodingType.ByteBuffer) {
         // Log.debug(`NodeFS loading '${this.fullPath}' as binary.`);
         const byteResult = fs.readFileSync(this.fullPath);

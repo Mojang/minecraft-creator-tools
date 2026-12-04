@@ -114,11 +114,11 @@ class BlockViewer extends Component<IBlockViewerProps, IBlockViewerState> {
     const canvas = this._canvasRef.current;
     if (!canvas) return;
 
-    // Opaque canvas — clearColor fills gaps, no HTML bleed-through
+    const presentation = renderPresentationFromUrl();
     this._engine = new BABYLON.Engine(canvas, true, {
       preserveDrawingBuffer: true,
-      alpha: false,
-      loseContextOnDispose: renderPresentationFromUrl() !== undefined,
+      alpha: presentation?.environment === "transparent",
+      loseContextOnDispose: presentation !== undefined,
     });
 
     this._scene = new BABYLON.Scene(this._engine);
@@ -356,7 +356,7 @@ class BlockViewer extends Component<IBlockViewerProps, IBlockViewerState> {
             value={currentBlockIndex}
             onChange={this._handleBlockSelect}
             disabled={!isLoaded}
-            aria-label="Select block"
+            aria-label={this.props.intl.formatMessage({ id: "viewer.select_block" })}
           >
             {blockTypes.map((bt, index) => (
               <option key={bt.shortId} value={index}>
@@ -396,8 +396,14 @@ class BlockViewer extends Component<IBlockViewerProps, IBlockViewerState> {
                   className="bv-color-swatch"
                   style={{ backgroundColor: currentBlockType.mapColor }}
                   role="img"
-                  aria-label={`Map color: ${currentBlockType.mapColor}`}
-                  title={`Map color: ${currentBlockType.mapColor}`}
+                  aria-label={this.props.intl.formatMessage(
+                    { id: "viewer.map_color" },
+                    { color: currentBlockType.mapColor }
+                  )}
+                  title={this.props.intl.formatMessage(
+                    { id: "viewer.map_color" },
+                    { color: currentBlockType.mapColor }
+                  )}
                 />
               )}
             </div>

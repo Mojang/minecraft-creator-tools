@@ -1,0 +1,25 @@
+{
+  "format_version": "1.21.90",
+  "minecraft:block": {
+    "description": {
+      "identifier": "chime:chime_block",
+      "menu_category": {
+        "category": "construction"
+      }
+    },
+    "components": {
+      "chime:ring": {},
+      "minecraft:destructible_by_mining": {
+        "seconds_to_destroy": 1
+      },
+      "minecraft:map_color": "#C9A0DC",
+      "minecraft:geometry": "minecraft:geometry.full_block",
+      "minecraft:material_instances": {
+        "*": {
+          "texture": "chime_chime_block",
+          "render_method": "opaque"
+        }
+      }
+    }
+  }
+}

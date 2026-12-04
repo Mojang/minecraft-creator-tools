@@ -7,11 +7,14 @@
  * Call after content meshes are built, passing placed roots, never the cached templates
  * VolumeEditor parks at X=10000. World-space vertex bounds include rotations and offsets.
  * Named cameras use one orthographic scale enclosing every preset, not four independent
- * auto-fits. ModelMeshFactory reflects model Z; model front (-Z) is therefore scene +Z.
- * Structure placement reflects X instead: its front remains -Z and east is scene -X.
+ * auto-fits. ModelMeshFactory turns models 180° about Y in these left-handed scenes, so the
+ * model front (-Z) is scene +Z and model +X is scene -X. Structure placement reflects X: its
+ * front remains -Z and east is scene -X. Either way, sideX = -1 views the content's +X side.
  *
  * The capture bridge renders synchronously before reading WebGL (no preserveDrawingBuffer
- * dependency). Playwright composes sheet labels outside the scene and checks bridge errors.
+ * dependency). Callers await whenReady() first: ModelMeshFactory binds a 1x1 placeholder while
+ * a texture decodes and records the decode as material.metadata.textureLoad, so publishing the
+ * presentation does not mean the real texture is on screen yet. Playwright composes sheet labels outside the scene and checks bridge errors.
  * CLI engines also release their native WebGL context on disposal rather than
  * waiting for page teardown.
  * No URL opt-in means no changes to interactive viewers, MCP previews, or sprite atlases.
@@ -43,7 +46,47 @@ export function setPresentationCameraPose(camera: B.TargetCamera, target: B.Vect
   }
 }
 
+/**
+ * Waits for the texture decodes ModelMeshFactory recorded on these meshes' materials. Throws when
+ * one fails or they don't finish within timeoutMs, so a capture fails instead of saving the gray
+ * placeholder.
+ */
+export async function waitForTextureLoads(meshes: B.AbstractMesh[], timeoutMs: number): Promise<void> {
+  const loads = new Set<Promise<unknown>>();
+  for (const mesh of meshes) {
+    const load = mesh.material?.metadata?.textureLoad;
+    if (load instanceof Promise) loads.add(load);
+  }
+  if (loads.size === 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const results = await Promise.race([
+      Promise.all(loads),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]);
+    if (!results) throw new Error(`Model textures did not finish loading within ${timeoutMs}ms.`);
+    if (results.includes(false)) throw new Error("A model texture could not be decoded.");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Waits until every mesh can draw. isReady(true) compiles any effect that new lights and shadows
+ * invalidated, and scene.render() skips a mesh whose effect isn't ready, so a capture before then
+ * would leave it out. Throws at the deadline.
+ */
+export async function waitForMeshesReady(meshes: B.AbstractMesh[], deadline: number): Promise<void> {
+  while (!meshes.every((mesh) => mesh.isDisposed() || mesh.isReady(true))) {
+    if (Date.now() >= deadline) throw new Error("The model did not become ready to draw before capture.");
+    await new Promise((resolve) => setTimeout(resolve, 16));
+  }
+}
+
 export default class RenderPresentationScene implements RenderCapture {
+  private meshes: B.AbstractMesh[];
   private min = new B.Vector3(Infinity, Infinity, Infinity);
   private max = new B.Vector3(-Infinity, -Infinity, -Infinity);
   private center: B.Vector3;
@@ -68,6 +111,7 @@ export default class RenderPresentationScene implements RenderCapture {
       (mesh) => mesh.getTotalVertices() > 0 && mesh.isEnabled() && mesh.isVisible
     );
     if (meshes.length === 0) throw new Error("No renderable geometry was loaded.");
+    this.meshes = meshes;
     if (options.skeleton) {
       for (const root of roots) {
         const joints: SkeletonJoint[] | undefined = root.metadata?.modelSkeleton;
@@ -89,7 +133,8 @@ export default class RenderPresentationScene implements RenderCapture {
     this.scene.blockMaterialDirtyMechanism = false;
     this.scene.fogMode = B.Scene.FOGMODE_NONE;
     this.scene.ambientColor = B.Color3.Black();
-    this.scene.clearColor = new B.Color4(0.21, 0.21, 0.21, 1);
+    this.scene.clearColor =
+      options.environment === "transparent" ? new B.Color4(0, 0, 0, 0) : new B.Color4(0.21, 0.21, 0.21, 1);
     for (const light of [...scene.lights]) light.dispose();
     this.applyAppearance(meshes);
     this.createStage(meshes);
@@ -160,7 +205,7 @@ export default class RenderPresentationScene implements RenderCapture {
     key.shadowMaxZ = this.span * 6;
     let groundColor = "#454545";
     let gridColor = "#505050";
-    if (this.options.environment !== "neutral") {
+    if (this.options.environment !== "neutral" && this.options.environment !== "transparent") {
       const palette = {
         plains: { sky: "#94b6ca", ground: "#707d59", grid: "#839069" },
         desert: { sky: "#bfc7c9", ground: "#b4a17b", grid: "#c7b48c" },
@@ -218,6 +263,7 @@ export default class RenderPresentationScene implements RenderCapture {
     texture.anisotropicFilteringLevel = 16;
     material.diffuseTexture = texture;
     ground.material = material;
+    ground.setEnabled(this.options.environment !== "transparent");
     this.ground = ground;
     this.grid = texture;
     this.groundColor = groundColor;
@@ -267,6 +313,12 @@ export default class RenderPresentationScene implements RenderCapture {
     this.camera.orthoBottom = -halfHeight;
     this.camera.orthoLeft = -halfHeight * aspect;
     this.camera.orthoRight = halfHeight * aspect;
+  }
+
+  async whenReady(timeoutMs = 30000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    await waitForTextureLoads(this.meshes, timeoutMs);
+    await waitForMeshesReady([...this.meshes, this.ground], deadline);
   }
 
   capture(view: RenderView | undefined, width: number, height: number): string {

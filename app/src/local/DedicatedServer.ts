@@ -207,7 +207,7 @@
  * stage-specific recovery actions.
  *
  * 1. On "Server started": verify server.properties debugger settings
- *    (allow-inbound-script-debugging), then wait DEBUG_LISTEN_DELAY_MS
+ *    (allow-inbound-script-debugging), then wait timings.debugListenDelayMs
  * 2. Reserve a collision-free dynamic debug port (DebugPortRegistry;
  *    preferred: base port + 12, e.g., 19144 for slot 0)
  * 3. Send `script debugger listen <port>` and wait for the parsed
@@ -306,7 +306,10 @@ import IActionSetData from "../actions/IActionSetData";
 import IStorage from "../storage/IStorage";
 import NodeFile from "./NodeFile";
 import ZipStorage from "../storage/ZipStorage";
-import MinecraftDebugClient, { PROTOCOL_HANDSHAKE_TIMEOUT_MS } from "../debugger/MinecraftDebugClient";
+import MinecraftDebugClient, {
+  DEFAULT_DEBUG_CLIENT_TIMINGS,
+  IDebugClientTimings,
+} from "../debugger/MinecraftDebugClient";
 import {
   IStatData,
   IDebugSessionInfo,
@@ -368,17 +371,52 @@ const PLAYER_POSITION_POLL_INTERVAL = 5000;
 // Minimum distance (in blocks) to consider a "major" move worth reporting
 const PLAYER_MOVE_THRESHOLD = 2;
 
-// Delay after "Server started" before issuing `script debugger listen`, so BDS
-// finishes its startup work before taking the listener command.
-const DEBUG_LISTEN_DELAY_MS = 3000;
-// How long to wait for the parsed "Debugger listening" confirmation before the
-// flow is marked failed. There is deliberately no success-shaped fallback: if
-// BDS never confirms, we fail with a listener-readiness error, we do not
-// pretend the listener is up and surface a misleading TCP error later.
-const DEBUG_LISTENER_READY_TIMEOUT_MS = 15000;
-// Reconnect backoff for dropped debug connections while the server still runs
+// Reconnect budget for dropped debug connections while the server still runs
 const DEBUG_RECONNECT_MAX_ATTEMPTS = 5;
-const DEBUG_RECONNECT_BASE_DELAY_MS = 2000;
+
+/**
+ * Debugger and restart timing windows. Production uses
+ * DEFAULT_DEDICATED_SERVER_TIMINGS; tests pass short values through the
+ * constructor so they never wait out the real windows.
+ */
+export interface IDedicatedServerTimings {
+  /**
+   * Delay after "Server started" before issuing `script debugger listen`, so
+   * BDS finishes its startup work before taking the listener command.
+   */
+  debugListenDelayMs: number;
+  /**
+   * How long to wait for the parsed "Debugger listening" confirmation (or, in
+   * the outbound direction, for BDS to dial in) before the flow is marked
+   * failed. There is deliberately no success-shaped fallback: if BDS never
+   * confirms, we fail with a listener-readiness error, we do not pretend the
+   * listener is up and surface a misleading TCP error later.
+   */
+  debugListenerReadyTimeoutMs: number;
+  /** First reconnect backoff for a dropped debug connection; doubles per attempt. */
+  debugReconnectBaseDelayMs: number;
+  /**
+   * Scheduling slack reattachDebugClient() adds to the client's handshake
+   * window while it waits for the negotiation to settle.
+   */
+  reattachSettleSlackMs: number;
+  /** First auto-restart backoff after an unexpected stop; doubles per recent start. */
+  autoRestartBaseDelayMs: number;
+  /** Retry and handshake timings for every MinecraftDebugClient this server creates. */
+  debugClient?: Partial<IDebugClientTimings>;
+}
+
+export const DEFAULT_DEDICATED_SERVER_TIMINGS: Readonly<IDedicatedServerTimings> = Object.freeze({
+  debugListenDelayMs: 3000,
+  debugListenerReadyTimeoutMs: 15000,
+  debugReconnectBaseDelayMs: 2000,
+  reattachSettleSlackMs: 2000,
+  autoRestartBaseDelayMs: 1000,
+});
+
+export interface IDedicatedServerOptions {
+  timings?: Partial<IDedicatedServerTimings>;
+}
 
 // How long a restart waits for the previous child process to terminate
 // before failing. stopServer force-kills after 10s, so exit is expected well
@@ -678,18 +716,27 @@ export default class DedicatedServer {
 
   #updateIds: { [id: string]: boolean } = {};
 
+  #timings: Readonly<IDedicatedServerTimings>;
+
+  /** Effective debugger and restart timing windows for this server. */
+  public get timings(): Readonly<IDedicatedServerTimings> {
+    return this.#timings;
+  }
+
   constructor(
     name: string,
     dsm: ServerManager,
     env: LocalEnvironment,
     serverPath: string,
-    worldBackupContainerFolder: IFolder
+    worldBackupContainerFolder: IFolder,
+    options?: IDedicatedServerOptions
   ) {
     this.name = name;
     this.serverPath = serverPath;
     this.#worldBackupContainerFolder = worldBackupContainerFolder;
     this.#dsm = dsm;
     this.#env = env;
+    this.#timings = { ...DEFAULT_DEDICATED_SERVER_TIMINGS, ...options?.timings };
 
     this.config = new ServerConfigManager();
     this.config.ensureDefaultConfig();
@@ -1985,13 +2032,15 @@ export default class DedicatedServer {
       }
 
       // Try to ensure that we're not restarting the server in an endless loop.
-      // Use exponential backoff: 1s, 2s, 4s, 8s delays between restarts.
+      // Use exponential backoff: 1s, 2s, 4s, 8s delays between restarts
+      // (with the default autoRestartBaseDelayMs of 1s).
       // Only try to restart up to 4 times in a 60 second window.
       const recentStarts = this.getRecentStarts(60000);
 
       if (recentStarts < 4) {
         // Calculate backoff delay: 2^(recentStarts-1) seconds, starting at 1 second
-        const backoffMs = Math.min(1000 * Math.pow(2, recentStarts), 16000);
+        const restartBaseMs = this.#timings.autoRestartBaseDelayMs;
+        const backoffMs = Math.min(restartBaseMs * Math.pow(2, recentStarts), restartBaseMs * 16);
 
         this.#dsm.creatorTools.notifyStatusUpdate(
           `Restarting server in ${backoffMs / 1000}s (recent stops: ${recentStarts})`
@@ -2865,7 +2914,7 @@ export default class DedicatedServer {
       this.startDebuggerListener().catch((e: unknown) => {
         Log.error(`[Debug] Unexpected error from the debugger listener startup: ${e}`);
       });
-    }, DEBUG_LISTEN_DELAY_MS);
+    }, this.#timings.debugListenDelayMs);
   }
 
   /**
@@ -3017,6 +3066,7 @@ export default class DedicatedServer {
 
     this.#debuggerLifecycle.transition(DebuggerLifecycleStage.waitingForReadiness, `port ${port}`);
 
+    const readyTimeoutMs = this.#timings.debugListenerReadyTimeoutMs;
     this.#debugListenerReadyTimeout = setTimeout(() => {
       this.#debugListenerReadyTimeout = undefined;
 
@@ -3029,10 +3079,10 @@ export default class DedicatedServer {
         this.#awaitingDebuggerListening = false;
         this.failDebugger(
           DebuggerFailureKind.listenerReadiness,
-          `BDS did not confirm 'Debugger listening' on port ${port} within ${DEBUG_LISTENER_READY_TIMEOUT_MS / 1000}s.`
+          `BDS did not confirm 'Debugger listening' on port ${port} within ${readyTimeoutMs / 1000}s.`
         );
       }
-    }, DEBUG_LISTENER_READY_TIMEOUT_MS);
+    }, readyTimeoutMs);
   }
 
   /**
@@ -3147,7 +3197,7 @@ export default class DedicatedServer {
     const startsAtConnect = this.#starts;
     this.#debuggerLifecycle.transition(DebuggerLifecycleStage.connectingTcp, `localhost:${port}`);
 
-    const client = new MinecraftDebugClient();
+    const client = new MinecraftDebugClient(this.#timings.debugClient);
     this.#debugClient = client;
     this.wireDebugClientEvents(client, startsAtConnect, port);
 
@@ -3225,7 +3275,7 @@ export default class DedicatedServer {
 
     const startsAtConnect = this.#starts;
 
-    const client = new MinecraftDebugClient();
+    const client = new MinecraftDebugClient(this.#timings.debugClient);
     this.#debugClient = client;
     this.wireDebugClientEvents(client, startsAtConnect, port);
 
@@ -3238,7 +3288,7 @@ export default class DedicatedServer {
       // Arm the accept listener BEFORE asking BDS to dial: serve() binds
       // synchronously relative to its first await, so the command can never
       // race an unbound port.
-      const accepted = client.serve("127.0.0.1", port, DEBUG_LISTENER_READY_TIMEOUT_MS);
+      const accepted = client.serve("127.0.0.1", port, this.#timings.debugListenerReadyTimeoutMs);
 
       // Swallow-and-inspect below: an unhandled rejection here would escape
       // the floating callers (listen-delay timer, reconnect timer).
@@ -3484,7 +3534,7 @@ export default class DedicatedServer {
 
     this.#debugReconnectAttempts++;
 
-    const delayMs = DEBUG_RECONNECT_BASE_DELAY_MS * Math.pow(2, this.#debugReconnectAttempts - 1);
+    const delayMs = this.#timings.debugReconnectBaseDelayMs * Math.pow(2, this.#debugReconnectAttempts - 1);
 
     this.#debuggerLifecycle.transition(
       DebuggerLifecycleStage.reconnecting,
@@ -3715,10 +3765,12 @@ export default class DedicatedServer {
     // slow-but-valid negotiation is never reported as disconnected. Re-read
     // the field each iteration: a handshake failure clears it via the
     // disconnect handler.
-    const deadline = Date.now() + PROTOCOL_HANDSHAKE_TIMEOUT_MS + 2000;
+    //
     // Cast: TS control-flow narrowing pinned #debugClient to undefined from
     // the discard above and doesn't see connectDebugClient's reassignment.
     let client = this.#debugClient as MinecraftDebugClient | undefined;
+    const handshakeTimeoutMs = client?.timings.handshakeTimeoutMs ?? DEFAULT_DEBUG_CLIENT_TIMINGS.handshakeTimeoutMs;
+    const deadline = Date.now() + handshakeTimeoutMs + this.#timings.reattachSettleSlackMs;
     while (Date.now() < deadline && client !== undefined && client.state === DebugConnectionState.Connecting) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       client = this.#debugClient as MinecraftDebugClient | undefined;

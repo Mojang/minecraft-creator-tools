@@ -102,6 +102,10 @@ describe("CLI render presentation contract", () => {
     assert.equal(resolveRenderPresentationOptions({ appearance: "clay" }, inherited).timeOfDay, "sunset");
     assert.throws(() => resolveRenderPresentationOptions({ environment: "neutral", timeOfDay: "night" }, inherited));
   });
+  it("accepts a transparent environment without biome-only time", () => {
+    assert.equal(resolveRenderPresentationOptions({ environment: "transparent" }).environment, "transparent");
+    assert.throws(() => resolveRenderPresentationOptions({ environment: "transparent", timeOfDay: "night" }));
+  });
   it("accepts all-views without an explicit view and validates before the action", () => {
     const command = new Command().exitOverride().configureOutput({ writeErr: () => {} });
     configureRenderPresentationOptions(command);

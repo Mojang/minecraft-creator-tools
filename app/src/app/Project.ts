@@ -47,6 +47,32 @@
  * - Pack objects wrap manifest files and provide pack-level operations
  * - hasMultiplePacksOfSameType affects folder structure assumptions
  *
+ * ARCHIVES (.mcaddon, .mcpack, .zip, ...):
+ * ----------------------------------------
+ * - Items inside an archive have project paths like "/addon.mcaddon#/demo_bp.mcpack#/manifest.json";
+ *   inference builds them from the chain of archive paths.
+ * - A pack's own path comes from its folder's getFolderRelativePath(), which uses folder extended
+ *   paths, so the two only agree if each archive storage's storagePath keeps the whole chain
+ *   (StorageUtilities.getContainerStoragePath). When an archive inside another archive dropped the
+ *   outer prefix, its packs couldn't find their manifests ("Packs must have exactly one manifest").
+ *   Build the chain from storage-relative paths: files and folders on disk report absolute OS paths
+ *   in fullPath/extendedPath, which breaks item lookups and, on Windows, pack paths.
+ * - Pack.getPackItems() leaves out the contents of archives saved inside a pack's folder; those
+ *   archives' packs are separate packs.
+ * - An archive saved in the project is a separate package (a packaged copy or backup): its packs
+ *   never stand in for the project's unpacked packs, even with the same UUIDs, so cross-pack lookups
+ *   such as a recipe naming a block must not resolve across that boundary. Within a package, a pack
+ *   can only use definitions from itself, the packs it depends on, and, for a pack embedded in a
+ *   world, the packs the world applies (ProjectItemUtilities.isAlwaysLoadedWith).
+ *   Embedded packs from different worlds and saved backups inside an opened package stay separate.
+ *   Uploaded packages can set projectFolder directly without projectCabinetFile; only at the
+ *   storage root does storage.containerFile identify the enclosing package for block-link scope.
+ *   StorageUtilities.getContainerPathParts splits a project path at its archives.
+ * - Creator Tools' own working folders (design_packs/, .mct/) count only beside the packs at the
+ *   root of the project or of an archive in it; a same-named folder inside a pack, or beside the
+ *   manifest of a root that's itself a pack (such as an .mcpack), ships with the pack
+ *   (ProjectItemUtilities.isInCreatorToolsFolder).
+ *
  * VARIANTS:
  * ---------
  * - variants: { [label]: ProjectVariant } - Alternative configurations
@@ -342,6 +368,7 @@ export default class Project {
 
   /** Pending external file removals, keyed by storage path */
   #pendingExternalRemoves: Set<string> = new Set();
+  #subscribedContainerStorages: Set<IStorage> = new Set();
 
   /** Debounce time for external file changes in milliseconds */
   static readonly EXTERNAL_CHANGE_DEBOUNCE_MS = 500;
@@ -544,6 +571,11 @@ export default class Project {
     this.#accessoryFilePaths = files;
   }
 
+  // When true, the indevInfoSet skips the full world-data block scan (see
+  // ProjectInfoSet.skipWorldDataBlockCounts). Hosts that validate in a shared
+  // process, such as the VS Code extension, set this to bound time and memory.
+  public skipIndevWorldDataBlockCounts = false;
+
   // This property is a maintained and updated "in development" info set
   // that contains errors and validation information useful while a project is
   // in develpoment. For other validator suites, instantiate a ProjectInfoSet
@@ -551,6 +583,7 @@ export default class Project {
   public get indevInfoSet() {
     if (!this.#indevInfoSet) {
       this.#indevInfoSet = new ProjectInfoSet(this, ProjectInfoSuite.defaultInDevelopment);
+      this.#indevInfoSet.skipWorldDataBlockCounts = this.skipIndevWorldDataBlockCounts;
     }
 
     return this.#indevInfoSet;
@@ -1927,21 +1960,7 @@ export default class Project {
                   }
                 }
 
-                infoSet.items = serializedInfoItems.map((s) => {
-                  const infoItem = new ProjectInfoItem(
-                    s.itemType,
-                    s.generatorId,
-                    s.generatorIndex,
-                    s.message,
-                    s.projectItemStoragePath ? itemsByPath.get(s.projectItemStoragePath) : undefined,
-                    s.data,
-                    s.content
-                  );
-                  if (s.featureSets) {
-                    infoItem.featureSets = s.featureSets;
-                  }
-                  return infoItem;
-                });
+                infoSet.items = serializedInfoItems.map((s) => ProjectInfoItem.fromSerializable(s, itemsByPath));
 
                 // Annotation generators read live files after their awaits, so generation checks alone are insufficient.
                 await infoSet.markGenerationCompleteAsync();
@@ -2225,6 +2244,7 @@ export default class Project {
 
   clearFolders() {
     this._unapplyFromProjectFolder();
+    this._unsubscribeFromContainerStorages();
 
     if (this.#projectFolder) {
       this.#projectFolder.clearAllManagers();
@@ -2417,6 +2437,8 @@ export default class Project {
   }
 
   dispose() {
+    this._unsubscribeFromContainerStorages();
+
     if (this.#projectFolder) {
       this._unapplyFromProjectFolder();
       this.#projectFolder.dispose();
@@ -2807,7 +2829,20 @@ export default class Project {
     }
   }
 
+  /**
+   * When false, archives in the project folder (.mcpack, .mcaddon, .mcworld, .zip, and so on) are
+   * listed as items but not opened, so a scan never inflates their entries. Tools that preview a
+   * folder an agent names, such as renderProjectContent, turn it off. skippedArchives counts them.
+   */
+  expandArchives = true;
+  skippedArchives = 0;
+
   async inferProjectItemsFromZipFile(projectPath: string, file: IFile, force?: boolean): Promise<string | undefined> {
+    if (!this.expandArchives) {
+      this.skippedArchives++;
+      return undefined;
+    }
+
     let operId = await this.creatorTools.notifyOperationStarted("Loading package file " + file.name);
 
     if (!file.isContentLoaded) {
@@ -3187,7 +3222,11 @@ export default class Project {
           if (childFile.fileContainerStorage && storageFolder && typeof storageFolder !== "string") {
             containerFiles.push(childFile);
 
-            childFile.fileContainerStorage.onFileContentsUpdated.subscribe(this._handleProjectFileContentsUpdated);
+            // subscribe() accepts duplicates, so re-inferring the same container must not add a second handler.
+            if (!this.#subscribedContainerStorages.has(childFile.fileContainerStorage)) {
+              childFile.fileContainerStorage.onFileContentsUpdated.subscribe(this._handleProjectFileContentsUpdated);
+              this.#subscribedContainerStorages.add(childFile.fileContainerStorage);
+            }
 
             await this.processProjectFolder(storageFolder, containerFiles);
           }
@@ -3912,6 +3951,7 @@ export default class Project {
   setProjectFolder(newFolder: IFolder) {
     if (this.#projectFolder !== newFolder) {
       this._unapplyFromProjectFolder();
+      this._unsubscribeFromContainerStorages();
 
       this.#projectFolder = newFolder;
       this.#folderStructureLoaded = false;
@@ -3931,6 +3971,27 @@ export default class Project {
         await this.loadPreferencesAndFolder();
       }
     }
+  }
+
+  /**
+   * Stops this project listening to its folder's storage (and any container storages it subscribed to) without
+   * disposing the folder tree, so a shared storage can outlive a project that is being thrown away.
+   */
+  detachFromProjectFolder() {
+    this._unapplyFromProjectFolder();
+    this._unsubscribeFromContainerStorages();
+  }
+
+  /**
+   * Releases the content-update listeners added to nested container storages (.mcpack, .zip, ...) during
+   * inference. Call whenever this project stops owning its folder tree, so old containers can't keep
+   * delivering updates into a reloaded or re-rooted project.
+   */
+  private _unsubscribeFromContainerStorages() {
+    for (const containerStorage of this.#subscribedContainerStorages) {
+      containerStorage.onFileContentsUpdated.unsubscribe(this._handleProjectFileContentsUpdated);
+    }
+    this.#subscribedContainerStorages.clear();
   }
 
   _unapplyFromProjectFolder() {

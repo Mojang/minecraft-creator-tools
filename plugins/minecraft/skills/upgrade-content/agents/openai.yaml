@@ -1,0 +1,7 @@
+interface:
+  display_name: "Upgrade Content"
+  short_description: "Upgrade an old Minecraft add-on to a newer version"
+  icon_small: "./assets/icon-small.png"
+  icon_large: "./assets/icon.png"
+  brand_color: "#52A535"
+  default_prompt: "Use $upgrade-content to upgrade my old add-on and its functions to the latest Minecraft."

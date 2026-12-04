@@ -40,6 +40,7 @@ import { ScriptModuleRulePairs } from "./validationRulePairs/ScriptModuleRulePai
 import { BlocksCatalogRulePairs } from "./validationRulePairs/BlocksCatalogRulePairs";
 import { EntityTypeRulePairs } from "./validationRulePairs/EntityTypeRulePairs";
 import { ItemTypeRulePairs } from "./validationRulePairs/ItemTypeRulePairs";
+import { MarketplaceArtRulePairs } from "./validationRulePairs/MarketplaceArtRulePairs";
 
 export { coveragePairFromBase };
 export type { ICoveragePairSideSpec, ICoveragePairSpec };
@@ -234,4 +235,5 @@ export const ValidationRuleCoveragePairs: readonly ValidationRuleCoveragePair[] 
   ...BlocksCatalogRulePairs,
   ...EntityTypeRulePairs,
   ...ItemTypeRulePairs,
+  ...MarketplaceArtRulePairs,
 ];

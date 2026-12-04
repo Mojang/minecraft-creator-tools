@@ -11,7 +11,7 @@
 //
 // Each behavior pack is paired with the resource pack it depends on (manifest dependencies), then by
 // matching folder name, then with the only resource pack if there's just one. Names default to the
-// ID in title case (swamp_goblin -> Swamp Goblin); pass --name to set them. Existing names are never
+// ID in title case (frost_troll -> Frost Troll); pass --name to set them. Existing names are never
 // changed. Exits 1 if anything couldn't be named, so the caller knows the work is incomplete.
 
 import fs from "node:fs";

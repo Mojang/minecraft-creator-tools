@@ -1,0 +1,23 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Pond Life",
+    "description": "Adds a mud snail, a stone birdbath, and a garden pond structure.",
+    "uuid": "7334e577-3ee3-4f0a-85f6-fc3ab7b11bf4",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 21, 70]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "97828689-fe78-4905-bfa1-8f46599b823e",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "874216b4-1b5e-43b0-bb21-4864ee57bf4e",
+      "version": [1, 0, 0]
+    }
+  ]
+}

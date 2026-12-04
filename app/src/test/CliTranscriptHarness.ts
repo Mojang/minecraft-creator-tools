@@ -81,6 +81,9 @@ export interface ITranscriptStep {
    */
   args: string[];
 
+  /** Optional test-only Node preloads; omitted by default, leaving the built CLI invocation unchanged. */
+  nodeArgs?: string[];
+
   /** Folder to run in, relative to <work>. Defaults to <work>. */
   cwd?: string;
 
@@ -153,6 +156,8 @@ export const STRIPPED_ENV_VARS = [
   // Set explicitly from TestVersionPin.ts.
   "MCT_TEST_PINNED_MC_VERSION",
   "MCT_TEST_PINNED_MC_PREVIEW_VERSION",
+  // Makes metadata lookups give up sooner; only the metadata request tests set it.
+  "MCT_TEST_METADATA_TIMEOUT_MS",
   // Replaced with NetworkBlocker's address. NO_PROXY could otherwise let a request through, and
   // NODE_USE_ENV_PROXY makes Node 22 print a warning.
   "HTTP_PROXY",
@@ -717,7 +722,7 @@ export default class CliTranscriptHarness {
 
     const result = await new Promise<{ code: number | null; signal: string | null; timedOut: boolean }>(
       (resolve, reject) => {
-        const child = spawn(process.execPath, [this.cliPath, ...step.args], {
+        const child = spawn(process.execPath, [...(step.nodeArgs ?? []), this.cliPath, ...step.args], {
           cwd: step.cwd ? path.join(this.workFolder, step.cwd) : this.workFolder,
           env,
           stdio: ["ignore", "pipe", "pipe"],

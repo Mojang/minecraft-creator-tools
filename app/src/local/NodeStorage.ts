@@ -61,6 +61,102 @@ export default class NodeStorage extends StorageBase implements IStorage, IWatch
 
   rootFolder: NodeFolder;
 
+  /**
+   * When true, the storage stays inside its folder: listings leave out symbolic links (and Windows
+   * junctions), and a file isn't read when it's a link or its real path is outside the root (it was
+   * swapped for a link after the listing). Tools that read a folder an agent names, such as
+   * renderProjectContent, set it.
+   */
+  skipSymbolicLinks = false;
+
+  /** When set, files larger than this many bytes aren't read; their content stays null. */
+  maxFileBytes: number | undefined;
+
+  /** Links and files that skipSymbolicLinks or maxFileBytes left out, so a tool can say why something is missing. */
+  readonly skipped = { links: 0, largeFiles: 0 };
+
+  private _realRootPath: string | undefined;
+
+  /**
+   * Whether a file may be read under skipSymbolicLinks and maxFileBytes. Counts the ones it refuses
+   * in `skipped`. Always true when neither is set.
+   */
+  canReadFile(fullPath: string): boolean {
+    if (!this.skipSymbolicLinks && this.maxFileBytes === undefined) {
+      return true;
+    }
+
+    try {
+      const stat = fs.lstatSync(fullPath);
+
+      if (this.skipSymbolicLinks) {
+        this._realRootPath ??= fs.realpathSync(this.rootPath);
+        const realPath = fs.realpathSync(fullPath);
+
+        if (stat.isSymbolicLink() || !realPath.startsWith(NodeStorage.ensureEndsWithDelimiter(this._realRootPath))) {
+          this.skipped.links++;
+          return false;
+        }
+      }
+
+      if (this.maxFileBytes !== undefined && stat.size > this.maxFileBytes) {
+        this.skipped.largeFiles++;
+        return false;
+      }
+    } catch {
+      return false;
+    }
+
+    return true;
+  }
+
+  /**
+   * Reads a file for storage with skipSymbolicLinks or maxFileBytes set: through one descriptor,
+   * without following a link at the end of the path (where the OS supports O_NOFOLLOW), and never
+   * more than maxFileBytes, so a file that grew or was replaced after canReadFile() checked it isn't
+   * read whole. Returns undefined, counted in `skipped`, for a link or a file over the limit, and
+   * undefined for a file that can't be opened.
+   */
+  readFileBounded(fullPath: string): Buffer | undefined {
+    const noFollow = this.skipSymbolicLinks ? (fs.constants.O_NOFOLLOW ?? 0) : 0;
+    let fd: number;
+
+    try {
+      fd = fs.openSync(fullPath, fs.constants.O_RDONLY | noFollow);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+        this.skipped.links++;
+      }
+      return undefined;
+    }
+
+    try {
+      const limit = this.maxFileBytes ?? Number.MAX_SAFE_INTEGER;
+      const chunk = Buffer.allocUnsafe(Math.min(limit + 1, 1024 * 1024));
+      const chunks: Buffer[] = [];
+      let total = 0;
+
+      while (total <= limit) {
+        const read = fs.readSync(fd, chunk, 0, Math.min(chunk.length, limit + 1 - total), null);
+        if (read === 0) {
+          break;
+        }
+
+        chunks.push(Buffer.from(chunk.subarray(0, read)));
+        total += read;
+      }
+
+      if (total > limit) {
+        this.skipped.largeFiles++;
+        return undefined;
+      }
+
+      return Buffer.concat(chunks, total);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
   static platformFolderDelimiter = path.sep;
 
   /** Active file system watchers, keyed by watcher ID */

@@ -238,6 +238,22 @@ async function fillCreatorName(page: Page, value = "Test Creator"): Promise<void
   }
 }
 
+// ── Screens that must stay fully localized ──
+
+/**
+ * Screens whose tests fail on any unlocalized text. Ids match the
+ * `<id>-unlocalized.json` attachment of each test. Every other screen only
+ * reports what it finds. Add a screen once its attachment is empty; see
+ * docs/Localization.md ("CI checks").
+ */
+const FULLY_LOCALIZED_SCREENS = new Set<string>(["home", "dialog", "blockviewer"]);
+
+function expectScreenLocalized(screen: string, failures: UnlocalizedString[]): void {
+  if (FULLY_LOCALIZED_SCREENS.has(screen)) {
+    expect(failures, `unlocalized text on the "${screen}" screen`).toEqual([]);
+  }
+}
+
 // ── Test suite ──
 
 test.describe("Pseudo-Locale Coverage @locale", () => {
@@ -266,15 +282,13 @@ test.describe("Pseudo-Locale Coverage @locale", () => {
       console.log(`  Total: ${failures.length} unlocalized strings\n`);
     }
 
-    // Soft-fail: report but don't break the build yet.
-    // Change to expect(failures).toHaveLength(0) once fully localized.
-    expect(failures.length).toBeGreaterThanOrEqual(0);
-
     // Always attach the report for visibility
     test.info().attach("home-unlocalized.json", {
       body: JSON.stringify(failures, null, 2),
       contentType: "application/json",
     });
+
+    expectScreenLocalized("home", failures);
   });
 
   test("project editor — all visible text should be localized", async ({ page }) => {
@@ -336,12 +350,12 @@ test.describe("Pseudo-Locale Coverage @locale", () => {
       console.log(`  Total: ${failures.length} unlocalized strings\n`);
     }
 
-    expect(failures.length).toBeGreaterThanOrEqual(0);
-
     test.info().attach("editor-unlocalized.json", {
       body: JSON.stringify(failures, null, 2),
       contentType: "application/json",
     });
+
+    expectScreenLocalized("editor", failures);
   });
 
   test("block viewer — all visible text should be localized", async ({ page }) => {
@@ -360,12 +374,12 @@ test.describe("Pseudo-Locale Coverage @locale", () => {
       console.log(`  Total: ${failures.length} unlocalized strings\n`);
     }
 
-    expect(failures.length).toBeGreaterThanOrEqual(0);
-
     test.info().attach("blockviewer-unlocalized.json", {
       body: JSON.stringify(failures, null, 2),
       contentType: "application/json",
     });
+
+    expectScreenLocalized("blockviewer", failures);
   });
 
   test("mob viewer — all visible text should be localized", async ({ page }) => {
@@ -384,12 +398,12 @@ test.describe("Pseudo-Locale Coverage @locale", () => {
       console.log(`  Total: ${failures.length} unlocalized strings\n`);
     }
 
-    expect(failures.length).toBeGreaterThanOrEqual(0);
-
     test.info().attach("mobviewer-unlocalized.json", {
       body: JSON.stringify(failures, null, 2),
       contentType: "application/json",
     });
+
+    expectScreenLocalized("mobviewer", failures);
   });
 
   test("project creation dialog — dialog text and attributes should be localized", async ({ page }) => {
@@ -438,12 +452,12 @@ test.describe("Pseudo-Locale Coverage @locale", () => {
       console.log(`  Total: ${failures.length} unlocalized strings\n`);
     }
 
-    expect(failures.length).toBeGreaterThanOrEqual(0);
-
     test.info().attach("dialog-unlocalized.json", {
       body: JSON.stringify(failures, null, 2),
       contentType: "application/json",
     });
+
+    expectScreenLocalized("dialog", failures);
   });
 
   test("project editor with delete confirmation — dialog buttons should be localized", async ({ page }) => {
@@ -517,12 +531,12 @@ test.describe("Pseudo-Locale Coverage @locale", () => {
           console.log(`  Total: ${failures.length} unlocalized strings\n`);
         }
 
-        expect(failures.length).toBeGreaterThanOrEqual(0);
-
         test.info().attach("delete-dialog-unlocalized.json", {
           body: JSON.stringify(failures, null, 2),
           contentType: "application/json",
         });
+
+        expectScreenLocalized("delete-dialog", failures);
         return;
       }
       // Close context menu
@@ -541,12 +555,12 @@ test.describe("Pseudo-Locale Coverage @locale", () => {
       console.log(`  Total: ${failures.length} unlocalized strings\n`);
     }
 
-    expect(failures.length).toBeGreaterThanOrEqual(0);
-
     test.info().attach("editor-dialog-unlocalized.json", {
       body: JSON.stringify(failures, null, 2),
       contentType: "application/json",
     });
+
+    expectScreenLocalized("editor-dialog", failures);
   });
 
   test("code start page — all visible text should be localized", async ({ page }) => {
@@ -565,12 +579,12 @@ test.describe("Pseudo-Locale Coverage @locale", () => {
       console.log(`  Total: ${failures.length} unlocalized strings\n`);
     }
 
-    expect(failures.length).toBeGreaterThanOrEqual(0);
-
     test.info().attach("codestartpage-unlocalized.json", {
       body: JSON.stringify(failures, null, 2),
       contentType: "application/json",
     });
+
+    expectScreenLocalized("codestartpage", failures);
   });
 
   test("content wizard — wizard dialog text and attributes should be localized", async ({ page }) => {
@@ -602,12 +616,12 @@ test.describe("Pseudo-Locale Coverage @locale", () => {
       console.log(`  Total: ${failures.length} unlocalized strings\n`);
     }
 
-    expect(failures.length).toBeGreaterThanOrEqual(0);
-
     test.info().attach("contentwizard-unlocalized.json", {
       body: JSON.stringify(failures, null, 2),
       contentType: "application/json",
     });
+
+    expectScreenLocalized("contentwizard", failures);
   });
 
   test("settings page — all visible text should be localized", async ({ page }) => {
@@ -674,11 +688,11 @@ test.describe("Pseudo-Locale Coverage @locale", () => {
       console.log(`  Total: ${failures.length} unlocalized strings\n`);
     }
 
-    expect(failures.length).toBeGreaterThanOrEqual(0);
-
     test.info().attach("settings-unlocalized.json", {
       body: JSON.stringify(failures, null, 2),
       contentType: "application/json",
     });
+
+    expectScreenLocalized("settings", failures);
   });
 });

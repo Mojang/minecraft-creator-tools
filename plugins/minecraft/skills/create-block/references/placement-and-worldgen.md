@@ -6,7 +6,7 @@ Add the `minecraft:placement_direction` trait to the block's `description`, then
 
 ```json
 "description": {
-  "identifier": "demo:crate",
+  "identifier": "demo:kiln",
   "traits": {
     "minecraft:placement_direction": {
       "enabled_states": ["minecraft:cardinal_direction"],
@@ -50,8 +50,8 @@ The generated `minecraft:scatter_feature` also uses an older layout, and validat
 {
   "format_version": "1.21.20",
   "minecraft:scatter_feature": {
-    "description": { "identifier": "gems:ruby_ore_feature" },
-    "places_feature": "gems:ruby_ore_feature_placed",
+    "description": { "identifier": "metals:tin_ore_feature" },
+    "places_feature": "metals:tin_ore_feature_placed",
     "distribution": {
       "iterations": 3,
       "scatter_chance": 100,

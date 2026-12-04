@@ -1,0 +1,41 @@
+[
+  { "query": "upgrade my old bedrock add-on to the latest minecraft version", "should_trigger": true },
+  {
+    "query": "my functions use the old execute @a ~ ~ ~ detect syntax, can you convert them?",
+    "should_trigger": true
+  },
+  { "query": "will my 1.16 add-on still work if I update it to 1.21?", "should_trigger": true },
+  {
+    "query": "raise min_engine_version in my behavior pack, it's still 1.14 and it has functions",
+    "should_trigger": true
+  },
+  {
+    "query": "bump @minecraft/server in my add-on to a newer version without breaking my scripts",
+    "should_trigger": true
+  },
+  { "query": "my mcfunctions use wool 14 data values, convert them to block states", "should_trigger": true },
+  { "query": "move my custom items from format_version 1.20.0 to the current format", "should_trigger": true },
+  {
+    "query": "what would I lose if I upgrade my add-on that uses holiday creator features?",
+    "should_trigger": true
+  },
+  { "query": "will my old command blocks get converted if I upgrade my map's packs?", "should_trigger": true },
+  {
+    "query": "convert the old execute commands in the command blocks of my .mcstructure files",
+    "should_trigger": true
+  },
+  { "query": "update this old 1.16 add-on so it works with current Minecraft", "should_trigger": true },
+  { "query": "update my Java Edition datapack to 1.21 pack_format", "should_trigger": false },
+  { "query": "my Forge mod needs porting to NeoForge 1.21", "should_trigger": false },
+  { "query": "upgrade my Minecraft Bedrock Dedicated Server to the latest version", "should_trigger": false },
+  { "query": "why won't my add-on show up in the resource packs list?", "should_trigger": false },
+  { "query": "package my add-on as an .mcaddon to share", "should_trigger": false },
+  { "query": "create a new item that resets my lap score when used", "should_trigger": false },
+  { "query": "how do I update Minecraft on my Xbox?", "should_trigger": false },
+  { "query": "upgrade my npm dependencies in this TypeScript project", "should_trigger": false },
+  {
+    "query": "my redstone clock stopped working after the game update, how do redstone clocks work?",
+    "should_trigger": false
+  },
+  { "query": "upgrade my Chrome extension to Manifest V3", "should_trigger": false }
+]

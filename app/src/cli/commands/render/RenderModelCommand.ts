@@ -8,10 +8,12 @@
  * It uses the PlaywrightPageRenderer for headless browser rendering.
  *
  * FEATURES:
- * - Finds geometry file in project by path matching
- * - Auto-discovers related textures via cousin relationships
+ * - Finds geometry file in project by path matching (exact file names first)
+ * - Auto-discovers related textures via cousin relationships, then by matching file name
  * - Starts temporary HTTP server to serve content
  * - Uses Playwright for headless Chrome/Edge rendering
+ * - The lookups and viewer URL come from local/ProjectContentRenderer.ts, which the
+ *   renderProjectContent MCP tool shares
  *
  * USAGE:
  * npx mct render model <geometryPath> [outputPath] -i <project-folder>
@@ -22,9 +24,9 @@ import { Command } from "commander";
 import { ICommandMetadata, CommandBase } from "../../core/ICommand";
 import { ICommandContext, ErrorCodes } from "../../core/ICommandContext";
 import { TaskType } from "../../ClUtils";
-import ProjectItem from "../../../app/ProjectItem";
 import ModelGeometryDefinition from "../../../minecraft/ModelGeometryDefinition";
 import PlaywrightPageRenderer from "../../../local/PlaywrightPageRenderer";
+import ProjectContentRenderer from "../../../local/ProjectContentRenderer";
 import ServerManager, { ServerManagerFeatures } from "../../../local/ServerManager";
 import LocalUtilities, { UNSAFE_PORTS } from "../../../local/LocalUtilities";
 import * as path from "path";
@@ -44,11 +46,10 @@ interface IRenderModelOptions {
 
 export class RenderModelCommand extends CommandBase {
   readonly metadata: ICommandMetadata = {
-    name: "rendermodel",
-    route: ["render", "model"],
+    name: "render model",
     description: "Render a model from your project to an image. Uses a related texture when available.",
     taskType: TaskType.renderModel,
-    aliases: ["rm"],
+    aliases: [],
     requiresProjects: true,
     isWriteCommand: true,
     isEditInPlace: false,
@@ -168,33 +169,7 @@ export class RenderModelCommand extends CommandBase {
 
     await project.inferProjectItemsFromFiles();
 
-    // Find the geometry file in the project
-    let geometryItem: ProjectItem | undefined;
-
-    // Normalize the search path: forward slashes, and if absolute, make relative to project root
-    let normalizedSearch = geometryPath.replace(/\\/g, "/").toLowerCase();
-    const projectRoot = (project.projectFolder?.fullPath || "").replace(/\\/g, "/").toLowerCase();
-    if (projectRoot && normalizedSearch.startsWith(projectRoot)) {
-      normalizedSearch = normalizedSearch.substring(projectRoot.length);
-      if (normalizedSearch.startsWith("/")) {
-        normalizedSearch = normalizedSearch.substring(1);
-      }
-    }
-
-    for (const item of project.items) {
-      if (!item.projectPath) continue;
-
-      const itemPathLower = item.projectPath.toLowerCase();
-      if (
-        itemPathLower.endsWith(".json") &&
-        (itemPathLower === normalizedSearch ||
-          itemPathLower.endsWith("/" + normalizedSearch) ||
-          itemPathLower.includes(normalizedSearch))
-      ) {
-        geometryItem = item;
-        break;
-      }
-    }
+    const geometryItem = ProjectContentRenderer.findGeometryItemByPath(project, geometryPath);
 
     if (!geometryItem) {
       context.log.error(`Could not find geometry file matching: ${geometryPath}`);
@@ -266,27 +241,11 @@ export class RenderModelCommand extends CommandBase {
 
     // Try to find related texture
     let textureData: Uint8Array | undefined;
-    const ProjectItemUtilities = (await import("../../../app/ProjectItemUtilities")).default;
-    const { ProjectItemType } = await import("../../../app/IProjectItemData");
-
-    let textureItem = ProjectItemUtilities.getCousinOfType(geometryItem, ProjectItemType.texture);
-
-    if (!textureItem) {
-      const geoBaseName = path
-        .basename(geometryPath)
-        .replace(/\.geo\.json$/i, "")
-        .replace(/\.json$/i, "");
-
-      for (const item of project.items) {
-        if (item.itemType === ProjectItemType.texture) {
-          const texBaseName = path.basename(item.projectPath || "").replace(/\.(png|tga|jpg|jpeg)$/i, "");
-          if (texBaseName.toLowerCase() === geoBaseName.toLowerCase()) {
-            textureItem = item;
-            break;
-          }
-        }
-      }
-    }
+    const geoBaseName = path
+      .basename(geometryPath)
+      .replace(/\.geo\.json$/i, "")
+      .replace(/\.json$/i, "");
+    const textureItem = ProjectContentRenderer.findTextureItemForGeometry(project, geometryItem, geoBaseName);
 
     if (textureItem) {
       await textureItem.loadContent();
@@ -330,15 +289,11 @@ export class RenderModelCommand extends CommandBase {
         return;
       }
 
-      let modelViewerUrl = `/?mode=modelviewer&geometry=${encodeURIComponent("/temp/geometry.json")}`;
-      if (textureData) {
-        modelViewerUrl += `&texture=${encodeURIComponent("/temp/texture.png")}`;
-      }
-      if (useVanilla) {
-        modelViewerUrl += `&skipVanilla=false&contentRoot=${encodeURIComponent("https://mctools.dev/")}`;
-      } else {
-        modelViewerUrl += `&skipVanilla=true`;
-      }
+      const modelViewerUrl = ProjectContentRenderer.modelViewerUrl(
+        "/temp/geometry.json",
+        textureData ? "/temp/texture.png" : undefined,
+        useVanilla
+      );
 
       const result = await renderer.renderModel(modelViewerUrl, {
         presentation: renderOptions.presentation,

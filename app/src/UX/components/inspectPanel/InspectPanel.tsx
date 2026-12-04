@@ -117,7 +117,7 @@ export default function InspectPanel({ onFilesSubmitted, editFolder, openAppFold
           <Box sx={{ display: { xs: "none", sm: "block" } }}>
             <FileDropArea
               onFileDrop={handleDropUpload}
-              ariaLabel="Drag and drop Minecraft files to open or create a project"
+              ariaLabel={intl.formatMessage({ id: "home.inspect_panel.drop_zone_aria" })}
             >
               <Typography
                 variant="body2"

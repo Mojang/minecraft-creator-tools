@@ -10,6 +10,8 @@ import StorageUtilities from "./StorageUtilities";
 import IFile from "./IFile";
 import SecurityUtilities from "../core/SecurityUtilities";
 import ZipImportError, { ZipImportErrorCode } from "./ZipImportError";
+import IPackageEntryInventory, { IPackageEntry } from "./IPackageEntryInventory";
+import { findDuplicateNames, readCentralDirectoryNames } from "./ZipCentralDirectory";
 
 export default class ZipStorage extends StorageBase implements IStorage {
   private _jsz: JSZip;
@@ -94,6 +96,9 @@ export default class ZipStorage extends StorageBase implements IStorage {
     // compressed bytes plus per-entry decompressed payloads — once nobody
     // references the JSZip object, V8 can free all of it.
     this._jsz = undefined as unknown as JSZip;
+    this._uploadedEntries = undefined;
+    this._entryInventory = undefined;
+    this._sourceBytes = undefined;
   }
 
   static zipFixup() {
@@ -218,6 +223,9 @@ export default class ZipStorage extends StorageBase implements IStorage {
       throw new ZipImportError(ZipImportErrorCode.uploadTooLarge, this.errorMessage, 413);
     }
 
+    // JSZip merges each archive it loads into the same map, so remember what was there before.
+    const priorEntries = new Map(Object.entries(this._jsz.files));
+
     try {
       await this._jsz.loadAsync(data, {
         base64: false,
@@ -288,7 +296,184 @@ export default class ZipStorage extends StorageBase implements IStorage {
     this.name = name;
     this.updateLastLoadedOrSaved();
 
+    // Snapshot the uploaded entries now: loading the folder tree adds implicit folders to JSZip's map.
+    // JSZip already references these bytes for its entries, so keeping them adds no memory.
+    this._uploadedEntries = this.snapshotEntries(filePaths.filter((p) => this._jsz.files[p] !== priorEntries.get(p)));
+    this._entryInventory = undefined;
+    this._sourceBytes = data;
+
     await this.rootFolder.load(true);
+  }
+
+  private _uploadedEntries?: IPackageEntry[];
+  private _entryInventory?: IPackageEntryInventory;
+  private _sourceBytes?: Uint8Array;
+
+  /**
+   * Every entry in the uploaded archive, before ZipFolder filters anything out. Only for a storage
+   * loaded from bytes. The central directory is scanned for duplicates on first use, since only
+   * Marketplace packaging validation needs it.
+   */
+  getEntryInventory(): IPackageEntryInventory | undefined {
+    if (!this._entryInventory && this._uploadedEntries && this._sourceBytes) {
+      const names = readCentralDirectoryNames(this._sourceBytes);
+      let entries = this._uploadedEntries;
+      const unreadablePaths: string[] = [];
+
+      // Validate the names the zip lists, as ingestion does, rather than JSZip's keys: JSZip resolves
+      // "." and ".." segments and takes the local header's name, so a key can differ from the upload.
+      if (names) {
+        const loaded = new Map(this._uploadedEntries.map((e) => [e.path, e]));
+        const listed = new Set<string>();
+        entries = [];
+
+        for (const name of names) {
+          if (!listed.has(name)) {
+            listed.add(name);
+            const entry = loaded.get(name);
+
+            if (!entry) {
+              unreadablePaths.push(name);
+            }
+
+            entries.push(entry ?? { path: name, isDirectory: name.endsWith("/"), uncompressedSize: 0 });
+          }
+        }
+      }
+
+      this._entryInventory = {
+        entries,
+        archiveSize: this._sourceBytes.byteLength,
+        duplicatePaths: names ? findDuplicateNames(names) : [],
+        unreadablePaths,
+        centralDirectoryRead: names !== undefined,
+      };
+    }
+
+    return this._entryInventory;
+  }
+
+  /**
+   * Reads an archive entry by its exact inventory path, including entries the loader skipped.
+   * Inflation stops after maxBytes, so an entry that inflates far beyond its declared size can't
+   * exhaust memory, and a larger entry reads as undefined. Also undefined for a missing, folder or
+   * damaged entry.
+   */
+  readEntryBytes(path: string, maxBytes: number): Promise<Uint8Array | undefined> {
+    const file = this._jsz?.files[path];
+
+    if (!file || file.dir) {
+      return Promise.resolve(undefined);
+    }
+
+    // internalStream is JSZip's chunked reader; its typings only expose async() and nodeStream().
+    const stream = (file as unknown as { internalStream(type: "uint8array"): IZipEntryStream }).internalStream(
+      "uint8array"
+    );
+
+    return new Promise((resolve) => {
+      const chunks: Uint8Array[] = [];
+      let length = 0;
+      let settled = false;
+
+      const finish = (bytes: Uint8Array | undefined) => {
+        if (!settled) {
+          settled = true;
+          stream.pause();
+          resolve(bytes);
+        }
+      };
+
+      stream
+        .on("data", (chunk: Uint8Array) => {
+          if (settled) {
+            return;
+          }
+
+          if (length + chunk.length > maxBytes) {
+            finish(undefined);
+            return;
+          }
+
+          chunks.push(chunk);
+          length += chunk.length;
+        })
+        .on("error", () => finish(undefined))
+        .on("end", () => finish(joinChunks(chunks, length)))
+        .resume();
+    });
+  }
+
+  /**
+   * Streams an archive entry, by its exact inventory path, to consume until consume returns true, so a
+   * reader can skip through a large entry without holding it. The rest of the entry is still inflated
+   * and discarded, up to maxBytes in all, so JSZip's end-of-entry checks still catch a damaged entry.
+   * Resolves false for a missing, folder or damaged entry.
+   */
+  scanEntryBytes(path: string, consume: (chunk: Uint8Array) => boolean, maxBytes: number): Promise<boolean> {
+    const file = this._jsz?.files[path];
+
+    if (!file || file.dir) {
+      return Promise.resolve(false);
+    }
+
+    const stream = (file as unknown as { internalStream(type: "uint8array"): IZipEntryStream }).internalStream(
+      "uint8array"
+    );
+
+    return new Promise((resolve) => {
+      let length = 0;
+      let consumed = false;
+      let settled = false;
+
+      const finish = (found: boolean) => {
+        if (!settled) {
+          settled = true;
+          stream.pause();
+          resolve(found);
+        }
+      };
+
+      stream
+        .on("data", (chunk: Uint8Array) => {
+          if (settled) {
+            return;
+          }
+
+          const take = chunk.subarray(0, Math.max(0, maxBytes - length));
+          length += take.length;
+          consumed = consumed || consume(take);
+
+          if (length >= maxBytes) {
+            finish(true);
+          }
+        })
+        .on("error", () => finish(false))
+        .on("end", () => finish(true))
+        .resume();
+    });
+  }
+
+  private snapshotEntries(filePaths: string[]): IPackageEntry[] {
+    const entries: IPackageEntry[] = [];
+
+    for (const filePath of filePaths) {
+      const file = this._jsz.files[filePath];
+
+      if (!file) {
+        continue;
+      }
+
+      const fileData = (file as any)._data;
+
+      entries.push({
+        path: filePath,
+        isDirectory: !!file.dir,
+        uncompressedSize: typeof fileData?.uncompressedSize === "number" ? fileData.uncompressedSize : 0,
+      });
+    }
+
+    return entries;
   }
 
   joinPath(pathA: string, pathB: string) {
@@ -356,4 +541,28 @@ export default class ZipStorage extends StorageBase implements IStorage {
 
     return this.available;
   }
+}
+
+interface IZipEntryStream {
+  on(event: "data", callback: (chunk: Uint8Array) => void): IZipEntryStream;
+  on(event: "error", callback: (error: Error) => void): IZipEntryStream;
+  on(event: "end", callback: () => void): IZipEntryStream;
+  pause(): IZipEntryStream;
+  resume(): IZipEntryStream;
+}
+
+function joinChunks(chunks: Uint8Array[], length: number): Uint8Array {
+  if (chunks.length === 1 && chunks[0].length === length) {
+    return chunks[0];
+  }
+
+  const result = new Uint8Array(length);
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.length;
+  }
+
+  return result;
 }

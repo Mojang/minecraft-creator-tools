@@ -1,0 +1,7 @@
+interface:
+  display_name: "Preview Content"
+  short_description: "Render mobs, blocks, items, and structures to images"
+  icon_small: "./assets/icon-small.png"
+  icon_large: "./assets/icon.png"
+  brand_color: "#52A535"
+  default_prompt: "Use $preview-content to show me what the fire newt in my add-on looks like."

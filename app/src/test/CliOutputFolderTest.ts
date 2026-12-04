@@ -12,8 +12,9 @@
  * - With the built CLI, in an empty current folder, it runs every command that doesn't need -o (or records why
  *   it can't run here), plus `help` and an MCP initialize exchange, and checks that the folder stays empty and the
  *   header doesn't name an output folder. With -i, add, create, fix, view, and edit leave it empty too, while
- *   working on (or serving) the -i folder. validate and exportaddon must still write their files to ./out and name
- *   it in the header, and without -i, add, create, fix, and `world set` must still use ./out as they did before.
+ *   working on (or serving) the -i folder. validate and export addon must still write their files to ./out and
+ *   name that destination (validation lists saved artifacts). Without -i, add, create, fix, and `world set`
+ *   must still use ./out as they did before.
  *
  * Every CLI run gets its own temporary project, current folder, MCTOOLS_DATA_DIR, and HOME, a proxy that
  * refuses connections, and no browser, so even a regression can't touch the real profile or the network.
@@ -66,9 +67,10 @@ const OUTPUT_FOLDER_LABEL = "out (-o):";
 
 /**
  * Commands that don't need -o but read it themselves, so the header still names it: ensureworld uses -o to choose
- * where a world goes when -o is inside the input folder, and then creates that folder.
+ * where a world goes when -o is inside the input folder, and then creates that folder; upgrade creates -o itself
+ * after checking it.
  */
-const READ_OUTPUT_FOLDER = ["ensureworld"];
+const READ_OUTPUT_FOLDER = ["ensureworld", "upgrade"];
 
 /**
  * The commands that need -o when the run names its input with -i, written out by hand: the commands that write
@@ -80,8 +82,8 @@ const NEED_OUTPUT_FOLDER_WITH_INPUT = [
   "search",
   "profileValidation",
   "deploy",
-  "exportaddon",
-  "exportworld",
+  "export addon",
+  "export world",
   "docsupdateformsource",
   "docsupdatemccat",
   "docsgenerateformjson",
@@ -132,25 +134,27 @@ interface IRun {
 const RUNS_WITHOUT_OUTPUT_FOLDER: Record<string, IRun> = {
   info: { args: ["info", "-i", PROJECT], exitCode: 0 },
   setup: { args: ["setup", "-i", PROJECT], exitCode: 0 },
-  set: { args: ["set"], exitCode: 1 },
   serve: { args: ["serve", "--port", FREE_PORT, "--timeout", "1"], exitCode: 0 },
   passcodes: { args: ["passcodes"], exitCode: 0 },
   setserverprops: { args: ["setserverprops"], exitCode: 0 },
   minecrafteulaandprivacystatement: { args: ["eula", "--status"], exitCode: 0 },
-  rendermodel: { args: ["rendermodel", "missing.geo.json", "-i", PROJECT], exitCode: 1 },
-  renderbatch: { args: ["renderbatch", "missing.json", "-i", PROJECT], exitCode: 1 },
-  renderstructure: { args: ["renderstructure", "missing", "-i", PROJECT], exitCode: 1 },
+  "render model": { args: ["render", "model", "missing.geo.json", "-i", PROJECT], exitCode: 1 },
+  "render batch": { args: ["render", "batch", "missing.json", "-i", PROJECT], exitCode: 1 },
+  "render structure": { args: ["render", "structure", "missing", "-i", PROJECT], exitCode: 1 },
   buildstructure: { args: ["buildstructure", "missing.json"], exitCode: 1 },
   ensureworld: { args: ["ensureworld", "-i", PROJECT], exitCode: 0 },
   version: { args: ["version"], exitCode: 0 },
   skills: { args: ["skills"], exitCode: 0 },
+  upgrade: { args: ["upgrade", "--list", "--offline"], exitCode: 0 },
 };
 
 /** Commands that don't need the output folder but don't run in RUNS_WITHOUT_OUTPUT_FOLDER, and why. */
 const NOT_RUN: Record<string, string> = {
   mcp: "speaks MCP over stdio, so it gets its own initialize exchange",
   dedicatedserve: "downloads and starts Bedrock Dedicated Server on Windows and Linux",
-  rendervanilla: "renders with headless Chromium",
+  "render vanilla": "renders with headless Chromium",
+  "render skin": "renders with headless Chromium",
+  "render skinpack": "renders with headless Chromium",
 };
 
 /** Commands that write files to the output folder, and some of the files they write for the sample project. */
@@ -160,7 +164,7 @@ const OUTPUT_FOLDER_RUNS: { name: string; args: string[]; files: string[] }[] = 
     args: ["validate", "-i", PROJECT],
     files: ["project.report.html", "project.csv", "project.mcr.json"],
   },
-  { name: "exportaddon", args: ["exportaddon", "-i", PROJECT], files: ["project.mcpack"] },
+  { name: "export addon", args: ["export", "addon", "-i", PROJECT], files: ["project.mcpack"] },
 ];
 
 function createSandbox(parent: string, name: string): ISandbox {
@@ -548,7 +552,7 @@ describe("cliOutputFolder", function () {
     const fileOutputFolderCases: { name: string; taskType: TaskType; needed: boolean }[] = [
       { name: "setup", taskType: TaskType.setup, needed: false },
       { name: "fix", taskType: TaskType.fix, needed: false },
-      { name: "exportaddon", taskType: TaskType.exportAddon, needed: true },
+      { name: "export addon", taskType: TaskType.exportAddon, needed: true },
     ];
 
     // On Windows, NodeFolder.exists() is true for a file (fs.existsSync drops the trailing separator), so a real run
@@ -718,7 +722,7 @@ describe("cliOutputFolder", function () {
 
     describe("commands that write to the output folder", () => {
       for (const { name, args, files } of OUTPUT_FOLDER_RUNS) {
-        it(`${name} still writes to ./out by default, and names it in the header`, async () => {
+        it(`${name} still writes to ./out by default, and names the destination`, async () => {
           expect(getCommandEffects(name)?.writesOutputFolder.frequency).to.equal("always");
 
           const sandbox = createSandbox(tempRoot, "writes-" + name);
@@ -727,7 +731,14 @@ describe("cliOutputFolder", function () {
           expect(result.exitCode, describeRun(result)).to.equal(0);
           expect(result.cwdChanges).to.include.members(["added out/", ...files.map((file) => "added out/" + file)]);
           expect(result.cwdChanges.filter((change) => !change.startsWith("added out/"))).to.deep.equal([]);
-          expect(getHeaderLine(result.stdout), describeRun(result)).to.match(/out \(-o\): .+[\\/]out$/);
+          if (name === "validate") {
+            expect(result.stdout).to.include("Reports and indexes written:");
+            for (const file of files) {
+              expect(result.stdout).to.include(path.join(sandbox.cwd, "out", file));
+            }
+          } else {
+            expect(getHeaderLine(result.stdout), describeRun(result)).to.match(/out \(-o\): .+[\\/]out$/);
+          }
         });
       }
     });

@@ -31,6 +31,7 @@ import {
   ValidationRuleCoveragePair,
 } from "../ValidationRuleHarness";
 import { ValidationRuleKey } from "../../info/tests/ValidationRuleDefinition";
+import { zipFileBytes } from "./ZipFixtureBytes";
 
 export interface ICoveragePairSideSpec {
   readonly id: string;
@@ -272,6 +273,22 @@ export function minimalBpFiles(manifest?: any): { [relativePath: string]: string
 /** A resource pack whose manifest keeps every manifest-family rule quiet. */
 export function minimalRpFiles(manifest?: any): { [relativePath: string]: string } {
   return { [RpManifestPath]: json(manifest ?? rpManifest()) };
+}
+
+/**
+ * Archive bytes (a .mcpack, .mcaddon, or .zip) holding the given files, keyed by their path inside
+ * the archive — for example, a packaged copy of a pack saved next to its unpacked files. Entries
+ * can be other archives, as in the usual .mcaddon layout of one .mcpack per pack.
+ */
+export function archiveBytes(files: { [entryPath: string]: string | Uint8Array }): Uint8Array {
+  const encoder = new TextEncoder();
+
+  return zipFileBytes(
+    Object.entries(files).map(([name, content]) => ({
+      name,
+      data: typeof content === "string" ? encoder.encode(content) : content,
+    }))
+  );
 }
 
 const PngLibrary = require("pngjs") as { PNG: any };

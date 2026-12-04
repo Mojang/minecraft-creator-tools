@@ -4,18 +4,18 @@
   "groupings": [
     {
       "title": "Create add-on content",
-      "description": "Create and change mobs, items, and blocks for Minecraft: Bedrock Edition add-ons, from a plain description to working behavior and resource pack files. Works with the Minecraft Creator Tools MCP server (npx -y @minecraft/creator-tools@latest mcp).",
-      "skills": ["create-mob", "create-item", "create-block"]
+      "description": "Create and change mobs, items, blocks, scripted behavior, particle effects, and vanilla content for Minecraft: Bedrock Edition add-ons, from a plain description to working behavior and resource pack files. Works with the Minecraft Creator Tools MCP server (npx -y @minecraft/creator-tools@latest mcp).",
+      "skills": ["create-mob", "create-item", "create-block", "add-script", "particles", "override-vanilla"]
     },
     {
       "title": "Models and textures",
-      "description": "Design 3D models and textures for mobs, and draw pixel-art item icons and block textures, with previews to check the result.",
-      "skills": ["design-model"]
+      "description": "Design 3D models and textures for mobs, draw pixel-art item icons and block textures, and render existing mobs, blocks, items, and structures to images to check how they look.",
+      "skills": ["design-model", "preview-content"]
     },
     {
       "title": "Validate and ship",
-      "description": "Find and fix add-on problems, explain Content Log errors, package a .mcaddon, and run any Minecraft Creator Tools (mct) command.",
-      "skills": ["debug-addon", "creator-tools-cli"]
+      "description": "Find and fix add-on problems, explain Content Log errors, upgrade old add-ons to a newer Minecraft version, package a .mcaddon, and run any Minecraft Creator Tools (mct) command.",
+      "skills": ["debug-addon", "upgrade-content", "creator-tools-cli"]
     }
   ]
 }

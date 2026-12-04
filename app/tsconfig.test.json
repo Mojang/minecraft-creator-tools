@@ -17,39 +17,20 @@
 		"noImplicitReturns": true, 
 		"noFallthroughCasesInSwitch": true,
 		"noUnusedParameters": false, 
+		"skipLibCheck": true,
 	},
+	// ts-node ignores include and exclude, so these only set what `npm run typecheck-tests` checks:
+	// every file test-default and test-unit load, and everything they import. TestTypecheckTest
+	// checks that each of them stays a root.
 	"include": [
 		"src/test/**/*",
 		"src/**/*.spec.ts",
 		"src/types/**/*",
-		"src/cli/ui/commands/**/*.ts"
+		"src/cli/ui/commands/**/*.ts",
+		"src/cli/ui/ink.d.ts"
 	],
+	// Playwright and opt-in suites in src/test*/ folders (testweb, test-extra, ...) aren't part of npm test.
 	"exclude": [
-		"src/UX/**/*",
-		"src/UXex/**/*",		
-    "src/workers/**/*",
-		"src/UX/world/**/*",
-		"src/monaco/**/*",
-		"src/babylon/**/*",
-		"src/dataform/**/*",
-		"src/local/**/*",
-		"src/cli/ui/components/**/*",
-		"src/cli/ui/screens/**/*",
-		"src/mcp/**/*",
-		"out/**/*",		
-		"public/**/*",		
-		"debugoutput/**/*",		
-		"build/**/*",		
-		"toolbuild/**/*",
-		"src/index.tsx",
-		"src/vscode/webextension.ts",
-		"node_modules_archive/**/*",
-		"node_modules/node-fetch/**/*",
-		"src/vscwebindex.tsx",
-		"src/jsnwebindex.tsx",
-		"src/index.ts",
-		"src/storage/BrowserFile.ts",
-		"src/storage/BrowserFolder.ts",
-		"src/storage/BrowserStorage.ts",
+		"src/test?*/**/*"
 	],
 }

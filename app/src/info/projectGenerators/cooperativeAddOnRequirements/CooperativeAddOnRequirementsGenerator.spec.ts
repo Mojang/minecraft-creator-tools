@@ -10,6 +10,22 @@ import { createStubProjectItem } from "../../../test/stubs/app/projects/StubProj
 import { createStubFile } from "../../../test/stubs/app/io/StubFile";
 import { ProjectItemType } from "../../../app/IProjectItemData";
 import { InfoItemType } from "../../IInfoItemData";
+import IFolder from "../../../storage/IFolder";
+import ProjectInfoItem from "../../ProjectInfoItem";
+
+function makeFolder(name: string, fileNames: string[] = [], children: IFolder[] = []): IFolder {
+  const files: { [name: string]: any } = {};
+  for (const fileName of fileNames) {
+    files[fileName] = { name: fileName };
+  }
+
+  const folders: { [name: string]: IFolder } = {};
+  for (const child of children) {
+    folders[child.name] = child;
+  }
+
+  return { name, isLoaded: true, files, folders, load: async () => {} } as unknown as IFolder;
+}
 
 // Stable UUIDs for testing cross-dependencies
 const BP_UUID = "11111111-1111-1111-1111-111111111111";
@@ -263,5 +279,76 @@ describe("CooperativeAddOnRequirementsGenerator", () => {
       errorIds,
       CooperativeAddOnRequirementsGeneratorTest.dependencyFromResourcePackToBehaviorPackNotValid
     );
+  });
+
+  describe("worldgen folders", () => {
+    const cases: { name: string; worldgen: IFolder; expectedMessages: string[] }[] = [
+      {
+        name: "accepts structures, template_pools and structure_sets namespaced in one <studio>_<game> folder",
+        worldgen: makeFolder(
+          "worldgen",
+          [],
+          [
+            makeFolder("structures", [], [makeFolder("its_bd", ["bigdungeon1.json"])]),
+            makeFolder("template_pools", [], [makeFolder("its_bd", ["bigdungeon_start.json"])]),
+            makeFolder("structure_sets", [], [makeFolder("its_bd", ["bigdungeon_set.json"])]),
+          ]
+        ),
+        expectedMessages: [],
+      },
+      {
+        name: "flags loose files under worldgen/structures without treating 'structures' as a creator folder",
+        worldgen: makeFolder("worldgen", [], [makeFolder("structures", ["bigdungeon1.json"])]),
+        expectedMessages: [
+          "error: Found a loose file in the worldgen\\structures folder. Should only see files in the folder worldgen\\structures\\creatorshortname_gamename\\",
+        ],
+      },
+      {
+        name: "warns, rather than errors, on loose files at the worldgen root and in non-structures subfolders",
+        worldgen: makeFolder(
+          "worldgen",
+          ["start.mcstructure"],
+          [
+            makeFolder("structures", [], [makeFolder("its_bd", ["bigdungeon1.json"])]),
+            makeFolder("template_pools", ["bigdungeon_start.json"]),
+          ]
+        ),
+        expectedMessages: [
+          "warning: Found a loose file in the worldgen folder. Should only see files in the folder worldgen\\<type>\\creatorshortname_gamename\\",
+          "warning: Found a loose file in the worldgen\\template_pools folder. Should only see files in the folder worldgen\\template_pools\\creatorshortname_gamename\\",
+        ],
+      },
+      {
+        name: "flags common-term and malformed creator folder names with the folder's severity",
+        worldgen: makeFolder(
+          "worldgen",
+          [],
+          [
+            makeFolder("structures", [], [makeFolder("animals", ["a.json"]), makeFolder("aa_b", ["b.json"])]),
+            makeFolder("template_pools", [], [makeFolder("aa_b", ["c.json"])]),
+          ]
+        ),
+        expectedMessages: [
+          "error: Found an add-on-blocked folder 'animals' in a parent folder pack\\worldgen\\structures. Should be named 'creatorshortname_gamename' and not a common term",
+          "error: Found an add-on-blocked folder 'aa_b' in a parent folder pack\\worldgen\\structures. Should be named 'creatorshortname_gamename' and not a common term",
+          "error: Folder 'worldgen\\structures' has more than one subfolder, which is not supported. There should only be one folder in pack\\worldgen\\structures\\<studioname>_<mygamename>",
+          "warning: Found an add-on-blocked folder 'aa_b' in a parent folder pack\\worldgen\\template_pools. Should be named 'creatorshortname_gamename' and not a common term",
+        ],
+      },
+    ];
+
+    for (const testCase of cases) {
+      it(testCase.name, async () => {
+        const project = { getItemByExtendedOrProjectPath: () => undefined } as any;
+        const items: ProjectInfoItem[] = [];
+
+        await gen.generateFromBehaviorPackFolder(project, makeFolder("bp", [], [testCase.worldgen]), items);
+
+        assert.deepEqual(
+          items.map((item) => `${InfoItemType[item.itemType]}: ${item.message}`),
+          testCase.expectedMessages
+        );
+      });
+    }
   });
 });

@@ -48,6 +48,8 @@ export interface ISerializedFolder {
   name: string;
   files: { [name: string]: ISerializedFile };
   folders: { [name: string]: ISerializedFolder };
+  /** The listing or one of its files couldn't be read, so contents may be missing (IFolder.loadFailed). */
+  loadFailed?: boolean;
 }
 
 /**

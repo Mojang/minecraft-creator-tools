@@ -57,7 +57,7 @@ import {
 function homeCommandBar(page: Page) {
   return page
     .locator(
-      'input[aria-label="search and command bar"], input[aria-label*="Search templates"], [role="combobox"] input, input[placeholder*="Search"]'
+      'input[aria-label="Search and command bar"], input[aria-label*="Search templates"], [role="combobox"] input, input[placeholder*="Search"]'
     )
     .first();
 }
@@ -68,7 +68,7 @@ function homeCommandBar(page: Page) {
 function homeComboboxWrapper(page: Page) {
   return page
     .locator(
-      '[role="combobox"][aria-label="search and command bar"], [role="combobox"][aria-label*="Search templates"]'
+      '[role="combobox"][aria-label="Search and command bar"], [role="combobox"][aria-label*="Search templates"]'
     )
     .first();
 }

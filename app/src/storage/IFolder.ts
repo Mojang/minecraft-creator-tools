@@ -33,6 +33,15 @@ export default interface IFolder extends IStorageObject {
 
   errorStatus?: FolderErrorStatus;
 
+  /**
+   * Whether the folder's last load failed, so it may be missing contents: an existing folder couldn't be
+   * listed (an HTTP index, browser or desktop directory, or VS Code read failed), an entry couldn't be
+   * stat'ed, or a stored listing didn't parse. A folder that doesn't exist isn't a failure, and a complete
+   * load clears it. Worker hydration carries it over. Unlike errorStatus, it doesn't make traversals skip
+   * the folder. EngineVersionCommandGuard relies on it to never read an incomplete listing as command-free.
+   */
+  loadFailed?: boolean;
+
   onFolderMoved: IEvent<IFolder, IFolderMove>;
   onChildFolderMoved: IEvent<IFolder, IFolderMove>;
 

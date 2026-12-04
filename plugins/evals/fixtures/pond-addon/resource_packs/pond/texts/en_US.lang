@@ -1,0 +1,3 @@
+entity.pond:mud_snail.name=Mud Snail
+item.spawn_egg.entity.pond:mud_snail.name=Mud Snail Spawn Egg
+tile.pond:stone_birdbath.name=Stone Birdbath

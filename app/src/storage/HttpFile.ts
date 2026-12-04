@@ -14,6 +14,10 @@ export default class HttpFile extends FileBase implements IFile {
 
   private _pendingLoadRequests: ((value: unknown) => void)[] = [];
   private _isLoading = false;
+  private _contentRevision = 0;
+
+  /** When the last load failed in a way that might not last, from Date.now(). */
+  private _lastRetryableFailure?: number;
 
   get name() {
     return this._name;
@@ -60,7 +64,12 @@ export default class HttpFile extends FileBase implements IFile {
    */
   private static readonly MAX_LOAD_ATTEMPTS = 3;
 
-  private static isRetryableLoadError(e: unknown): boolean {
+  /**
+   * Whether a failed request might succeed if it's made again: it got no response (a network error or a
+   * timeout), or a server error, 408, or 429 response. A file or folder that fails to load this way is
+   * requested again later (see loadContent and HttpFolder.load).
+   */
+  static isRetryableLoadError(e: unknown): boolean {
     const err = e as { response?: { status?: number }; code?: string };
     const status = err?.response?.status;
     // No HTTP response (network / DNS / abort) — retry.
@@ -75,31 +84,45 @@ export default class HttpFile extends FileBase implements IFile {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  /**
+   * Loads the file's content, once unless forced. Loads that start while one is in progress share it.
+   *
+   * A network error, a timeout, or a server error (see isRetryableLoadError) is tried again a couple of
+   * times in the same load. If it persists, the file keeps what it had (one that never loaded stays
+   * unloaded), and the first load after HttpStorage.failedLoadRetryDelayMs requests it again. After any
+   * other error, such as a 404, the file counts as loaded, with no content.
+   * Ordinary loads defer while local edits need saving. A response cannot replace edits or a successful
+   * save made during its request, even when the request was forced.
+   */
   async loadContent(force?: boolean): Promise<Date> {
     //        Log.assert(this.fullPath.startsWith("/"), "Expecting a full absolute path");
 
-    if (force || this.lastLoadedOrSaved === null) {
-      if (this._isLoading) {
-        const pendingLoad = this._pendingLoadRequests;
+    if (this._isLoading) {
+      const pendingLoad = this._pendingLoadRequests;
 
-        const prom = (resolve: (value: unknown) => void, reject: (reason?: any) => void) => {
-          pendingLoad.push(resolve);
-        };
+      const prom = (resolve: (value: unknown) => void) => {
+        pendingLoad.push(resolve);
+      };
 
-        await new Promise(prom);
+      await new Promise(prom);
 
-        if (this.lastLoadedOrSaved === null) {
-          throw new Error();
-        }
+      // When the load this waited for failed and will be retried, the file still isn't loaded.
+      return this.lastLoadedOrSaved as Date;
+    }
 
-        return this.lastLoadedOrSaved;
+    if (!force && this.needsSave) {
+      return this.lastLoadedOrSaved as Date;
+    }
+
+    if (force || this.lastLoadedOrSaved === null || this._lastRetryableFailure !== undefined) {
+      if (!force && this._parentFolder.storage.isTooSoonToRetry(this._lastRetryableFailure)) {
+        return this.lastLoadedOrSaved as Date;
       } else {
         // Mark in-flight BEFORE the await so concurrent callers wait via
         // `_pendingLoadRequests` instead of issuing duplicate HTTP requests
         // for the same file. Without this, the dedupe branch above was
         // unreachable in practice.
         this._isLoading = true;
-        this._content = null;
 
         const path = this.fullPath;
         const isBinary = StorageUtilities.getEncodingByFileName(this.name) === EncodingType.ByteBuffer;
@@ -110,6 +133,8 @@ export default class HttpFile extends FileBase implements IFile {
         }
 
         let lastError: unknown = undefined;
+        let loadedContent: string | Uint8Array | null = null;
+        const contentRevision = this._contentRevision;
 
         for (let attempt = 1; attempt <= HttpFile.MAX_LOAD_ATTEMPTS; attempt++) {
           try {
@@ -119,7 +144,7 @@ export default class HttpFile extends FileBase implements IFile {
                 headers,
               });
 
-              this._content = new Uint8Array(response.data);
+              loadedContent = new Uint8Array(response.data);
             } else {
               const response = await axios.get(path, {
                 headers,
@@ -144,7 +169,7 @@ export default class HttpFile extends FileBase implements IFile {
                 result = null;
               }
 
-              this._content = result;
+              loadedContent = result;
             }
 
             lastError = undefined;
@@ -153,8 +178,8 @@ export default class HttpFile extends FileBase implements IFile {
             lastError = e;
 
             if (attempt < HttpFile.MAX_LOAD_ATTEMPTS && HttpFile.isRetryableLoadError(e)) {
-              // Exponential backoff: 100ms, 200ms, 400ms ...
-              const backoffMs = 100 * Math.pow(2, attempt - 1);
+              // Exponential backoff: 100ms, 200ms, 400ms ... by default
+              const backoffMs = this._parentFolder.storage.loadAttemptBackoffMs * Math.pow(2, attempt - 1);
               Log.verbose(
                 "Transient failure loading '" +
                   path +
@@ -167,7 +192,9 @@ export default class HttpFile extends FileBase implements IFile {
                   "ms. " +
                   e
               );
-              await HttpFile.delay(backoffMs);
+              if (backoffMs > 0) {
+                await HttpFile.delay(backoffMs);
+              }
               continue;
             }
 
@@ -190,7 +217,15 @@ export default class HttpFile extends FileBase implements IFile {
           );
         }
 
-        this.lastLoadedOrSaved = new Date();
+        if (this._contentRevision !== contentRevision) {
+          Log.verbose("Kept local content for '" + path + "' because it changed while loading.");
+        } else if (lastError !== undefined && HttpFile.isRetryableLoadError(lastError)) {
+          this._lastRetryableFailure = Date.now();
+        } else {
+          this._content = loadedContent;
+          this._lastRetryableFailure = undefined;
+          this.lastLoadedOrSaved = new Date();
+        }
 
         this._isLoading = false;
 
@@ -203,7 +238,7 @@ export default class HttpFile extends FileBase implements IFile {
       }
     }
 
-    return this.lastLoadedOrSaved;
+    return this.lastLoadedOrSaved as Date;
   }
 
   async deleteThisFile(skipRemoveFromParent?: boolean): Promise<boolean> {
@@ -242,6 +277,7 @@ export default class HttpFile extends FileBase implements IFile {
 
     this._content = newContent;
     this.modified = new Date();
+    this._contentRevision++;
     return true;
   }
 
@@ -269,10 +305,16 @@ export default class HttpFile extends FileBase implements IFile {
         headers["Content-Type"] = "text/plain; charset=utf-8";
       }
 
+      const contentRevision = this._contentRevision;
+      const savedAt = new Date();
       await axios.put(path, this._content, { headers });
 
-      this.lastLoadedOrSaved = new Date();
-      this.modified = null;
+      this.lastLoadedOrSaved = savedAt;
+      if (this._contentRevision === contentRevision) {
+        this.modified = null;
+      }
+      this._lastRetryableFailure = undefined;
+      this._contentRevision++;
 
       return this.lastLoadedOrSaved;
     } catch (e) {

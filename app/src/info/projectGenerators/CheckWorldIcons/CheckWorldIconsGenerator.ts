@@ -2,8 +2,9 @@ import { ProjectItemType } from "../../../app/IProjectItemData";
 import Project from "../../../app/Project";
 import IFile from "../../../storage/IFile";
 import IFolder from "../../../storage/IFolder";
-import { isWorldIcon, parseImageMetadata } from "../../../storage/ImageUtilites";
+import { getLoadedImageFormat, isWorldIcon, parseImageMetadata } from "../../../storage/ImageUtilites";
 import { InfoItemType } from "../../IInfoItemData";
+import { MarketplaceOfferType } from "../../packaging/MarketplaceOfferType";
 import IProjectInfoGenerator from "../../IProjectInfoGenerator";
 import ProjectInfoItem from "../../ProjectInfoItem";
 import Log from "../../../core/Log";
@@ -22,6 +23,7 @@ const DefaultBedrockImageHeight = 450;
  *  * exactly 1 icon per world folder (folders with a world manifest)
  *  * icon is a valid .jpeg
  *  * icon is the correct size
+ *  * in the marketplace suite, icon bytes are actually JPEG (Auger CheckWorldIcon)
  *
  * @see {@link ../../../public/data/forms/mctoolsval/cwi.form.json} for topic definitions
  */
@@ -34,10 +36,23 @@ export default class CheckWorldIconsGenerator implements IProjectInfoGenerator, 
 
   private severity = InfoItemType.error;
 
+  /** Set by the marketplace suite; enables the real-JPEG check (rule 105). */
+  performMarketplacePackagingValidations = false;
+
+  /** The marketplace suite's --offer-type; an Education offer allows the 480x270 icon size. */
+  marketplaceOfferType: MarketplaceOfferType | undefined = undefined;
+
   async generate(project: Project): Promise<ProjectInfoItem[]> {
+    // configureForSuite sets these on the shared generator instance just before each run. Read them
+    // before the first await, so a concurrent validation (e.g. another HTTP request) can't change them.
+    const checkRealFormat = this.performMarketplacePackagingValidations;
     const itemsCopy = project.getItemsCopy();
 
-    const isEDUOffer = itemsCopy.find((item) => item.itemType === ProjectItemType.educationJson) !== undefined;
+    // A declared offer type decides, as it does for ingestion; otherwise infer it from education.json.
+    const offerType = this.marketplaceOfferType;
+    const isEDUOffer = offerType
+      ? offerType === MarketplaceOfferType.edu
+      : itemsCopy.find((item) => item.itemType === ProjectItemType.educationJson) !== undefined;
 
     const worldFolders = [];
 
@@ -61,14 +76,14 @@ export default class CheckWorldIconsGenerator implements IProjectInfoGenerator, 
     const results = [];
     for (const folder of worldFolders) {
       Log.assert(folder !== null, "Manifest file cannot exist without a folder");
-      const resultForFolder = await this.validateWorldIconForFolder(folder, isEDUOffer);
+      const resultForFolder = await this.validateWorldIconForFolder(folder, isEDUOffer, checkRealFormat);
       results.push(...resultForFolder);
     }
 
     return results;
   }
 
-  private async validateWorldIconForFolder(folder: IFolder, isEDUOffer: boolean) {
+  private async validateWorldIconForFolder(folder: IFolder, isEDUOffer: boolean, checkRealFormat: boolean) {
     // Minecraft only loads the thumbnail from /world_icon.jpeg at the world
     // root, so icons nested inside embedded packs (e.g.
     // resource_packs/*/world_icon.jpeg) neither satisfy nor conflict with this
@@ -101,6 +116,17 @@ export default class CheckWorldIconsGenerator implements IProjectInfoGenerator, 
     }
 
     const isSizeCorrect = isEDUOffer ? isSizeCorrectForEDU : isSizeCorrectForBedrock;
+
+    // The Marketplace decodes the icon and requires real JPEG bytes; exifr also
+    // reads PNG metadata, so a renamed PNG would otherwise pass.
+    if (checkRealFormat) {
+      const format = getLoadedImageFormat(file);
+
+      if (format !== "jpeg") {
+        const message = `World icon ${file.name} is not a valid JPEG image (its contents are ${format}).`;
+        return [this.createResult(CheckWorldIconsGeneratorTest.IconNotJpeg, message)];
+      }
+    }
 
     if (!isSizeCorrect({ width: image.ImageWidth, height: image.ImageHeight })) {
       return [this.createResult(CheckWorldIconsGeneratorTest.IconNotValidSize, `Image (${file.name}) is not valid.`)];

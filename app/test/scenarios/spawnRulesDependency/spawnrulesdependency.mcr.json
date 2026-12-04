@@ -322,16 +322,16 @@
         "average": 0
       }
     },
-    "errorCount": 1,
+    "errorCount": 0,
     "internalProcessingErrorCount": 0,
-    "warningCount": 0,
-    "testSuccessCount": 37,
-    "testFailCount": 1,
+    "warningCount": 1,
+    "testSuccessCount": 38,
+    "testFailCount": 0,
     "testNotApplicableCount": 13,
-    "errorSummary": "ERROR: [CPACKICON101] pack_icon image file not found for test_bp. It must use the .png extension.",
+    "errorSummary": "",
     "internalProcessingErrorSummary": "",
-    "warningSummary": "",
-    "testFailSummary": "TESTFAIL: [CPACKICON000] Found 1 error in Pack Icon check",
+    "warningSummary": "WARNING: [CPACKICON101] pack_icon image file not found for test_bp. It must use the .png extension.",
+    "testFailSummary": "",
     "infoGenerationTime": 673,
     "endToEndGenerationTime": 707,
     "reds": 1574,
@@ -381,15 +381,15 @@
         }
       },
       "CPACKICON": {
-        "0": {
+        "1": {
           "title": "Pack Icon",
-          "defaultMessage": "Found 1 error in Pack Icon check",
-          "testCompleteFails": 1
+          "defaultMessage": "Pack Icon completed successfully",
+          "testCompleteSuccesses": 1
         },
         "101": {
           "title": "Missing Icon",
           "defaultMessage": "pack_icon image file not found for test_bp. It must use the .png extension.",
-          "errors": 1
+          "warnings": 1
         }
       },
       "CPARTI": {
@@ -920,12 +920,12 @@
       "p": "/behavior_packs/test_bp/entities/example_entity.json"
     },
     {
-      "iTp": 0,
+      "iTp": 1,
       "gId": "CPACKICON",
-      "gIx": 0
+      "gIx": 1
     },
     {
-      "iTp": 3,
+      "iTp": 4,
       "gId": "CPACKICON",
       "gIx": 101
     },

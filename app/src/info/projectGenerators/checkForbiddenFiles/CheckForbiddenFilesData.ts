@@ -21,8 +21,9 @@ const rule = (spec: { ruleIndex: number; name: string; title: string }) =>
     ruleIndex: spec.ruleIndex,
     name: spec.name,
     title: spec.title,
-    severities: [InfoItemType.error],
-    suites: [ProjectInfoSuite.defaultInDevelopment],
+    // A warning in the default suite and an error in the marketplace suite (see CheckForbiddenFilesGenerator).
+    severities: [InfoItemType.warning, InfoItemType.error],
+    suites: [ProjectInfoSuite.defaultInDevelopment, ProjectInfoSuite.marketplace],
     source: {
       file: "app/src/info/projectGenerators/checkForbiddenFiles/CheckForbiddenFilesData.ts",
       symbol: "ForbiddenTests",
@@ -82,21 +83,37 @@ const SharedBPRPBlockedFiles = [
   "items_client.json",
   "items_offsets_clients.json",
   "texts/languages_names.json",
-  "/shaders",
+  "shaders/",
   "ui/mcoin.png",
 ] as const;
 
-/* 
-  In theory you would want to exclude these when handling "SystemResourcePacks"
-  but that seems to be more of a marketplace concept that isn't handled in mctools
+/*
+  Marketplace encryption writes its own contents.json into each pack, so a copy shipped by the
+  creator becomes a duplicate archive entry; ingestion's validator blocks it anywhere in a pack.
+  In theory you would skip it for "SystemResourcePacks", but that's a marketplace concept mctools
+  doesn't model.
 */
-const NonSystemResourceBlockedFiles = ["Contents.json"];
+const EncryptionOutputFiles = ["contents.json"];
 
-export const BlockedFilesByType: Record<PackageType, Set<string>> = {
-  [PackType.resource]: new Set([...SharedBPRPBlockedFiles, ...NonSystemResourceBlockedFiles]),
-  [PackType.behavior]: new Set([...SharedBPRPBlockedFiles, ...NonSystemResourceBlockedFiles]),
-  [PackType.skin]: new Set(["ui/mcoin.png", "/contents.json"]),
-  [PackType.persona]: new Set([]),
-  [PackType.design]: new Set([]),
-  WorldTemplate: new Set(["ui/mcoin.png", "/contents.json"]),
+/**
+ * Lowercase entries that block a file, matched against its path within the pack. A file entry
+ * ("ui/mcoin.png") blocks a path that equals it or ends with "/" + it. A folder entry ("shaders/")
+ * blocks every file under a folder with that name. Matching is case-insensitive and on segment
+ * boundaries, so "UI/MCoin.png" is blocked but "ui/mcoin.png.bak" and "foo_contents.json" aren't.
+ */
+export const BlockedFilesByType: Record<PackageType, readonly string[]> = {
+  [PackType.resource]: [...SharedBPRPBlockedFiles, ...EncryptionOutputFiles],
+  [PackType.behavior]: [...SharedBPRPBlockedFiles, ...EncryptionOutputFiles],
+  [PackType.skin]: ["ui/mcoin.png", ...EncryptionOutputFiles],
+  [PackType.persona]: [],
+  [PackType.design]: [],
+  WorldTemplate: ["ui/mcoin.png", ...EncryptionOutputFiles],
 } as const;
+
+export function isBlockedPath(type: PackageType, path: string): boolean {
+  const lowerPath = "/" + path.replace(/\\/g, "/").toLowerCase().replace(/^\/+/, "");
+
+  return BlockedFilesByType[type].some((entry) =>
+    entry.endsWith("/") ? lowerPath.includes("/" + entry) : lowerPath.endsWith("/" + entry)
+  );
+}

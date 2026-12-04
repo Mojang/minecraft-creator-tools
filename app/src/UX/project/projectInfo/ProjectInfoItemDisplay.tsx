@@ -28,6 +28,7 @@ import {
   IconButton,
 } from "@mui/material";
 import ProjectInfoSet from "../../../info/ProjectInfoSet";
+import { isEngineVersionHeldForCommands } from "../../../manager/MinEngineVersionManager";
 import Utilities from "../../../core/Utilities";
 import { getThemeColors } from "../../hooks/theme/useThemeColors";
 import IProjectTheme from "../../types/IProjectTheme";
@@ -50,10 +51,7 @@ interface IProjectInfoItemDisplayState {
   menuAnchorEl: HTMLElement | null;
 }
 
-class ProjectInfoItemDisplay extends Component<
-  IProjectInfoItemDisplayProps,
-  IProjectInfoItemDisplayState
-> {
+class ProjectInfoItemDisplay extends Component<IProjectInfoItemDisplayProps, IProjectInfoItemDisplayState> {
   constructor(props: IProjectInfoItemDisplayProps) {
     super(props);
 
@@ -179,9 +177,15 @@ class ProjectInfoItemDisplay extends Component<
     const errorCode = `${item.generatorId}${item.generatorIndex}`;
     const canNavigate = location.length > 0;
 
-    // Build actions menu if updaters are available
+    // Build actions menu if updaters are available. A pack with commands keeps its
+    // min_engine_version, so its finding offers no update.
     let actionsElement = <></>;
-    if (topicData && topicData.updaters && topicData.updaters.length > 0) {
+    if (
+      topicData &&
+      topicData.updaters &&
+      topicData.updaters.length > 0 &&
+      !isEngineVersionHeldForCommands(item.dataObject)
+    ) {
       const itemMenu = topicData.updaters.map((updater) => ({
         content: updater.action,
         tag: updater,

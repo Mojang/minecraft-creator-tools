@@ -1,0 +1,66 @@
+[
+  {
+    "query": "make skeletons drop extra bones in my add-on, but keep their normal drops",
+    "should_trigger": true
+  },
+  {
+    "query": "stop phantoms from spawning at night",
+    "should_trigger": true
+  },
+  {
+    "query": "make iron golems drop more iron ingots",
+    "should_trigger": true
+  },
+  {
+    "query": "change the vanilla chest recipe so it only needs 4 planks",
+    "should_trigger": true
+  },
+  {
+    "query": "make witches spawn more often in swamps",
+    "should_trigger": true
+  },
+  {
+    "query": "let the wandering trader sell diamonds",
+    "should_trigger": true
+  },
+  {
+    "query": "give desert pyramid chests better loot",
+    "should_trigger": true
+  },
+  {
+    "query": "make chickens drop feathers more often without changing anything else they drop",
+    "should_trigger": true
+  },
+  {
+    "query": "make a new custom zombie that drops emeralds",
+    "should_trigger": false
+  },
+  {
+    "query": "add a crafting recipe for my ruby sword",
+    "should_trigger": false
+  },
+  {
+    "query": "make my goblin mob spawn only in swamps",
+    "should_trigger": false
+  },
+  {
+    "query": "make a custom loot chest block with its own drops",
+    "should_trigger": false
+  },
+  {
+    "query": "write a Java datapack that changes what creepers drop",
+    "should_trigger": false
+  },
+  {
+    "query": "my loot table override gives a validation error, can you fix it?",
+    "should_trigger": false
+  },
+  {
+    "query": "give myself diamonds with a command",
+    "should_trigger": false
+  },
+  {
+    "query": "make my custom sheep mob drop wool in random colors",
+    "should_trigger": false
+  }
+]

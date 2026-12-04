@@ -10,6 +10,7 @@ import ProjectItem from "../app/ProjectItem";
 import { ProjectItemType } from "../app/IProjectItemData";
 import RelationsIndex from "../app/RelationsIndex";
 import ItemTypeDefinition from "./ItemTypeDefinition";
+import BlockTypeDefinition from "./BlockTypeDefinition";
 import Utilities from "../core/Utilities";
 import Database from "./Database";
 import Log from "../core/Log";
@@ -264,6 +265,13 @@ export default class LootTableBehaviorDefinition {
     if (itemList && Array.isArray(itemList)) {
       for (const itemTypeId of itemList) {
         if (typeof itemTypeId === "string") {
+          // A block's item form is not an item file, so resolve the link without adding a
+          // relationship: the block usually links to this loot table already, and a link back would
+          // make the relations graph circular. Only blocks whose pack loads with this one count.
+          if (await BlockTypeDefinition.findAvailableBlock(item, itemTypeId, index)) {
+            continue;
+          }
+
           const isVanilla = await Database.isVanillaToken(itemTypeId);
           item.addUnfulfilledRelationship(itemTypeId, ProjectItemType.itemTypeBehavior, isVanilla);
         }

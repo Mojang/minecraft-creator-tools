@@ -28,9 +28,9 @@ import { Command } from "commander";
 import { ICommandMetadata, CommandBase } from "../../core/ICommand";
 import { ICommandContext, ErrorCodes } from "../../core/ICommandContext";
 import ClUtils, { TaskType } from "../../ClUtils";
-import ProjectItem from "../../../app/ProjectItem";
 import ModelGeometryDefinition from "../../../minecraft/ModelGeometryDefinition";
 import PlaywrightPageRenderer from "../../../local/PlaywrightPageRenderer";
+import ProjectContentRenderer from "../../../local/ProjectContentRenderer";
 import ServerManager, { ServerManagerFeatures } from "../../../local/ServerManager";
 import type HttpServer from "../../../local/HttpServer";
 import LocalUtilities, { UNSAFE_PORTS } from "../../../local/LocalUtilities";
@@ -103,11 +103,10 @@ interface IRenderBatchStream {
 
 export class RenderBatchCommand extends CommandBase {
   readonly metadata: ICommandMetadata = {
-    name: "renderbatch",
-    route: ["render", "batch"],
+    name: "render batch",
     description: "Render model images from a JSON manifest in one process.",
     taskType: TaskType.renderBatch,
-    aliases: ["rb"],
+    aliases: [],
     requiresProjects: true,
     isWriteCommand: true,
     isEditInPlace: false,
@@ -363,12 +362,9 @@ export class RenderBatchCommand extends CommandBase {
     // Resolve all manifest entries up front so we fail fast on missing geos.
     const resolved: IResolvedBatchRender[] = [];
 
-    const ProjectItemUtilities = (await import("../../../app/ProjectItemUtilities")).default;
-    const { ProjectItemType } = await import("../../../app/IProjectItemData");
-
     for (const entry of manifest.renders) {
       const presentation = resolveRenderPresentationOptions({ ...entry }, batchOptions.presentation);
-      const geometryItem = this.findGeometryItem(project, entry.geometryPath);
+      const geometryItem = ProjectContentRenderer.findGeometryItemByPath(project, entry.geometryPath);
       if (!geometryItem) {
         context.log.error(`Could not find geometry file matching: ${entry.geometryPath}`);
         context.setExitCode(ErrorCodes.INIT_ERROR);
@@ -413,22 +409,11 @@ export class RenderBatchCommand extends CommandBase {
       }
 
       // Texture discovery follows the same cousin-then-basename strategy as RenderModelCommand.
-      let textureItem = ProjectItemUtilities.getCousinOfType(geometryItem, ProjectItemType.texture);
-      if (!textureItem) {
-        const geoBaseName = path
-          .basename(entry.geometryPath)
-          .replace(/\.geo\.json$/i, "")
-          .replace(/\.json$/i, "");
-        for (const item of project.items) {
-          if (item.itemType === ProjectItemType.texture) {
-            const texBaseName = path.basename(item.projectPath || "").replace(/\.(png|tga|jpg|jpeg)$/i, "");
-            if (texBaseName.toLowerCase() === geoBaseName.toLowerCase()) {
-              textureItem = item;
-              break;
-            }
-          }
-        }
-      }
+      const geoBaseName = path
+        .basename(entry.geometryPath)
+        .replace(/\.geo\.json$/i, "")
+        .replace(/\.json$/i, "");
+      const textureItem = ProjectContentRenderer.findTextureItemForGeometry(project, geometryItem, geoBaseName);
       let textureData: Uint8Array | undefined;
       let textureMime = "image/png";
       if (textureItem) {
@@ -436,12 +421,7 @@ export class RenderBatchCommand extends CommandBase {
         const texFile = textureItem.getFile();
         if (texFile?.content instanceof Uint8Array) {
           textureData = texFile.content;
-          const ext = path.extname(textureItem.projectPath || "").toLowerCase();
-          if (ext === ".tga") {
-            textureMime = "image/tga";
-          } else if (ext === ".jpg" || ext === ".jpeg") {
-            textureMime = "image/jpeg";
-          }
+          textureMime = ProjectContentRenderer.textureMimeType(textureItem.projectPath || "");
         }
       }
 
@@ -525,15 +505,7 @@ export class RenderBatchCommand extends CommandBase {
       }
 
       try {
-        let modelViewerUrl = `/?mode=modelviewer&geometry=${encodeURIComponent(geoUrl)}`;
-        if (texUrl) {
-          modelViewerUrl += `&texture=${encodeURIComponent(texUrl)}`;
-        }
-        if (useVanilla) {
-          modelViewerUrl += `&skipVanilla=false&contentRoot=${encodeURIComponent("https://mctools.dev/")}`;
-        } else {
-          modelViewerUrl += `&skipVanilla=true`;
-        }
+        let modelViewerUrl = ProjectContentRenderer.modelViewerUrl(geoUrl, texUrl, useVanilla);
         // Camera override allows callers to fix camera framing per entry.
         if (entry.cameraX !== undefined && entry.cameraY !== undefined && entry.cameraZ !== undefined) {
           modelViewerUrl += `&cameraX=${entry.cameraX}&cameraY=${entry.cameraY}&cameraZ=${entry.cameraZ}`;
@@ -807,29 +779,6 @@ export class RenderBatchCommand extends CommandBase {
       cameraY: entry.cameraY,
       cameraZ: entry.cameraZ,
     };
-  }
-
-  private findGeometryItem(
-    project: import("../../../app/Project").default,
-    requestedPath: string
-  ): ProjectItem | undefined {
-    let normalized = requestedPath.replace(/\\/g, "/").toLowerCase();
-    const projectRoot = (project.projectFolder?.fullPath || "").replace(/\\/g, "/").toLowerCase();
-    if (projectRoot && normalized.startsWith(projectRoot)) {
-      normalized = normalized.substring(projectRoot.length);
-      if (normalized.startsWith("/")) normalized = normalized.substring(1);
-    }
-    for (const item of project.items) {
-      if (!item.projectPath) continue;
-      const itemPath = item.projectPath.toLowerCase();
-      if (
-        itemPath.endsWith(".json") &&
-        (itemPath === normalized || itemPath.endsWith("/" + normalized) || itemPath.includes(normalized))
-      ) {
-        return item;
-      }
-    }
-    return undefined;
   }
 
   private resolveBatchOptions(context: ICommandContext, defaultVanilla: boolean): IRenderBatchOptions | undefined {

@@ -167,130 +167,101 @@ describe("CLI task-route artifacts", function () {
     return file;
   }
 
-  it("renders model routes identically in software and preserves automatic GPU selection", async () => {
-    const pixels: Buffer[] = [];
-    for (const [name, route, software] of [
-      ["model-flat", ["rendermodel"], true],
-      ["model-group", ["render", "model"], true],
-      ["model-auto", ["render", "model"], false],
+  it("renders models in software and preserves automatic GPU selection", async () => {
+    for (const [name, software] of [
+      ["model-software", true],
+      ["model-auto", false],
     ] as const) {
       const file = path.join(results, name + ".png");
       const result = await run(name, [
-        ...route,
+        "render",
+        "model",
         "biceson.geo.json",
         file,
         ...(await modelOptions()),
         ...(software ? ["--no-gpu"] : []),
       ]);
       assert.include(result.stdout, "Found related texture:");
-      pixels.push(image(file, 256, 192, true));
+      image(file, 256, 192, true);
       if (software) assert.notInclude(result.stdout, "hardware verified:");
       else assert.match(result.stdout, /hardware verified:|[Ff]alling back|[Ss]oftware/);
     }
-    assert.isTrue(pixels[0].equals(pixels[1]), "Old/new software model pixels differ");
   });
 
-  it("renders structure and vanilla routes with the same dimensions and pixels", async () => {
-    for (const [kind, old, input, folder, width, height] of [
-      ["structure", "renderstructure", ["mediumglass.mcstructure"], simple, 800, 600],
-      ["vanilla", "rendervanilla", ["block", "stone"], undefined, 512, 512],
+  it("renders structures and vanilla content with the expected dimensions", async () => {
+    for (const [kind, input, folder, width, height] of [
+      ["structure", ["mediumglass.mcstructure"], simple, 1024, 1024],
+      ["vanilla", ["block", "stone"], undefined, 1024, 1024],
     ] as const) {
-      const pixels: Buffer[] = [];
-      for (const [suffix, route] of [
-        ["flat", [old]],
-        ["group", ["render", kind]],
-      ] as const) {
-        const name = `${kind}-${suffix}`;
-        const file = path.join(results, name + ".png");
-        await run(name, [...route, ...input, file, "--no-gpu", "--offline", ...(folder ? ["-i", folder] : [])]);
-        pixels.push(image(file, width, height));
-      }
-      assert.isTrue(pixels[0].equals(pixels[1]), `Old/new ${kind} pixels differ`);
+      const file = path.join(results, kind + ".png");
+      await run(kind, ["render", kind, ...input, file, "--no-gpu", "--offline", ...(folder ? ["-i", folder] : [])]);
+      image(file, width, height);
     }
   });
 
-  it("renders unchanged batch manifest and camera fields through the group and rb", async () => {
-    const images: Buffer[][] = [];
-    for (const [name, route] of [
-      ["batch-alias", ["rb"]],
-      ["batch-group", ["render", "batch"]],
-    ] as const) {
-      const outputs = [`${name}-a.png`, `${name}-b.png`];
-      await run(name, [...route, manifest(name, outputs), ...(await modelOptions()), "--no-gpu"]);
-      // Batch captures the canvas, not the viewport; this viewer has two horizontal border pixels.
-      images.push(outputs.map((file) => image(path.join(results, file), 254, 192, true)));
-    }
-    for (let i = 0; i < 2; i++) assert.isTrue(images[0][i].equals(images[1][i]), "Old/new batch pixels differ");
-    assert.isFalse(images[1][0].equals(images[1][1]), "Camera overrides must change the view");
+  it("renders batch manifest and camera fields", async () => {
+    const outputs = ["batch-a.png", "batch-b.png"];
+    await run("batch", ["render", "batch", manifest("batch", outputs), ...(await modelOptions()), "--no-gpu"]);
+    const [first, second] = outputs.map((file) => image(path.join(results, file), 256, 192, true));
+    assert.isFalse(first.equals(second), "Camera overrides must change the view");
   });
 
   it("waits for a real browser-ready frame and preserves lazy error recovery", async () => {
-    for (const [suffix, route] of [
-      ["flat", ["renderbatch"]],
-      ["group", ["render", "batch"]],
-    ] as const) {
-      const empty = manifest(`ready-${suffix}`, []);
-      const valid = manifest(`stream-valid-${suffix}`, [`stream-${suffix}.png`]);
-      const ready = await run(`ready-${suffix}`, [...route, empty, "--stdin", ...(await modelOptions()), "--no-gpu"], {
-        text: valid + "\n",
-        afterReady: true,
-      });
-      assert.deepEqual(ready.stdout.match(/^RENDER_(DONE|ERROR)$/gm), ["RENDER_DONE", "RENDER_DONE"]);
-      assert.isAtLeast(ready.stdout.indexOf("HeadlessRenderer: Using"), 0);
-      assert.isBelow(ready.stdout.indexOf("HeadlessRenderer: Using"), ready.stdout.indexOf("RENDER_DONE"));
-      assert.equal((ready.stdout.match(/HeadlessRenderer: Using/g) ?? []).length, 1);
-      image(path.join(results, `stream-${suffix}.png`), 254, 192, true);
+    const empty = manifest("ready", []);
+    const valid = manifest("stream-valid", ["stream.png"]);
+    const ready = await run("ready", ["render", "batch", empty, "--stdin", ...(await modelOptions()), "--no-gpu"], {
+      text: valid + "\n",
+      afterReady: true,
+    });
+    assert.deepEqual(ready.stdout.match(/^RENDER_(DONE|ERROR)$/gm), ["RENDER_DONE", "RENDER_DONE"]);
+    assert.isAtLeast(ready.stdout.indexOf("HeadlessRenderer: Using"), 0);
+    assert.isBelow(ready.stdout.indexOf("HeadlessRenderer: Using"), ready.stdout.indexOf("RENDER_DONE"));
+    assert.equal((ready.stdout.match(/HeadlessRenderer: Using/g) ?? []).length, 1);
+    image(path.join(results, "stream.png"), 256, 192, true);
 
-      const missing = manifest(`lazy-invalid-${suffix}`, [`must-not-exist-${suffix}.png`], "missing.geo.json");
-      const recovery = manifest(`lazy-valid-${suffix}`, [`lazy-${suffix}.png`]);
-      const lazy = await run(`lazy-${suffix}`, [...route, missing, "--stdin", ...(await modelOptions()), "--no-gpu"], {
-        text: project + "|" + recovery + "\n",
-      });
-      assert.deepEqual(lazy.stdout.match(/^RENDER_(DONE|ERROR)$/gm), ["RENDER_ERROR", "RENDER_DONE"]);
-      assert.isBelow(lazy.stdout.indexOf("RENDER_ERROR"), lazy.stdout.indexOf("Trying browser:"));
-      assert.equal((lazy.stdout.match(/HeadlessRenderer: Using/g) ?? []).length, 1);
-      assert.isFalse(fs.existsSync(path.join(results, `must-not-exist-${suffix}.png`)));
-      image(path.join(results, `lazy-${suffix}.png`), 254, 192, true);
-    }
+    const missing = manifest("lazy-invalid", ["must-not-exist.png"], "missing.geo.json");
+    const recovery = manifest("lazy-valid", ["lazy.png"]);
+    const lazy = await run("lazy", ["render", "batch", missing, "--stdin", ...(await modelOptions()), "--no-gpu"], {
+      text: project + "|" + recovery + "\n",
+    });
+    assert.deepEqual(lazy.stdout.match(/^RENDER_(DONE|ERROR)$/gm), ["RENDER_ERROR", "RENDER_DONE"]);
+    assert.isBelow(lazy.stdout.indexOf("RENDER_ERROR"), lazy.stdout.indexOf("Trying browser:"));
+    assert.equal((lazy.stdout.match(/HeadlessRenderer: Using/g) ?? []).length, 1);
+    assert.isFalse(fs.existsSync(path.join(results, "must-not-exist.png")));
+    image(path.join(results, "lazy.png"), 256, 192, true);
   });
 
-  it("exports real add-on and flat world archives with unchanged JSON records", async () => {
+  it("exports real add-on and flat world archives with their JSON records", async () => {
     for (const [kind, extension] of [
       ["addon", "mcpack"],
       ["world", "mcworld"],
     ] as const) {
-      const entrySets: string[][] = [];
-      for (const [suffix, route] of [
-        ["flat", [`export${kind}`]],
-        ["group", ["export", kind]],
-      ] as const) {
-        const name = `${kind}-${suffix}`;
-        const output = path.join(results, `${name}.${extension}`);
-        const result = await run(name, [
-          "--json",
-          "-q",
-          "--offline",
-          "-i",
-          simple,
-          "-o",
-          results,
-          "--of",
-          output,
-          ...route,
-        ]);
-        const record = JSON.parse(result.stdout);
-        assert.include(record, { command: `export${kind}`, success: true, outputPath: output, schemaVersion: "1.0.0" });
-        const archive = await JSZip.loadAsync(fs.readFileSync(output));
-        const entries = Object.keys(archive.files).sort();
-        assert.isTrue(entries.some((entry) => entry.endsWith("manifest.json")));
-        if (kind === "world") {
-          assert.include(entries, "level.dat");
-          assert.include(entries, "world_behavior_packs.json");
-        }
-        entrySets.push(entries);
-        evidence.push({ archive: output, bytes: fs.statSync(output).size, entries });
+      const output = path.join(results, `${kind}.${extension}`);
+      const result = await run(kind, [
+        "--json",
+        "-q",
+        "--offline",
+        "-i",
+        simple,
+        "-o",
+        results,
+        "--of",
+        output,
+        "export",
+        kind,
+      ]);
+      const record = JSON.parse(result.stdout);
+      assert.include(record, { command: `export ${kind}`, success: true, schemaVersion: "2.0.0" });
+      // On Windows, outputPath can mix separators, so compare the resolved destination.
+      assert.equal(path.resolve(record.outputPath), path.resolve(output));
+      const archive = await JSZip.loadAsync(fs.readFileSync(output));
+      const entries = Object.keys(archive.files).sort();
+      assert.isTrue(entries.some((entry) => entry.endsWith("manifest.json")));
+      if (kind === "world") {
+        assert.include(entries, "level.dat");
+        assert.include(entries, "world_behavior_packs.json");
       }
-      assert.deepEqual(entrySets[0], entrySets[1], `Old/new ${kind} archive entries differ`);
+      evidence.push({ archive: output, bytes: fs.statSync(output).size, entries });
     }
   });
 });

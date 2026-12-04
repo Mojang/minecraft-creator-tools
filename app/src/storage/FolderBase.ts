@@ -29,6 +29,7 @@ export default abstract class FolderBase implements IFolder {
   #onChildFolderMoved = new EventDispatcher<FolderBase, IFolderMove>();
 
   errorStatus?: FolderErrorStatus;
+  loadFailed?: boolean;
 
   public get onFolderMoved() {
     return this.#onFolderMoved.asEvent();
@@ -43,7 +44,9 @@ export default abstract class FolderBase implements IFolder {
   }
 
   get canIgnore() {
-    return StorageUtilities.isIgnorableFolder(this.name);
+    return this.parentFolder
+      ? StorageUtilities.isIgnorableChildFolder(this.parentFolder, this.name)
+      : StorageUtilities.isIgnorableFolder(this.name);
   }
 
   get allFiles(): AsyncIterable<IFile> {
@@ -123,7 +126,10 @@ export default abstract class FolderBase implements IFolder {
 
   getFolderRelativePath(toFolder: IFolder): string | undefined {
     if (toFolder.storage !== this.storage && this.storage.storagePath) {
-      const parentPath = toFolder.storageRelativePath;
+      // An archive storage's path chains the storage-relative paths of the archives that hold it
+      // (StorageUtilities.getContainerStoragePath), so compare against toFolder in the same terms.
+      // Not toFolder.extendedPath: folders on disk report absolute OS paths there.
+      const parentPath = (toFolder.storage.storagePath ?? "") + toFolder.storageRelativePath;
 
       if (
         parentPath &&

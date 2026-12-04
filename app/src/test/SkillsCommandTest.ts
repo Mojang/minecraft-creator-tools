@@ -41,7 +41,7 @@ describe("mct skills", () => {
   describe("list", () => {
     it("names every skill with the first sentence of its description", () => {
       const text = buildSkillListText(library);
-      expect(text).to.include("Minecraft Creator Tools 0.18.0 includes 6 skills");
+      expect(text).to.include(`Minecraft Creator Tools 0.18.0 includes ${library.skills.length} skills`);
       expect(text).to.include("`mct skills <name>`");
       expect(text).to.include("`npx -y @minecraft/creator-tools@0.18.0 skills <name>`");
       for (const skill of library.skills) {
@@ -182,7 +182,7 @@ describe("mct skills", () => {
         exitCode: 1,
         check: (data, errors) => {
           expect(data).to.deep.equal([]);
-          expect(errors[0]).to.include("Available skills: create-block,");
+          expect(errors[0]).to.include("Available skills: add-script, create-block,");
         },
       },
       {

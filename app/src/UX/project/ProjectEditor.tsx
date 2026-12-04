@@ -2696,43 +2696,16 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
       return;
     }
 
-    let operId: number | undefined;
     try {
-      telemetry.trackEvent({
-        name: TelemetryEvents.SHARE_ADDON_FILE,
-        properties: {
-          [TelemetryProperties.SHARE_METHOD]: "mcaddon",
-          [TelemetryProperties.SHARE_TYPE]: "download",
-        },
-      });
-
-      await ProjectStandard.ensureIsStandard(this.props.project);
-
       await this._ensurePersisted();
 
-      const projName = await this.props.project.loc.getTokenValue(this.props.project.name);
+      const exported = await ProjectEditorUtilities.launchMcAddonExport(this.props.creatorTools, this.props.project);
 
-      operId = await this.props.creatorTools.notifyOperationStarted("Exporting '" + projName + "' as MCAddon");
-
-      const zipBinary = (await ProjectExporter.generateMCAddonAsZip(
-        this.props.creatorTools,
-        this.props.project,
-        true
-      )) as Blob;
-
-      saveAs(zipBinary, projName + ".mcaddon");
-
-      await this.props.creatorTools.notifyOperationEnded(
-        operId,
-        "Export of '" + projName + "' as MCAddon complete; downloading"
-      );
-      operId = undefined;
-
-      if (data && data.icon && (data.icon as any).key) {
+      if (exported && data && data.icon && (data.icon as any).key) {
         this._setNewExportKey((data.icon as any).key, this._handleExportMCAddonClick, data);
       }
     } catch (e) {
-      await this._handleExportFailure("Export MCAddon", e, operId);
+      await this._handleExportFailure("Export MCAddon", e);
     }
   }
 

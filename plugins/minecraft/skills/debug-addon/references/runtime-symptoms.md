@@ -4,14 +4,14 @@ Work through the section that matches the symptom. Paths are relative to the pac
 
 ## The pack doesn't show up in Minecraft
 
-- `manifest.json` must sit directly in the pack folder, not one level deeper. This is the most common mistake when zipping packs by hand; `export addon` gets it right (`exportaddon` on older pinned CLIs).
-- Two packs with the same `header.uuid`: Minecraft shows only one. Give each pack its own UUID.
+- `manifest.json` must sit directly in the pack folder, not one level deeper. This is the most common mistake when zipping packs by hand; `export addon` gets it right.
+- Two packs with the same `header.uuid`: Minecraft shows only one. Usually one is a stray copy; tell the user which and remove it once they agree, rather than changing UUIDs (see `PACKUUID` in `validation-issues.md`).
 - `min_engine_version` newer than the player's game version hides the pack. Lower it or update the game.
-- During development, packs must be in the game's `development_behavior_packs` / `development_resource_packs` folders. On Windows, `npx -y @minecraft/creator-tools@latest deploy mcuwp -i <folder>` copies them there.
+- During development, packs must be in the game's `development_behavior_packs` / `development_resource_packs` folders. On Windows, `npx -y @minecraft/creator-tools@latest deploy retail -i <folder>` copies them there.
 
 ## The behavior pack works but the mob, item, or block has no look (or vice versa)
 
-- Both packs must be active on the world. Add the resource pack's `header.uuid` and `header.version` to the behavior pack's `dependencies`, so enabling the behavior pack also enables its resources. Don't add the reverse dependency as well; a behavior pack depending on its resource pack is enough, and circular dependencies between packs can stop them from loading.
+- Both packs must be active on the world. Add the resource pack's `header.uuid` and `header.version` to the behavior pack's `dependencies`, so enabling the behavior pack also enables its resources. Both values must match exactly, so update the dependency whenever the resource pack's version changes. Don't add the reverse dependency as well; a behavior pack depending on its resource pack is enough, and circular dependencies between packs can stop them from loading.
 
 ## A mob is invisible
 
@@ -21,21 +21,22 @@ Work through the section that matches the symptom. Paths are relative to the pac
 
 ## Purple-and-black checkerboard texture
 
-- Texture paths are relative to the resource pack root and have no file extension: `textures/entity/goblin`, not `textures/entity/goblin.png` or `resource_packs/x/textures/...`.
+- Texture paths are relative to the resource pack root and have no file extension: `textures/entity/frost_troll`, not `textures/entity/frost_troll.png` or `resource_packs/x/textures/...`.
 - Items: the key in `textures/item_texture.json` must match the item's `minecraft:icon` value.
 - Blocks: the key in `textures/terrain_texture.json` must match what the block's `minecraft:material_instances` (or `blocks.json`) refers to.
+- A block or item whose `format_version` was lowered can ignore its texture components entirely; see the `FORMATVER` exception in `validation-issues.md`.
 
-## Names show as raw keys, like `entity.demo:goblin.name` or `item.demo:hammer`
+## Names show as raw keys, like `entity.tundra:frost_troll.name` or `item.tundra:ice_pick`
 
 Creator Tools doesn't generate localization. Run `scripts/add-missing-names.mjs <project-folder>` to add them all, or add them by hand: a `texts/en_US.lang` file in the resource pack (plus `texts/languages.json` containing `["en_US"]` if the pack doesn't have one):
 
 ```
-entity.demo:goblin.name=Swamp Goblin
-item.spawn_egg.entity.demo:goblin.name=Swamp Goblin Spawn Egg
-tile.demo:glow_mushroom.name=Glowing Mushroom
+entity.tundra:frost_troll.name=Frost Troll
+item.spawn_egg.entity.tundra:frost_troll.name=Frost Troll Spawn Egg
+tile.tundra:frozen_log.name=Frozen Log
 ```
 
-For items, the simplest fix is a `minecraft:display_name` component in the item's behavior file: `"minecraft:display_name": { "value": "Magic Hammer" }`.
+For items, the simplest fix is a `minecraft:display_name` component in the item's behavior file: `"minecraft:display_name": { "value": "Ice Pick" }`.
 
 ## An item or block isn't in the creative inventory
 
@@ -44,7 +45,7 @@ For items, the simplest fix is a `minecraft:display_name` component in the item'
 ## A mob never spawns naturally, but /summon works
 
 - The spawn rule's `identifier` must match the entity's identifier.
-- `minecraft:biome_filter` tests biome tags (for example `forest`, `swamp`, `desert`); a misspelled tag matches nothing.
+- `minecraft:biome_filter` tests biome tags (for example `forest`, `taiga`, `desert`); a misspelled tag matches nothing.
 - Brightness, height, and population limits all have to be satisfied at once, so loosen them one at a time to find the one blocking spawns.
 - The entity needs `"is_spawnable": true` in its description to get a spawn egg.
 

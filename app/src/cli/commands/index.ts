@@ -3,12 +3,12 @@
  *
  * Commands are organized by category:
  * - validate/: Validation commands (validate, aggregateReports, search, profileValidation)
- * - project/: Project commands (create, add, fix, set, info, deploy, export*)
+ * - project/: Project commands (create, add, fix, setup, info, deploy, export addon, export world)
  * - server/: Server commands (serve, mcp, dedicatedserve, passcodes, setserverprops, eula)
- * - render/: Render commands (rendermodel, rendervanilla, renderstructure, buildstructure)
+ * - render/: Render commands (render model, render batch, render vanilla, render structure, buildstructure)
  * - docs/: Documentation commands (docs*)
  * - world/: World commands (world, ensureworld)
- * - content/: Content commands (view, edit, autotest, runtests, version, skills)
+ * - content/: Content commands (view, edit, autotest, version, skills)
  */
 
 import { ICommand } from "../core/ICommand";
@@ -29,8 +29,8 @@ import { infoCommand } from "./project/InfoCommand";
 import { createCommand } from "./project/CreateCommand";
 import { addCommand } from "./project/AddCommand";
 import { fixCommand } from "./project/FixCommand";
+import { upgradeCommand } from "./project/UpgradeCommand";
 import { setupCommand } from "./project/SetupCommand";
-import { setCommand } from "./project/SetCommand";
 import { deployCommand } from "./project/DeployCommand";
 import { exportAddonCommand } from "./project/ExportAddonCommand";
 import { exportWorldCommand } from "./project/ExportWorldCommand";
@@ -50,6 +50,8 @@ import { eulaCommand } from "./server/EulaCommand";
 // ============================================================================
 import { renderModelCommand } from "./render/RenderModelCommand";
 import { renderBatchCommand } from "./render/RenderBatchCommand";
+import { renderSkinCommand } from "./render/RenderSkinCommand";
+import { renderSkinPackCommand } from "./render/RenderSkinPackCommand";
 import { renderVanillaCommand } from "./render/RenderVanillaCommand";
 import { renderStructureCommand } from "./render/RenderStructureCommand";
 import { buildStructureCommand } from "./render/BuildStructureCommand";
@@ -95,8 +97,8 @@ const allCommands: ICommand[] = [
   createCommand,
   addCommand,
   fixCommand,
+  upgradeCommand,
   setupCommand,
-  setCommand,
   deployCommand,
   exportAddonCommand,
   exportWorldCommand,
@@ -112,6 +114,8 @@ const allCommands: ICommand[] = [
   // Render commands
   renderModelCommand,
   renderBatchCommand,
+  renderSkinCommand,
+  renderSkinPackCommand,
   renderVanillaCommand,
   renderStructureCommand,
   buildStructureCommand,
@@ -135,7 +139,6 @@ const allCommands: ICommand[] = [
   viewCommand,
   editCommand,
   autotestCommand,
-  // runTestsCommand is a placeholder — not registered until implemented
 ];
 
 /**

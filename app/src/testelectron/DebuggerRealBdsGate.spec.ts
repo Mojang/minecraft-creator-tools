@@ -32,7 +32,7 @@
  *   ProcessHostedProxyMinecraft's typed debug events (the exact wire shapes
  *   this gate records): ProcessHostedProxyMinecraftTest.ts
  * - Preload whitelist <-> main-process handler pairing for every debug
- *   channel: DebugAdapterTest.ts (Electron debug IPC preload boundary) and
+ *   channel: DebugPanelTransportTest.ts (Electron debug IPC preload boundary) and
  *   the bridge test below
  * - DebugStatsPanel subscription/DOM rendering (connected schema tabs,
  *   stats streaming, disconnect states): the ServerUI Playwright suite

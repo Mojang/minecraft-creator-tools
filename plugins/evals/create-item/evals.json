@@ -19,13 +19,13 @@
     {
       "id": 2,
       "prompt": "Make a Deluxe Mushroom Stew food item that restores 8 hunger, gives 30 seconds of night vision, and doesn't stack.",
-      "expected_output": "A food item with nutrition 8, max stack size 1, a numeric saturation_modifier, and a display name. Because current item formats don't support effects in minecraft:food, the agent removes the effect and tells the user night vision on eating needs the Script API.",
+      "expected_output": "A food item with nutrition 8, max stack size 1, a numeric saturation_modifier, and a display name. Current item formats don't support effects in minecraft:food, so night vision on eating comes from a script: an item custom component's onConsume, or an itemCompleteUse event.",
       "files": [],
       "expectations": [
         "The item has minecraft:food with nutrition 8",
         "minecraft:food has a numeric saturation_modifier (not \"custom\")",
         "minecraft:food has no effects field",
-        "The reply tells the user that the night vision effect needs the Script API and wasn't added",
+        "Eating it gives about 30 seconds of night vision through a script: an item custom component's onConsume, or an itemCompleteUse event handler",
         "The item has minecraft:max_stack_size of 1",
         "The item has a display name reading Deluxe Mushroom Stew",
         "Validation reports 0 errors"

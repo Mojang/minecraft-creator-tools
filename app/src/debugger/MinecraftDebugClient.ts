@@ -51,6 +51,13 @@
  * client.onConnected.subscribe(() => console.log("Connected!"));
  * await client.connect("localhost", 19144);
  * ```
+ *
+ * ## Timings
+ *
+ * The connect retry schedule (5 attempts; 0, 1, 2, 4, 8 s backoff; 5 s per
+ * dial) and the 10 s handshake window come from IDebugClientTimings. Production
+ * uses DEFAULT_DEBUG_CLIENT_TIMINGS; tests pass short values to the
+ * constructor so they never wait out the real windows.
  */
 
 import { createConnection, createServer, Socket } from "net";
@@ -89,17 +96,43 @@ import {
   ProtocolVersion,
 } from "./IMinecraftDebugProtocol";
 
-const CONNECTION_RETRY_ATTEMPTS = 5;
-const CONNECTION_RETRY_WAIT_MS = 1000;
-const CONNECTION_TIMEOUT_MS = 5000; // Timeout for each connection attempt
+/**
+ * Timing knobs for connect() retries and the protocol handshake. Production
+ * code uses DEFAULT_DEBUG_CLIENT_TIMINGS; tests pass short values so they
+ * never wait out the real retry schedule or handshake window.
+ */
+export interface IDebugClientTimings {
+  /** TCP dial attempts in connect() before it gives up. */
+  connectAttempts: number;
+  /** Backoff before the second attempt; it doubles for each later attempt. */
+  connectRetryBaseDelayMs: number;
+  /** How long a single TCP dial may stay pending. */
+  connectAttemptTimeoutMs: number;
+  /** How long the client waits for the ProtocolEvent after the socket connects. */
+  handshakeTimeoutMs: number;
+}
+
+export const DEFAULT_DEBUG_CLIENT_TIMINGS: Readonly<IDebugClientTimings> = Object.freeze({
+  connectAttempts: 5,
+  connectRetryBaseDelayMs: 1000,
+  connectAttemptTimeoutMs: 5000,
+  handshakeTimeoutMs: 10000,
+});
 
 /**
- * How long the client waits for the ProtocolEvent after the socket connects.
- * Exported so callers that wait on an attach outcome (DedicatedServer's
- * reattach) can size their deadline to the REAL handshake window instead of
- * guessing and reporting a slow-but-valid negotiation as failed.
+ * Default protocol handshake window. Callers that wait on an attach outcome
+ * (DedicatedServer's reattach) size their deadline from the client's REAL
+ * handshake window so a slow-but-valid negotiation is not reported as failed.
  */
-export const PROTOCOL_HANDSHAKE_TIMEOUT_MS = 10000;
+export const PROTOCOL_HANDSHAKE_TIMEOUT_MS = DEFAULT_DEBUG_CLIENT_TIMINGS.handshakeTimeoutMs;
+
+/**
+ * Backoff before the given zero-based connect attempt: none before the first,
+ * then baseMs doubling (1s, 2s, 4s, 8s with the defaults).
+ */
+export function connectRetryDelayMs(attempt: number, baseMs: number): number {
+  return attempt > 0 ? baseMs * Math.pow(2, attempt - 1) : 0;
+}
 
 // Allowed union values for SchemaEvent descriptor validation - mirror the
 // official DiagnosticsDataSource / DiagnosticsDisplayType types verbatim.
@@ -372,7 +405,15 @@ export default class MinecraftDebugClient {
     return this._lastAttachFailure;
   }
 
-  constructor() {
+  private readonly _timings: Readonly<IDebugClientTimings>;
+
+  /** Effective retry and handshake timings for this client. */
+  public get timings(): Readonly<IDebugClientTimings> {
+    return this._timings;
+  }
+
+  constructor(timings?: Partial<IDebugClientTimings>) {
+    this._timings = { ...DEFAULT_DEBUG_CLIENT_TIMINGS, ...timings };
     this._parser = new DebugMessageStreamParser();
 
     this._parser.onMessage.subscribe((_, message) => {
@@ -442,9 +483,11 @@ export default class MinecraftDebugClient {
     let lastError: Error | undefined;
 
     // Retry connection with exponential backoff
-    Log.debug(`[Debug] Starting connection attempts to ${host}:${port} (max ${CONNECTION_RETRY_ATTEMPTS} attempts)...`);
-    for (let attempt = 0; attempt < CONNECTION_RETRY_ATTEMPTS; attempt++) {
-      const waitMs = attempt > 0 ? CONNECTION_RETRY_WAIT_MS * Math.pow(2, attempt - 1) : 0;
+    const attempts = this._timings.connectAttempts;
+    const attemptTimeoutMs = this._timings.connectAttemptTimeoutMs;
+    Log.debug(`[Debug] Starting connection attempts to ${host}:${port} (max ${attempts} attempts)...`);
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const waitMs = connectRetryDelayMs(attempt, this._timings.connectRetryBaseDelayMs);
       if (waitMs > 0) {
         Log.debug(`[Debug] Waiting ${waitMs}ms before retry...`);
 
@@ -478,7 +521,7 @@ export default class MinecraftDebugClient {
         throw new Error("Debug connection attempt canceled");
       }
 
-      Log.debug(`[Debug] Connection attempt ${attempt + 1}/${CONNECTION_RETRY_ATTEMPTS} to ${host}:${port}...`);
+      Log.debug(`[Debug] Connection attempt ${attempt + 1}/${attempts} to ${host}:${port}...`);
 
       try {
         socket = await new Promise<Socket>((resolve, reject) => {
@@ -503,8 +546,8 @@ export default class MinecraftDebugClient {
           const timeout = setTimeout(() => {
             settleDial();
             client.destroy();
-            reject(new Error(`Connection timeout after ${CONNECTION_TIMEOUT_MS}ms`));
-          }, CONNECTION_TIMEOUT_MS);
+            reject(new Error(`Connection timeout after ${attemptTimeoutMs}ms`));
+          }, attemptTimeoutMs);
 
           client.on("connect", () => {
             clearTimeout(timeout);
@@ -561,7 +604,7 @@ export default class MinecraftDebugClient {
     if (!socket) {
       this._state = DebugConnectionState.Error;
       this._lastAttachFailure = "connectFailed";
-      this._errorMessage = `Failed to connect to ${host}:${port} after ${CONNECTION_RETRY_ATTEMPTS} attempts: ${lastError?.message || "unknown error"}`;
+      this._errorMessage = `Failed to connect to ${host}:${port} after ${attempts} attempts: ${lastError?.message || "unknown error"}`;
       Log.message(`[Debug] Connection failed: ${lastError?.message || "unknown error"}`);
       throw new Error(this._errorMessage);
     }
@@ -775,23 +818,22 @@ export default class MinecraftDebugClient {
 
     // Set a timeout for the protocol handshake
     // If we don't receive a ProtocolEvent within the timeout, disconnect
+    const handshakeTimeoutMs = this._timings.handshakeTimeoutMs;
     const handshakeTimeout = setTimeout(() => {
       // Same identity gate as the socket handlers: a stale session's timeout
       // must not tear down the replacement's in-progress handshake.
       if (this._socket === socket && this._state === DebugConnectionState.Connecting) {
-        Log.message(
-          `[Debug] Protocol handshake TIMEOUT after ${PROTOCOL_HANDSHAKE_TIMEOUT_MS}ms - no ProtocolEvent received`
-        );
+        Log.message(`[Debug] Protocol handshake TIMEOUT after ${handshakeTimeoutMs}ms - no ProtocolEvent received`);
         this._handleDisconnect("Protocol handshake timeout - no ProtocolEvent received");
       }
-    }, PROTOCOL_HANDSHAKE_TIMEOUT_MS);
+    }, handshakeTimeoutMs);
 
     // Clear the timeout when we receive the protocol event (handled in _handleProtocolEvent)
     this._handshakeTimeoutId = handshakeTimeout;
 
     // Now wait for the ProtocolEvent from Minecraft
     // The _handleMessage method will complete the connection handshake
-    Log.debug(`[Debug] Socket connected, waiting for ProtocolEvent (timeout: ${PROTOCOL_HANDSHAKE_TIMEOUT_MS}ms)...`);
+    Log.debug(`[Debug] Socket connected, waiting for ProtocolEvent (timeout: ${handshakeTimeoutMs}ms)...`);
   }
 
   // Timeout ID for protocol handshake

@@ -15,6 +15,7 @@ import * as path from "path";
 import "../app/Project";
 import { collectLines } from "./CommandLineTestHelpers";
 import { buildCliEnvironment, NetworkBlocker, snapshotTree } from "./CliTranscriptHarness";
+import { parseCliInProcess } from "./CliParse";
 import { cliEnv, createTestDataDir, DATA_DIR_ENV } from "./TestDataDir";
 import TestPaths from "./TestPaths";
 
@@ -37,9 +38,12 @@ const cases: ICase[] = [
     args: ["validate", "addon", "-i", "./does-not-exist", "--isolated", "--quiet"],
     expectIn: "does not exist",
   },
+  // set was disabled and only printed an error; it was removed, so it fails like any unknown command.
   {
-    name: "unknown top-level command",
-    args: ["unknown-command-zzz"],
+    name: "unknown top-level command (the removed set)",
+    args: ["set", "name", "My Add-On"],
+    expectIn: 'unknown command "set" for "mct"',
+    expectExit: 1,
   },
   {
     name: "add --yes with no type argument",
@@ -99,17 +103,37 @@ describe("cliExitCodes", () => {
   }
 });
 
+/** Help, with the command lines the built CLI checks in `cliExitCodes rejected global options`. */
+const HELP_ARGS = [["--help"], ["version", "--help"], ["help", "validate"]];
+
+describe("cliExitCodes help before global startup checks", () => {
+  // Help ends inside parseCommandLine, before cli/index.ts checks global options, so a bad option can't stop it.
+  for (const args of HELP_ARGS) {
+    it(`keeps ${args.join(" ")} available with an invalid global option`, () => {
+      const result = parseCliInProcess([...args, "--experimental-ssl-port", "abc"]);
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.include(result.stdout, "USAGE");
+      assert.equal(result.stderr, "");
+    });
+  }
+});
+
+/**
+ * The built CLI rejects bad global options in cli/index.ts, after parsing and before any command starts. Which
+ * check fails doesn't depend on the output mode, so each mode runs once and each failure in two modes. Commands run
+ * the same check, so serve and an edit-in-place dry run run once each.
+ */
 describe("cliExitCodes rejected global options", function () {
   this.timeout(30000);
 
   const cliPath = path.join(TestPaths.appRoot, "toolbuild", "jsn", "cli", "index.mjs");
   const blocker = new NetworkBlocker();
-  const modes = [
-    { name: "human", flags: [] },
-    { name: "quiet", flags: ["--quiet"] },
-    { name: "JSON", flags: ["--json"] },
-    { name: "quiet JSON", flags: ["--quiet", "--json"] },
-  ];
+  const modes = {
+    human: { name: "human", flags: [] as string[] },
+    quiet: { name: "quiet", flags: ["--quiet"] },
+    json: { name: "JSON", flags: ["--json"] },
+    quietJson: { name: "quiet JSON", flags: ["--quiet", "--json"] },
+  };
   const failures = [
     {
       name: "invalid SSL port",
@@ -224,29 +248,32 @@ describe("cliExitCodes rejected global options", function () {
     assert.isEmpty([...snapshotTree(data).values()].filter((entry) => !entry.isFolder));
   }
 
-  for (const mode of modes) {
-    for (const failure of failures) {
-      it(`rejects ${failure.name} before ${failure.command} executes (${mode.name})`, async () => {
-        const result = await runCli([failure.command, ...failure.flags, ...mode.flags]);
-        assertRejected(result, failure.diagnostic, mode.flags.length === 0);
-      });
-    }
-
-    it(`still validates the invalid project with valid global options (${mode.name})`, async () => {
-      const result = await runCli(["validate", "--experimental-ssl-port", "8443", ...mode.flags]);
-      assert.equal(result.code, 4, result.stderr);
-      assert.isTrue(fs.existsSync(path.join(cwd, "out")), "Validation must run and create its report folder");
-      if (mode.flags.includes("--json")) {
-        const doc = JSON.parse(result.stdout);
-        assert.equal(doc.schemaVersion, "1.0.0");
-        assert.equal(doc.command, "validate");
-        assert.isAbove(doc.errors, 0);
-        assert.isNotEmpty(doc.projects);
-      } else {
-        assert.include(result.stdout + result.stderr, "Error");
-      }
+  const [invalidPort, certificateWithoutKey] = failures;
+  for (const [failure, mode] of [
+    [invalidPort, modes.human],
+    [certificateWithoutKey, modes.quiet],
+    [certificateWithoutKey, modes.json],
+    [invalidPort, modes.quietJson],
+  ] as const) {
+    it(`rejects ${failure.name} before ${failure.command} executes (${mode.name})`, async () => {
+      const result = await runCli([failure.command, ...failure.flags, ...mode.flags]);
+      // Validation owns its human presentation and omits the shared startup header.
+      assertRejected(result, failure.diagnostic, mode.flags.length === 0 && failure.command !== "validate");
     });
+  }
 
+  it("still validates the invalid project with valid global options (JSON)", async () => {
+    const result = await runCli(["validate", "--experimental-ssl-port", "8443", "--json"]);
+    assert.equal(result.code, 4, result.stderr);
+    assert.isTrue(fs.existsSync(path.join(cwd, "out")), "Validation must run and create its report folder");
+    const doc = JSON.parse(result.stdout);
+    assert.equal(doc.schemaVersion, "1.0.0");
+    assert.equal(doc.command, "validate");
+    assert.isAbove(doc.errors, 0);
+    assert.isNotEmpty(doc.projects);
+  });
+
+  for (const mode of [modes.human, modes.json]) {
     it(`still prints version with a certificate and key (${mode.name})`, async () => {
       const result = await runCli([
         "version",
@@ -262,10 +289,8 @@ describe("cliExitCodes rejected global options", function () {
         assert.equal(doc.schemaVersion, "1.0.0");
         assert.equal(doc.command, "version");
         assert.isNotEmpty(doc.version);
-      } else if (mode.flags.includes("--quiet")) {
-        assert.include(result.stdout, "(EXPERIMENTAL) SSL/HTTPS support enabled.");
-        assert.notInclude(result.stdout, "Version:");
       } else {
+        assert.include(result.stdout, "(EXPERIMENTAL) SSL/HTTPS support enabled.");
         assert.include(result.stdout, "Version:");
       }
       assert.equal(result.stderr, "");
@@ -273,17 +298,15 @@ describe("cliExitCodes rejected global options", function () {
     });
   }
 
-  for (const failure of failures) {
-    it(`rejects ${failure.name} before server startup`, async () => {
-      const result = await runCli(["serve", "basicwebservices", "--port", "0", ...failure.flags]);
-      assertRejected(result, failure.diagnostic);
-    });
+  it(`rejects ${invalidPort.name} before server startup`, async () => {
+    const result = await runCli(["serve", "basicwebservices", "--port", "0", ...invalidPort.flags]);
+    assertRejected(result, invalidPort.diagnostic);
+  });
 
-    it(`rejects ${failure.name} before an edit-in-place dry run`, async () => {
-      const result = await runCli(["fix", "randomizealluids", "--dry-run", "--json", ...failure.flags]);
-      assertRejected(result, failure.diagnostic);
-    });
-  }
+  it(`rejects ${certificateWithoutKey.name} before an edit-in-place dry run`, async () => {
+    const result = await runCli(["fix", "randomizealluids", "--dry-run", "--json", ...certificateWithoutKey.flags]);
+    assertRejected(result, certificateWithoutKey.diagnostic);
+  });
 
   it("preserves the MCP input-alias rejection and protocol stdout", async () => {
     const result = await runCli(["mcp", "--input", cwd]);
@@ -303,14 +326,13 @@ describe("cliExitCodes rejected global options", function () {
     assertRejected(result, `Invalid --experimental-ssl-port value: ${value}. Must be a valid port number.`);
   });
 
-  for (const args of [["--help"], ["version", "--help"], ["help", "validate"]]) {
-    it(`keeps ${args.join(" ")} available before global startup checks`, async () => {
-      const result = await runCli([...args, "--experimental-ssl-port", "abc"]);
-      assert.equal(result.code, 0, result.stderr);
-      assert.include(result.stdout, "USAGE");
-      assert.equal(result.stderr, "");
-      assert.isEmpty(snapshotTree(cwd));
-      assert.isEmpty(snapshotTree(data));
-    });
-  }
+  // The other help command lines are checked in process, in "cliExitCodes help before global startup checks".
+  it("keeps version --help available before global startup checks", async () => {
+    const result = await runCli([...HELP_ARGS[1], "--experimental-ssl-port", "abc"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.include(result.stdout, "USAGE");
+    assert.equal(result.stderr, "");
+    assert.isEmpty(snapshotTree(cwd));
+    assert.isEmpty(snapshotTree(data));
+  });
 });

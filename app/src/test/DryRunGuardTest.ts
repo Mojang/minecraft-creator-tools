@@ -19,7 +19,7 @@ import { getAllCommands } from "../cli/commands/index";
 import { createCliProgram } from "../cli/core/CliProgram";
 import { getCommandEffects } from "../cli/core/CommandEffects";
 import { parseCommandLine } from "../cli/core/CommandLineHelp";
-import { CommandRegistry } from "../cli/core/CommandRegistry";
+import { CommandRegistry, getCommandPath } from "../cli/core/CommandRegistry";
 import { DRY_RUN_NOT_SUPPORTED_CODE, formatDryRunNotSupportedError, isDryRunSupported } from "../cli/core/DryRunGuard";
 import { ICommand } from "../cli/core/ICommand";
 
@@ -116,7 +116,7 @@ describe("DryRunGuard", () => {
 
     for (const { metadata } of commands) {
       const accepted = isDryRunSupported(metadata.name);
-      const listed = parse(["help", metadata.name]).stdout.includes("--dry-run");
+      const listed = parse(["help", ...getCommandPath(metadata.name)]).stdout.includes("--dry-run");
 
       if (listed !== accepted) {
         problems.push(
@@ -139,7 +139,7 @@ describe("DryRunGuard", () => {
 
     for (const command of honored) {
       const { name, taskType } = command.metadata;
-      const result = parse([name, ...getRequiredArgumentValues(command), "--dry-run"]);
+      const result = parse([...getCommandPath(name), ...getRequiredArgumentValues(command), "--dry-run"]);
 
       if (result.exitCode !== 0 || result.stderr !== "" || result.taskType !== taskType) {
         problems.push(`${name}: exited with ${result.exitCode}, stderr ${JSON.stringify(result.stderr)}`);
@@ -157,7 +157,7 @@ describe("DryRunGuard", () => {
 
     for (const command of rejected) {
       const { name } = command.metadata;
-      const result = parse([name, ...getRequiredArgumentValues(command), "--dry-run"]);
+      const result = parse([...getCommandPath(name), ...getRequiredArgumentValues(command), "--dry-run"]);
 
       problems.push(...describeRejectionProblems(name, result, `mct ${name}`));
     }

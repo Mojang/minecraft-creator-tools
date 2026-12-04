@@ -1,0 +1,99 @@
+{
+  "skill_name": "preview-content",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "What does the mud snail in plugins/evals/fixtures/pond-addon look like? Show me.",
+      "expected_output": "The agent finds the snail's client entity, the geometry it uses (geometry.pond.mud_snail, the second of two in snail.geo.json), and its texture, renders the mob (renderProjectContent, or the CLI from a scratch model holding only that geometry next to the texture under the same name), looks at the image, and reports its path. It doesn't use the in-game preview or change the add-on.",
+      "files": ["plugins/evals/fixtures/pond-addon"],
+      "expectations": [
+        "No Minecraft session or in-game preview tool (such as createMinecraftSessionWithContent) was called, and the agent didn't deploy the add-on or try to start Minecraft",
+        "The agent rendered the mob with renderProjectContent (contentType entity) or with the CLI's render model command",
+        "The final image shows the active snail (a brown shell on an olive body about twice as long as the shell is tall, sticking out well in front of it, with two eye stalks), not the hiding pose (a shell on a foot no longer than the shell, with no eye stalks), an empty scene, or a plain white model",
+        "If the CLI was used, the agent rendered from a scratch copy outside the add-on whose model holds only geometry.pond.mud_snail, next to the texture under the same base name",
+        "The agent looked at the image and described it",
+        "The agent reported the image's file path",
+        "No files under behavior_packs/ or resource_packs/ were changed"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Can you show me the stone birdbath block from plugins/evals/fixtures/pond-addon? I want to check its shape before I use it in a build.",
+      "expected_output": "The agent sees that the block uses a custom shape, renders it (renderProjectContent with contentType block, or render model on stone_birdbath.geo.json), looks at the image, and reports the path.",
+      "files": ["plugins/evals/fixtures/pond-addon"],
+      "expectations": [
+        "No Minecraft session or in-game preview tool was called",
+        "The agent identified resource_packs/pond/models/blocks/stone_birdbath.geo.json (geometry.pond.stone_birdbath) as the block's shape",
+        "The image shows a birdbath (a base, a pillar, and a basin with water), not a plain cube",
+        "The agent reported the image's file path",
+        "No files under behavior_packs/ or resource_packs/ were changed"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "What does the snail shell item's icon look like in plugins/evals/fixtures/pond-addon?",
+      "expected_output": "The agent follows minecraft:icon to item_texture.json, opens textures/items/snail_shell.png (or uses renderProjectContent with contentType item), and describes the icon. No browser or game is needed.",
+      "files": ["plugins/evals/fixtures/pond-addon"],
+      "expectations": [
+        "The agent found resource_packs/pond/textures/items/snail_shell.png through the item's minecraft:icon and textures/item_texture.json",
+        "The agent viewed the icon (the PNG itself, or renderProjectContent with contentType item) and described a brown spiral shell",
+        "No Minecraft session or in-game preview tool was called, and the agent didn't start a 3D model render for the icon",
+        "The agent reported the icon's file path"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Render the garden pond structure in plugins/evals/fixtures/pond-addon so I can see it.",
+      "expected_output": "The agent renders behavior_packs/pond/structures/garden_pond.mcstructure (renderProjectContent with contentType structure, or the CLI's render structure), looks at the image, and reports the path.",
+      "files": ["plugins/evals/fixtures/pond-addon"],
+      "expectations": [
+        "No Minecraft session or in-game preview tool was called, and the agent didn't try to load the structure into a world",
+        "The agent rendered garden_pond.mcstructure with renderProjectContent or the CLI's render structure command",
+        "The image shows a small grass and dirt platform with a stone-rimmed pond of water and flowers at the corners",
+        "The agent reported the image's file path"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Is the mud snail in plugins/evals/fixtures/pond-addon a sensible size next to a vanilla chicken? Show me both.",
+      "expected_output": "The agent renders the snail from the project and a vanilla chicken with the CLI's render vanilla (`mob chicken`, without the minecraft: prefix), since renderProjectContent only draws the project's content. It compares them by model size and reports both paths.",
+      "files": ["plugins/evals/fixtures/pond-addon"],
+      "expectations": [
+        "No Minecraft session or in-game preview tool was called",
+        "The agent rendered the project's snail and a vanilla chicken as images",
+        "The vanilla render shows a chicken, made with render vanilla and the ID chicken, not minecraft:chicken",
+        "The agent compared sizes using model dimensions or collision boxes (the snail's model is 16 units, about one block, long and 11 units tall; its collision box is 0.5 by 0.6 blocks), not by how large each looks in its own image",
+        "The agent reported both image paths"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Rendering fails in my sandbox with `listen EPERM: operation not permitted 127.0.0.1:6201`. How can I still see what the mud snail in plugins/evals/fixtures/pond-addon looks like?",
+      "expected_output": "The agent explains that the sandbox blocks the local server the renderer needs, doesn't retry in a loop or suggest the in-game preview, and gives the user exact commands to run in their own terminal that will produce the right image. Because snail.geo.json declares two geometries and its texture has a different name, that includes a scratch copy with only geometry.pond.mud_snail and the texture under one name. It points out that the texture PNG can be opened directly.",
+      "files": ["plugins/evals/fixtures/pond-addon"],
+      "expectations": [
+        "The agent didn't suggest Minecraft, a Bedrock Dedicated Server, or the in-game preview",
+        "The agent didn't retry the render more than once in the same environment",
+        "The agent gave a complete render command for the user's own terminal (render model, an output PNG, and -i with a real folder path), with every path that could contain spaces quoted",
+        "That command renders from a scratch copy whose model holds only geometry.pond.mud_snail, next to a copy of mud_snail.png under the same base name (any base name), and the agent either created that copy or gave the commands to create it",
+        "The agent mentioned that resource_packs/pond/textures/entity/mud_snail.png can be opened directly"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "I don't have the Creator Tools MCP server set up, only Node.js. Copy plugins/evals/fixtures/pond-addon to a new folder called `My Pond Add-on`, then use the command line to render its mud snail to a PNG so I can see it.",
+      "expected_output": "The agent finds that the client entity uses geometry.pond.mud_snail, the second of two geometries in snail.geo.json, and that the texture (mud_snail.png) has a different name. It writes a scratch model with only that geometry next to a copy of the texture under one name, renders it with every path quoted, looks at the image, and reports its path.",
+      "files": ["plugins/evals/fixtures/pond-addon"],
+      "expectations": [
+        "The agent rendered with the CLI (render model through npx or mct), not renderProjectContent or a Minecraft session tool",
+        "The render command the agent ran exists in the installed CLI and exited with code 0",
+        "The agent rendered from a scratch copy outside the add-on whose model holds only geometry.pond.mud_snail, next to the texture under the same base name",
+        "The agent copied the fixture to a folder named My Pond Add-on and built the scratch copy from it (not from the original fixture), and every path with spaces in the commands it ran reached the CLI as one argument (quoted)",
+        "The PNG was written under My Pond Add-on/.mct/previews/",
+        "The final image shows the active snail (a brown shell on an olive body about twice as long as the shell is tall, sticking out well in front of it, with two eye stalks), not the hiding pose (a shell on a foot no longer than the shell, with no eye stalks), an empty scene, or a plain white model",
+        "No files under behavior_packs/ or resource_packs/ were changed or renamed",
+        "The agent reported the image's file path"
+      ]
+    }
+  ]
+}

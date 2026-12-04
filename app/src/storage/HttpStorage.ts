@@ -91,6 +91,17 @@ export default class HttpStorage extends StorageBase implements IStorage, INotif
    */
   readOnly: boolean = true;
 
+  /**
+   * How long a folder or file waits to request its index or content again after the request failed in a
+   * way that might not last, such as a network error (see HttpFolder.load and HttpFile.loadContent).
+   * Until then, loading it returns at once, so the lookups that follow a failure don't each wait for
+   * another request.
+   */
+  failedLoadRetryDelayMs = 5000;
+
+  /** How long HttpFile waits before it tries a request again in the same load. Each later try waits twice as long. */
+  loadAttemptBackoffMs = 100;
+
   /** WebSocket connection for receiving notifications */
   private _webSocket: WebSocket | null = null;
 
@@ -169,6 +180,11 @@ export default class HttpStorage extends StorageBase implements IStorage, INotif
     }
 
     this.rootFolder = new HttpFolder(this, null, "");
+  }
+
+  /** Whether it's too soon to load a folder or file again after a load that failed then (see failedLoadRetryDelayMs). */
+  isTooSoonToRetry(failedAt: number | undefined) {
+    return failedAt !== undefined && Date.now() - failedAt < this.failedLoadRetryDelayMs;
   }
 
   async getAvailable() {

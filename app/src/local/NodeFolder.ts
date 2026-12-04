@@ -571,8 +571,13 @@ export default class NodeFolder extends FolderBase implements IFolder {
         filePath += fileOrFolderName;
 
         try {
-          const stat = fs.statSync(filePath);
-          if (stat.isDirectory() && !StorageUtilities.isIgnorableFolder(fileOrFolderName)) {
+          // lstat reports a link as neither a file nor a folder, so a skipped link is left out below.
+          const stat = this.storage.skipSymbolicLinks ? fs.lstatSync(filePath) : fs.statSync(filePath);
+          if (stat.isSymbolicLink()) {
+            this.storage.skipped.links++;
+          }
+
+          if (stat.isDirectory() && !StorageUtilities.isIgnorableChildFolder(this, fileOrFolderName)) {
             this.ensureFolder(fileOrFolderName);
           } else if (stat.isFile() && StorageUtilities.isUsableFile(filePath)) {
             const file = this.ensureFile(fileOrFolderName);

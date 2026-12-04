@@ -79,8 +79,8 @@ const notFoundRule = (itemType: ProjectItemType): ValidationRuleDefinition => {
 /**
  * The UNLINK validation-rule inventory (see UnlinkedItemInfoGenerator).
  * Every reachable link-target type is enumerated so unpaired keys stay
- * visibly uncovered in the catalog; loot tables are the paired
- * representative of the not-found family.
+ * visibly uncovered in the catalog; loot table and item type targets are the
+ * paired representatives of the not-found family.
  */
 export const UnlinkedItemValidationRules: readonly ValidationRuleDefinition[] = [
   rule({

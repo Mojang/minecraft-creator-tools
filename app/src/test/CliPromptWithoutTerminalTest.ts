@@ -4,13 +4,18 @@
  * Without a terminal (in CI, in a pipe, or under an AI agent), a prompt used to write cursor-control
  * codes into the captured output, take piped input as its answer (`echo y | mct eula` accepted the
  * EULA), or wait forever on a pipe that stayed open. Each prompt case reaches one of the prompts in
- * `create`, `add`, or `eula`, and runs the built CLI (toolbuild/jsn/cli/index.mjs) twice: with stdin
- * closed, like `</dev/null`, and with stdin piped, an answer written, and the pipe left open. stdout
- * and stderr are pipes both times. The command must exit within a few seconds with INIT_ERROR, write
- * no escape sequences, name the input it couldn't ask for and how to supply it, and create nothing.
+ * `create`, `add`, or `eula`, and runs the built CLI (toolbuild/jsn/cli/index.mjs) with stdin closed,
+ * like `</dev/null`, and stdout and stderr piped. The command must exit within a few seconds with
+ * INIT_ERROR, write no escape sequences, name the input it couldn't ask for and how to supply it, and
+ * create nothing.
+ *
+ * Every prompt goes through prompt(), which checks stdin and stdout the same way whether stdin is
+ * closed or a pipe, so one prompt case (`eula`, the one that took piped input as consent) and one
+ * success case also run with stdin piped, an answer written, and the pipe left open. They catch a
+ * command that reads stdin itself: it would take the answer or wait.
  *
  * The success cases check that commands given every argument, or --yes, still work without a
- * terminal, under the same two stdin modes.
+ * terminal. `cliYesFlag` checks `create --yes`, and `cliYesFlagEulaConsent` checks `eula --accept`.
  *
  * Every run gets its own MCTOOLS_DATA_DIR (createTestDataDir) and working folder, and the EULA
  * environment variable is set only for the runs that ask for it (cliEnv), so no run reads or changes
@@ -26,6 +31,7 @@ import * as path from "path";
 import { ErrorCodes } from "../cli/core/ICommandContext";
 import { streamHasColors } from "../cli/core/Logger";
 import { getPromptBlocker, PromptUnavailableError } from "../cli/core/Prompt";
+import { saveEulaNotAccepted, savedEulaAcceptance } from "./SavedEulaPreference";
 import { applyTestDataDir, cliEnv, createTestDataDir, EULA_ENV, setEnvironmentVariable } from "./TestDataDir";
 import { applyTestVersionPin } from "./TestVersionPin";
 
@@ -49,10 +55,15 @@ const SUCCESS_TIME_LIMIT_MS = 90000;
 
 type StdinMode = "closed" | "piped";
 
-const STDIN_MODES: { mode: StdinMode; description: string }[] = [
-  { mode: "closed", description: "stdin closed" },
-  { mode: "piped", description: "stdin piped and left open" },
-];
+const STDIN_DESCRIPTIONS: Record<StdinMode, string> = {
+  closed: "stdin closed",
+  piped: "stdin piped and left open",
+};
+
+/** The stdin modes a case runs with: always closed, and piped too for the few cases that set `alsoPiped`. */
+function stdinModes(c: { alsoPiped?: boolean }): StdinMode[] {
+  return c.alsoPiped ? ["closed", "piped"] : ["closed"];
+}
 
 interface ICliRun {
   exitCode: number | null;
@@ -157,19 +168,6 @@ function filesUnder(folder: string, relativeFolder = ""): string[] {
   return files;
 }
 
-/** Whether the EULA is accepted in `dataDir`, as `eula --status --json` reports without the environment variable. */
-async function eulaAccepted(dataDir: string, root: string): Promise<boolean> {
-  const status = await runCli(
-    ["eula", "--status", "--json"],
-    { work: fs.mkdtempSync(path.join(root, "status-")), dataDir },
-    "closed",
-    SUCCESS_TIME_LIMIT_MS
-  );
-  assert.equal(status.exitCode, 0, "eula --status --json failed." + outputOf(status));
-
-  return JSON.parse(status.stdout).accepted;
-}
-
 function outputOf(run: ICliRun) {
   return `\nstdout:\n${run.stdout}\nstderr:\n${run.stderr}`;
 }
@@ -251,8 +249,10 @@ interface IPromptCase {
   acceptEula?: boolean;
   /** Text stderr must include: the input mct couldn't ask for, and how to supply it. */
   expectStderr: string[];
-  /** Check that the EULA is still not accepted afterwards. */
+  /** Start with "not accepted" saved, and check that it's still saved afterwards. */
   expectEulaNotAccepted?: boolean;
+  /** Also run with stdin piped and left open. One case is enough; see the comment at the top of the file. */
+  alsoPiped?: boolean;
 }
 
 const CREATE_INSTEAD = "mct create <name> <template> [creator] [description] --yes";
@@ -313,6 +313,7 @@ const promptCases: IPromptCase[] = [
       EULA_ENV + "=true",
     ],
     expectEulaNotAccepted: true,
+    alsoPiped: true,
   },
 ];
 
@@ -322,8 +323,8 @@ interface ISuccessCase {
   acceptEula?: boolean;
   /** A folder, relative to the working folder, where the command must create files. */
   expectFilesIn?: string;
-  /** Check that the EULA is accepted afterwards. */
-  expectEulaAccepted?: boolean;
+  /** Also run with stdin piped and left open. */
+  alsoPiped?: boolean;
 }
 
 const successCases: ISuccessCase[] = [
@@ -331,11 +332,7 @@ const successCases: ISuccessCase[] = [
     name: "create with every argument",
     args: ["create", "testerName", "addonStarter", "testerCreatorName", "testerDescription", "-o", "created"],
     expectFilesIn: "created",
-  },
-  {
-    name: "create with a name, a template, and --yes",
-    args: ["create", "testerName", "addonStarter", "testerCreatorName", "--yes", "-o", "created"],
-    expectFilesIn: "created",
+    alsoPiped: true,
   },
   {
     name: "add with a template id and a name",
@@ -348,7 +345,6 @@ const successCases: ISuccessCase[] = [
     acceptEula: true,
     expectFilesIn: "project",
   },
-  { name: "eula --accept --yes", args: ["eula", "--accept", "--yes"], expectEulaAccepted: true },
 ];
 
 describe("cliPromptWithoutTerminal", () => {
@@ -365,8 +361,8 @@ describe("cliPromptWithoutTerminal", () => {
   });
 
   for (const c of promptCases) {
-    for (const stdin of STDIN_MODES) {
-      describe(`${c.name}, ${stdin.description}`, () => {
+    for (const stdin of stdinModes(c)) {
+      describe(`${c.name}, ${STDIN_DESCRIPTIONS[stdin]}`, () => {
         let folders: IRunFolders;
         let run: ICliRun;
 
@@ -374,7 +370,10 @@ describe("cliPromptWithoutTerminal", () => {
           this.timeout(PROMPT_TIME_LIMIT_MS + 30000);
 
           folders = makeRunFolders(root);
-          run = await runCli(c.args, folders, stdin.mode, PROMPT_TIME_LIMIT_MS, c.acceptEula);
+          if (c.expectEulaNotAccepted) {
+            await saveEulaNotAccepted(folders.dataDir);
+          }
+          run = await runCli(c.args, folders, stdin, PROMPT_TIME_LIMIT_MS, c.acceptEula);
         });
 
         it("exits within a few seconds", () => {
@@ -401,10 +400,8 @@ describe("cliPromptWithoutTerminal", () => {
         });
 
         if (c.expectEulaNotAccepted) {
-          it("leaves the EULA not accepted", async function () {
-            this.timeout(SUCCESS_TIME_LIMIT_MS);
-
-            assert.isFalse(await eulaAccepted(folders.dataDir, root));
+          it("leaves the EULA not accepted", async () => {
+            assert.isFalse(await savedEulaAcceptance(folders.dataDir));
           });
         }
       });
@@ -412,8 +409,8 @@ describe("cliPromptWithoutTerminal", () => {
   }
 
   for (const c of successCases) {
-    for (const stdin of STDIN_MODES) {
-      describe(`${c.name}, ${stdin.description}`, () => {
+    for (const stdin of stdinModes(c)) {
+      describe(`${c.name}, ${STDIN_DESCRIPTIONS[stdin]}`, () => {
         let folders: IRunFolders;
         let run: ICliRun;
 
@@ -421,7 +418,7 @@ describe("cliPromptWithoutTerminal", () => {
           this.timeout(SUCCESS_TIME_LIMIT_MS + 30000);
 
           folders = makeRunFolders(root);
-          run = await runCli(c.args, folders, stdin.mode, SUCCESS_TIME_LIMIT_MS, c.acceptEula);
+          run = await runCli(c.args, folders, stdin, SUCCESS_TIME_LIMIT_MS, c.acceptEula);
         });
 
         it("succeeds without prompting", () => {
@@ -436,14 +433,6 @@ describe("cliPromptWithoutTerminal", () => {
 
             assert.isTrue(fs.existsSync(folder), `${folder} doesn't exist.` + outputOf(run));
             assert.isNotEmpty(filesUnder(folder), outputOf(run));
-          });
-        }
-
-        if (c.expectEulaAccepted) {
-          it("accepts the EULA", async function () {
-            this.timeout(SUCCESS_TIME_LIMIT_MS);
-
-            assert.isTrue(await eulaAccepted(folders.dataDir, root));
           });
         }
       });

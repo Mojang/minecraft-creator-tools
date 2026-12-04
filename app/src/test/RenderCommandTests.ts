@@ -82,7 +82,8 @@ describe("renderStructureCommandCannon", async () => {
 
     const process = spawn("node", [
       "./toolbuild/jsn/cli/index.mjs",
-      "renderstructure",
+      "render",
+      "structure",
       "--no-gpu",
       "cannon.mcstructure",
       "./test/results/renderStructureCommandCannon/cannon.png",
@@ -155,7 +156,7 @@ describe("renderStructureCommandCannon", async () => {
 });
 
 /**
- * Tests for renderstructure command with piston double extender structure.
+ * Tests for the render structure command with piston double extender structure.
  * This structure has more visual variety: pistons, slime blocks, redstone components.
  */
 describe("renderStructureCommandDoubleExtender", () => {
@@ -172,7 +173,8 @@ describe("renderStructureCommandDoubleExtender", () => {
 
     const process = spawn("node", [
       "./toolbuild/jsn/cli/index.mjs",
-      "renderstructure",
+      "render",
+      "structure",
       "--no-gpu",
       "double_extender.mcstructure",
       "./test/results/renderStructureCommandDoubleExtender/double_extender.png",
@@ -234,7 +236,7 @@ describe("renderStructureCommandDoubleExtender", () => {
 });
 
 /**
- * Tests for renderstructure command with redstone repeater clock structure.
+ * Tests for the render structure command with redstone repeater clock structure.
  * This structure has redstone dust, repeaters, and other redstone components.
  */
 describe("renderStructureCommandRepeaterClock", () => {
@@ -251,7 +253,8 @@ describe("renderStructureCommandRepeaterClock", () => {
 
     const process = spawn("node", [
       "./toolbuild/jsn/cli/index.mjs",
-      "renderstructure",
+      "render",
+      "structure",
       "--no-gpu",
       "repeater_clock.mcstructure",
       "./test/results/renderStructureCommandRepeaterClock/repeater_clock.png",

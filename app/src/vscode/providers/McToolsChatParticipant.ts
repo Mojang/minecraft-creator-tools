@@ -19,6 +19,20 @@ import * as vscode from "vscode";
 import Log from "../../core/Log";
 import IStorage from "../../storage/IStorage";
 import Project from "../../app/Project";
+import { InfoItemType } from "../../info/IInfoItemData";
+import ValidationCache, {
+  describeValidationSummary,
+  IValidationItem,
+  summarizeValidation,
+  waitForProjectValidation,
+} from "../ValidationCache";
+import { getFolderCaseSensitivity } from "../FolderCaseSensitivity";
+
+/**
+ * How long /validate waits for a validation run before replying that it's still running.
+ */
+const VALIDATION_WAIT_MS = 20000;
+const MAX_LISTED_ISSUES = 10;
 
 /**
  * Chat participant ID - users invoke with @minecraft
@@ -34,13 +48,16 @@ export default class McToolsChatParticipant {
   private storageProvider: (uri: vscode.Uri) => IStorage | undefined;
   private projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>;
   private participant: vscode.ChatParticipant | undefined;
+  private validationCache: ValidationCache;
 
   constructor(
     storageProvider: (uri: vscode.Uri) => IStorage | undefined,
-    projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>
+    projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>,
+    validationCache: ValidationCache
   ) {
     this.storageProvider = storageProvider;
     this.projectProvider = projectProvider;
+    this.validationCache = validationCache;
   }
 
   /**
@@ -122,56 +139,74 @@ export default class McToolsChatParticipant {
   ): Promise<vscode.ChatResult> {
     stream.progress("Validating Minecraft content...");
 
-    // Get the active document or workspace
     const activeEditor = vscode.window.activeTextEditor;
-    const workspaceFolders = vscode.workspace.workspaceFolders;
+    const activeUri = activeEditor?.document.uri;
+    const workspaceFolder =
+      (activeUri && vscode.workspace.getWorkspaceFolder(activeUri)) || vscode.workspace.workspaceFolders?.[0];
 
-    if (!workspaceFolders || workspaceFolders.length === 0) {
+    if (!workspaceFolder) {
       stream.markdown("📂 No workspace folder open. Please open a Minecraft add-on folder first.");
       return { metadata: { command: "validate", success: false } };
     }
 
-    // Try to get or create a project
-    const project = await this.projectProvider(workspaceFolders[0].uri);
+    stream.progress("Validating the whole project. This can take a few minutes on large projects...");
 
-    if (!project) {
+    const validation = await waitForProjectValidation(
+      this.validationCache,
+      () => this.projectProvider(workspaceFolder.uri),
+      (project) => project.indevInfoSet,
+      VALIDATION_WAIT_MS,
+      token
+    );
+
+    if (validation.status === "unavailable") {
       stream.markdown("⚠️ Could not load project. Make sure you have a valid Minecraft add-on structure.");
       return { metadata: { command: "validate", success: false } };
     }
 
-    // Run validation
-    const infoSet = project.indevInfoSet;
-    await infoSet.generateForProject();
+    if (validation.status === "cancelled") {
+      return { metadata: { command: "validate", success: false } };
+    }
 
-    const data = infoSet.getDataObject(undefined, undefined, undefined);
-
-    // Format results
-    stream.markdown("## 📋 Validation Results\n\n");
-
-    const errorCount = data.items?.filter((i: any) => i.iTp === 3).length || 0; // InfoItemType.error = 3
-    const warningCount = data.items?.filter((i: any) => i.iTp === 4).length || 0; // InfoItemType.warning = 4
-    const infoCount = data.items?.filter((i: any) => i.iTp === 2 || i.iTp === 6).length || 0; // info or recommendation
-
-    if (errorCount === 0 && warningCount === 0) {
-      stream.markdown("✅ **No issues found!** Your content looks good.\n\n");
-    } else {
+    if (validation.status === "running") {
       stream.markdown(
-        `Found **${errorCount}** errors, **${warningCount}** warnings, **${infoCount}** recommendations.\n\n`
+        "⏳ Validation is still running in the background. Large projects can take a few minutes. " +
+          "Ask `@minecraft /validate` again shortly to see the results.\n"
       );
+      return { metadata: { command: "validate", success: false, pending: true } };
+    }
 
-      // Show top issues
-      const topIssues = data.items?.slice(0, 10) || [];
-      for (const item of topIssues) {
-        const icon = item.iTp === 3 ? "❌" : item.iTp === 4 ? "⚠️" : "ℹ️";
-        stream.markdown(`${icon} **${item.gId}**: ${item.m}\n`);
-        if (item.p) {
-          stream.markdown(`   📄 ${item.p}\n`);
-        }
-      }
+    const infoSet = validation.project.indevInfoSet;
 
-      if ((data.items?.length || 0) > 10) {
-        stream.markdown(`\n... and ${(data.items?.length || 0) - 10} more issues.\n`);
+    const relativePath =
+      activeUri && vscode.workspace.getWorkspaceFolder(activeUri) === workspaceFolder
+        ? vscode.workspace.asRelativePath(activeUri, false)
+        : undefined;
+    const summary = summarizeValidation(
+      infoSet.items,
+      relativePath,
+      MAX_LISTED_ISSUES,
+      await getFolderCaseSensitivity(workspaceFolder.uri)
+    );
+    const { errorCount, warningCount, internalErrorCount } = summary;
+
+    stream.markdown("## 📋 Validation Results\n\n");
+    stream.markdown(describeValidationSummary(summary) + "\n\n");
+
+    if (relativePath) {
+      if (summary.fileIssues.length === 0) {
+        stream.markdown(
+          internalErrorCount > 0
+            ? `No issues reported in \`${relativePath}\`, but validation didn't complete.\n`
+            : `✅ No issues in \`${relativePath}\`.\n`
+        );
+      } else {
+        stream.markdown(`### Issues in \`${relativePath}\`\n\n`);
+        this.streamIssues(stream, summary.fileIssues, false);
       }
+    } else if (summary.topIssues.length > 0) {
+      stream.markdown("### Top issues\n\n");
+      this.streamIssues(stream, summary.topIssues, true);
     }
 
     stream.markdown("\n💡 *Use the Problems panel (Ctrl+Shift+M) for the full list.*");
@@ -180,10 +215,34 @@ export default class McToolsChatParticipant {
       metadata: {
         command: "validate",
         success: true,
+        complete: internalErrorCount === 0,
         errorCount,
         warningCount,
+        internalErrorCount,
       },
     };
+  }
+
+  private streamIssues(stream: vscode.ChatResponseStream, issues: IValidationItem[], showPath: boolean) {
+    for (const item of issues.slice(0, MAX_LISTED_ISSUES)) {
+      const icon =
+        item.itemType === InfoItemType.internalProcessingError
+          ? "🛑"
+          : item.itemType === InfoItemType.error || item.itemType === InfoItemType.testCompleteFail
+            ? "❌"
+            : item.itemType === InfoItemType.warning
+              ? "⚠️"
+              : "ℹ️";
+      stream.markdown(`${icon} **${item.generatorId}**: ${item.message ?? ""}\n`);
+
+      if (showPath && item.projectItemPath) {
+        stream.markdown(`   📄 ${item.projectItemPath}\n`);
+      }
+    }
+
+    if (issues.length > MAX_LISTED_ISSUES) {
+      stream.markdown(`\n... and ${issues.length - MAX_LISTED_ISSUES} more.\n`);
+    }
   }
 
   /**

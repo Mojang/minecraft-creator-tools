@@ -1,13 +1,23 @@
+/**
+ * Checks the status area's progress bar: while Check for Problems validates the project,
+ * the status bar shows a pickaxe progress bar (`.sa-progressOuter`, role="progressbar"),
+ * and it goes away within its 2-second grace period once validation finishes (it used to
+ * linger until the 20-second message fade-out).
+ *
+ * Validation progress only appears in Full mode; Focused mode hides validation activity
+ * from the status area. Opening Check for Problems starts validation in the project worker.
+ */
+
 import { test, expect, ConsoleMessage } from "@playwright/test";
-import { processMessage, selectEditMode } from "./WebTestUtilities";
+import { enterEditor, processMessage, waitForInspectorValidationComplete } from "./WebTestUtilities";
 
 test.describe("StatusArea Progress Bar Tests @focused", () => {
   const consoleErrors: { url: string; error: string }[] = [];
   const consoleWarnings: { url: string; error: string }[] = [];
 
   test.beforeEach(async ({ page }) => {
-    await page.goto("/");
-    await page.waitForLoadState("networkidle");
+    consoleErrors.length = 0;
+    consoleWarnings.length = 0;
 
     page.on("console", (msg: ConsoleMessage) => {
       processMessage(msg, page, consoleErrors, consoleWarnings);
@@ -15,52 +25,22 @@ test.describe("StatusArea Progress Bar Tests @focused", () => {
   });
 
   test("should show subtle progress bar during validation", async ({ page }) => {
-    // Use the correct workflow: New button under project template
-    const addOnStarterNewButton = page.getByRole("button", { name: "Create New" }).first();
+    expect(await enterEditor(page, { editMode: "full" })).toBe(true);
 
-    if ((await addOnStarterNewButton.count()) > 0) {
-      await addOnStarterNewButton.click();
-      await page.waitForTimeout(500);
+    const progressBar = page.locator(".sa-progressOuter");
 
-      // Look for and click OK button
-      const okButton = await page.getByTestId("submit-button").first();
-      await expect(okButton).toBeVisible();
-      await okButton.click();
+    await page.getByRole("treeitem", { name: "Check for Problems", exact: true }).click();
+    await expect(page.locator("h2.pid-title")).toBeVisible();
 
-      await page.waitForTimeout(1500);
-      await page.waitForLoadState("networkidle");
+    // The bar must show while the Inspector is still validating, not only during the grace
+    // period afterwards, so match both in one query. Its title follows the worker's steps
+    // ("Loading project...", "Running validation..."), so it isn't a stable signal.
+    await expect(page.locator('body:has(.pid-validating) .sa-progressOuter[role="progressbar"]')).toBeVisible();
+    await page.screenshot({ path: "debugoutput/screenshots/status-area-progress-bar.png", fullPage: true });
 
-      // Select Full mode to dismiss welcome panel (needs Inspector visible for this test)
-      await selectEditMode(page, "full");
-
-      // Take screenshot of initial editor state
-      await page.screenshot({
-        path: "debugoutput/screenshots/status-area-initial-editor.png",
-        fullPage: true,
-      });
-
-      // Find and click on Check for Problems (formerly Inspector/Validation) to trigger validation
-      const inspectorItem = page.getByText("Check for Problems").or(page.getByText("Validation")).or(page.getByText("Inspector")).first();
-      if ((await inspectorItem.count()) > 0) {
-        await inspectorItem.click();
-
-        // Take screenshots during validation to capture the progress bar
-        for (let i = 0; i < 5; i++) {
-          await page.waitForTimeout(200);
-          await page.screenshot({
-            path: `debugoutput/screenshots/status-area-progress-bar-${i + 1}.png`,
-            fullPage: true,
-          });
-        }
-
-        // Wait for validation to complete
-        await page.waitForTimeout(3000);
-        await page.screenshot({
-          path: "debugoutput/screenshots/status-area-after-validation.png",
-          fullPage: true,
-        });
-      }
-    }
+    await waitForInspectorValidationComplete(page);
+    await expect(progressBar).toBeHidden();
+    await page.screenshot({ path: "debugoutput/screenshots/status-area-after-validation.png", fullPage: true });
 
     expect(consoleErrors.length).toBeLessThanOrEqual(10);
   });

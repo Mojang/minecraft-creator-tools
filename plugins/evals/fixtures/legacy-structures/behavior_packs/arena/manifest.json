@@ -1,0 +1,17 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Arena Gates",
+    "description": "A structure with command blocks from older Minecraft versions",
+    "uuid": "ccae1045-fdf0-4f4a-a901-20a74f9a7ba3",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 16, 0]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "315ffaa5-b432-4a8a-af73-56fe3e23e01e",
+      "version": [1, 0, 0]
+    }
+  ]
+}

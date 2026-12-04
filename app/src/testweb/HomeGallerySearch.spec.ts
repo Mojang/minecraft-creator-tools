@@ -28,7 +28,7 @@ async function waitForTemplates(page: Page, timeoutMs = 15000): Promise<void> {
 
 /** Return the search input in the home page CommandBar. */
 function searchInput(page: Page) {
-  return page.locator('input[aria-label="search and command bar"]');
+  return page.locator('input[aria-label="Search and command bar"]');
 }
 
 /** Type a query into the home page search bar. */

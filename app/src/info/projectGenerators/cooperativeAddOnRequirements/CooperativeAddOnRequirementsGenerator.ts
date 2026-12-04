@@ -18,7 +18,8 @@ import { CooperativeAddOnRequirementsGeneratorTest } from "./CooperativeAddOnReq
 
 export { CooperativeAddOnRequirementsGeneratorTest };
 
-const UniqueRegEx = new RegExp(/[a-zA-Z0-9]{2,}_[a-zA-Z0-9]{2,}:[\w]+/);
+// Matches the Marketplace ingestion pattern for <studioshortname_gameshortname> folders.
+const CreatorGameFolderRegEx = new RegExp(/^[a-zA-Z0-9]{2,}_\w{2,}/);
 
 const GenericTermList = [
   "abilities",
@@ -400,6 +401,8 @@ export default class CooperativeAddOnRequirementsGenerator implements IProjectIn
       if (childFolder && !folder.errorStatus) {
         if (folderNameCanon === "structures") {
           await this.generateFromFirstLevelFolderCreator_Game(project, childFolder, items);
+        } else if (folderNameCanon === "worldgen") {
+          await this.generateFromWorldgenFolder(project, childFolder, items);
         } else if (
           folderNameCanon !== "texts" &&
           folderNameCanon !== "entities" &&
@@ -504,17 +507,69 @@ export default class CooperativeAddOnRequirementsGenerator implements IProjectIn
     return GenericTermList.includes(tokens[0]);
   }
 
-  static isUniqueNamespaceOrShortName(name: string) {
+  static isCreatorGameFolderName(name: string) {
     name = StorageUtilities.canonicalizeName(name);
 
-    if (name.length < 3) {
-      return false;
-    }
-
-    return UniqueRegEx.test(name);
+    return !CooperativeAddOnRequirementsGenerator.isNameGenericTerm(name) && CreatorGameFolderRegEx.test(name);
   }
 
-  async generateFromFirstLevelFolderCreator_Game(project: Project, folder: IFolder, items: ProjectInfoItem[]) {
+  /**
+   * worldgen's children (structures, template_pools, structure_sets, processors) are fixed
+   * engine folder names, not creator folders, so the one-folder <studio>_<game> check
+   * applies one level down: worldgen/structures/<studio>_<game>/.
+   *
+   * Marketplace ingestion enforces this layout only for folders named `structures`, so
+   * those findings are errors. Other worldgen subfolders and loose files directly in
+   * worldgen/ are reported as warnings: recommended, but not blocking at submission.
+   */
+  async generateFromWorldgenFolder(project: Project, folder: IFolder, items: ProjectInfoItem[]) {
+    if (!folder.isLoaded) {
+      await folder.load();
+    }
+
+    for (const fileName in folder.files) {
+      const file = folder.files[fileName];
+
+      const projectItem = file?.extendedPath ? project.getItemByExtendedOrProjectPath(file.extendedPath) : undefined;
+
+      // CADDONREQ101
+      items.push(
+        new ProjectInfoItem(
+          InfoItemType.warning,
+          this.id,
+          CooperativeAddOnRequirementsGeneratorTest.noLooseFileInTypeFolder,
+          `Found a loose file in the ${folder.name} folder. Should only see files in the folder ${folder.name}\\<type>\\creatorshortname_gamename\\`,
+          projectItem,
+          fileName
+        )
+      );
+    }
+
+    for (const folderName in folder.folders) {
+      const childFolder = folder.folders[folderName];
+
+      if (childFolder && !childFolder.errorStatus) {
+        const severity =
+          StorageUtilities.canonicalizeName(folderName) === "structures" ? InfoItemType.error : InfoItemType.warning;
+
+        await this.generateFromFirstLevelFolderCreator_Game(
+          project,
+          childFolder,
+          items,
+          `${folder.name}\\${childFolder.name}`,
+          severity
+        );
+      }
+    }
+  }
+
+  async generateFromFirstLevelFolderCreator_Game(
+    project: Project,
+    folder: IFolder,
+    items: ProjectInfoItem[],
+    displayPath: string = folder.name,
+    severity: InfoItemType = InfoItemType.error
+  ) {
     if (!folder.isLoaded) {
       await folder.load();
     }
@@ -528,10 +583,10 @@ export default class CooperativeAddOnRequirementsGenerator implements IProjectIn
         // CADDONREQ111
         items.push(
           new ProjectInfoItem(
-            InfoItemType.error,
+            severity,
             this.id,
             CooperativeAddOnRequirementsGeneratorTest.noLooseFilesInTypeFolder,
-            `Found a loose file in the ${folder.name} folder. Should only see files in the folder ${folder.name}\\creatorshortname_gamename\\`,
+            `Found a loose file in the ${displayPath} folder. Should only see files in the folder ${displayPath}\\creatorshortname_gamename\\`,
             projectItem,
             fileName
           )
@@ -544,14 +599,14 @@ export default class CooperativeAddOnRequirementsGenerator implements IProjectIn
       const folderNameCanon = StorageUtilities.canonicalizeName(folderName);
       folderCount++;
 
-      if (CooperativeAddOnRequirementsGenerator.isUniqueNamespaceOrShortName(folderNameCanon)) {
+      if (!CooperativeAddOnRequirementsGenerator.isCreatorGameFolderName(folderNameCanon)) {
         // CADDONREQ109
         items.push(
           new ProjectInfoItem(
-            InfoItemType.error,
+            severity,
             this.id,
             CooperativeAddOnRequirementsGeneratorTest.noUnsupportedFolderNameInTypeFolder,
-            `Found an add-on-blocked folder '${folderName}' in a parent folder pack\\${folder.name}. Should be named 'creatorshortname' and not a common term`,
+            `Found an add-on-blocked folder '${folderName}' in a parent folder pack\\${displayPath}. Should be named 'creatorshortname_gamename' and not a common term`,
             undefined,
             folderName
           )
@@ -563,10 +618,10 @@ export default class CooperativeAddOnRequirementsGenerator implements IProjectIn
       // CADDONREQ110
       items.push(
         new ProjectInfoItem(
-          InfoItemType.error,
+          severity,
           this.id,
           CooperativeAddOnRequirementsGeneratorTest.moreThanOneFolderInTypeFolder,
-          `Folder '${folder.name}' has more than one subfolder, which is not supported. There should only be one folder in pack\\${folder.name}\\<studioname>_<mygamename>`,
+          `Folder '${displayPath}' has more than one subfolder, which is not supported. There should only be one folder in pack\\${displayPath}\\<studioname>_<mygamename>`,
           undefined,
           folder.name
         )

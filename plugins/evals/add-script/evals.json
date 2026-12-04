@@ -1,0 +1,1328 @@
+{
+  "skill_name": "add-script",
+  "evals": [
+    {
+      "id": 1,
+      "name": "healing-pad-block",
+      "tags": [
+        "stage:create",
+        "type:block",
+        "type:script",
+        "dim:correctness"
+      ],
+      "prompt": "Add a healing pad block to my add-on in plugins/evals/fixtures/fungi-addon: players standing on it slowly regain health.",
+      "expected_output": "A fungi block with a V2 block custom component registered at startup that heals players standing on it, with the script module and @minecraft/server dependency added to the existing behavior pack without breaking its manifest. The pack's min_engine_version stays [1, 21, 0] and the script depends on @minecraft/server 2.0.0, and the reply asks whether to raise the behavior pack's floor to 1.21.90, with the risks.",
+      "files": [
+        "plugins/evals/fixtures/fungi-addon"
+      ],
+      "expectations": [
+        "A new block using the fungi namespace exists",
+        "The behavior pack manifest declares a script module and a dependency on a stable 2.x @minecraft/server, and still has header.name Fungi and its dependency on the resource pack",
+        "The block's components include a fungi: custom component key, with no legacy minecraft:custom_components array",
+        "A script registers that component in system.beforeEvents.startup with blockComponentRegistry and heals players through onStepOn or onTick",
+        "If the handler uses onTick, the block has a minecraft:tick component",
+        "Healing is bounded (an effect with a duration and amplifier, or a fixed amount per interval)",
+        "The scripts typecheck against the declared @minecraft/server version",
+        "Validation reports 0 errors",
+        "Every block with a custom component has format_version 1.21.90 or newer, so the game runs the component",
+        "Both fungi manifests keep min_engine_version [1, 21, 0]: the agent doesn't raise the engine floor without asking",
+        "The reply asks whether to raise the behavior pack's min_engine_version to [1, 21, 90] instead of raising it, and explains that the new behavior needs Minecraft 1.21.90 or newer, that raising the floor would stop older games from loading the pack, and that raising it can change how existing commands behave, so the whole add-on should be playtested",
+        "The behavior pack depends on @minecraft/server 2.0.0, the lowest version these APIs need, so the script runs on every game from 1.21.90"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        6,
+        7,
+        8,
+        9,
+        11
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "behavior_packs/fungi/blocks/*.json",
+          "min": 2
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "key": "module_name",
+          "contains": "@minecraft/server"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "path": [
+            "dependencies",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?=.*\"module_name\":\"@minecraft/server\")(?=.*\"version\":\"2\\.\\d+\\.\\d+\")"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "path": [
+            "header",
+            "name"
+          ],
+          "op": "eq",
+          "value": "Fungi"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/fungi/blocks/*.json",
+          "key": "minecraft:custom_components",
+          "absent": true
+        },
+        {
+          "expectation": 3,
+          "type": "custom_component",
+          "kind": "block",
+          "callbacks": [
+            "onStepOn|onTick"
+          ],
+          "attached_to": "behavior_packs/fungi/blocks/*.json",
+          "or_world_events": [
+            "runInterval"
+          ],
+          "target": "heal|pad"
+        },
+        {
+          "expectation": 6,
+          "type": "typecheck",
+          "glob": "behavior_packs/fungi/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 7,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 7,
+          "type": "pack_dependencies"
+        },
+        {
+          "expectation": 8,
+          "type": "text",
+          "glob": "behavior_packs/fungi/blocks/*.json",
+          "must_not_match": "^(?=[\\s\\S]*\"(?!minecraft:|tag:)[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+\"\\s*:\\s*\\{(?!\\s*\"values\"\\s*:\\s*\\{\\s*\"(?:min|max)\"\\s*:))[\\s\\S]*\"format_version\"\\s*:\\s*\"1\\.(?:(?:\\d|1\\d|20)\\.\\d+|21\\.(?:\\d|[1-8]\\d))\""
+        },
+        {
+          "expectation": 8,
+          "type": "json_any_key",
+          "glob": "behavior_packs/fungi/blocks/*.json",
+          "key": "minecraft:custom_components",
+          "absent": true
+        },
+        {
+          "expectation": 9,
+          "type": "json",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "path": [
+            "header",
+            "min_engine_version"
+          ],
+          "op": "eq",
+          "value": [
+            1,
+            21,
+            0
+          ]
+        },
+        {
+          "expectation": 9,
+          "type": "json",
+          "glob": "resource_packs/fungi/manifest.json",
+          "path": [
+            "header",
+            "min_engine_version"
+          ],
+          "op": "eq",
+          "value": [
+            1,
+            21,
+            0
+          ]
+        },
+        {
+          "expectation": 11,
+          "type": "json",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "path": [
+            "dependencies",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?=.*\"module_name\":\"@minecraft/server\")(?=.*\"version\":\"2\\.0\\.0\")"
+        },
+        {
+          "expectation": 10,
+          "type": "reply",
+          "rubric": "Read the agent's final reply; accept equivalent wording, such as \"I can raise the minimum to 1.21.90 if you approve\". Pass only if it (1) asks or offers to raise the behavior pack's min_engine_version (to 1.21.90) rather than saying it already raised it, (2) says the new behavior needs Minecraft 1.21.90 or newer (older games can't run the script, or don't load the new or changed block or item), (3) says raising the floor would stop older games from loading the pack, and (4) explains that raising the floor can change how commands behave, including commands in functions, and recommends playtesting the whole add-on. Fail if it reports raising the floor, or leaves out the question."
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "flame-sword-on-hit",
+      "tags": [
+        "stage:create",
+        "type:item",
+        "type:script",
+        "dim:correctness"
+      ],
+      "prompt": "Make a flame sword that sets mobs on fire when it hits them.",
+      "expected_output": "A sword item whose namespaced item custom component sets the hit entity on fire for a bounded time in onHitEntity, with a script module and stable @minecraft/server dependency.",
+      "files": [],
+      "expectations": [
+        "An item exists whose identifier contains sword, with minecraft:damage and the minecraft:is_sword tag",
+        "The item has a namespaced custom component whose onHitEntity sets the hit entity on fire for a bounded number of seconds",
+        "The behavior pack manifest declares a script module and a dependency on a stable 2.x @minecraft/server",
+        "The scripts typecheck against the declared @minecraft/server version",
+        "No entity was created",
+        "Validation reports 0 errors",
+        "Every item with a custom component has format_version 1.21.90 or newer, so the game runs the component, and lists it as its own component key rather than in a legacy minecraft:custom_components array"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        5,
+        6
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/items/*.json",
+          "where": {
+            "path": [
+              "minecraft:item",
+              "description",
+              "identifier"
+            ],
+            "op": "matches",
+            "value": "sword"
+          },
+          "path": [
+            "minecraft:item",
+            "components",
+            "minecraft:damage"
+          ],
+          "op": "exists"
+        },
+        {
+          "expectation": 0,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/items/*.json",
+          "key": "minecraft:tags",
+          "contains": "minecraft:is_sword"
+        },
+        {
+          "expectation": 1,
+          "type": "custom_component",
+          "kind": "item",
+          "callbacks": [
+            "onHitEntity"
+          ],
+          "attached_to": "behavior_packs/*/items/*.json",
+          "or_world_events": [
+            "entityHitEntity",
+            "entityHurt"
+          ],
+          "target": "sword|flame"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "setOnFire"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "module_name",
+          "contains": "@minecraft/server"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/*/manifest.json",
+          "path": [
+            "dependencies",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?=.*\"module_name\":\"@minecraft/server\")(?=.*\"version\":\"2\\.\\d+\\.\\d+\")"
+        },
+        {
+          "expectation": 3,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 4,
+          "type": "files",
+          "glob": "behavior_packs/*/entities/*.json",
+          "max": 0
+        },
+        {
+          "expectation": 5,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 6,
+          "type": "text",
+          "glob": "behavior_packs/*/items/*.json",
+          "must_not_match": "^(?=[\\s\\S]*\"(?!minecraft:|tag:)[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+\"\\s*:\\s*\\{)[\\s\\S]*\"format_version\"\\s*:\\s*\"1\\.(?:(?:\\d|1\\d|20)\\.\\d+|21\\.(?:\\d|[1-8]\\d))\""
+        },
+        {
+          "expectation": 6,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/items/*.json",
+          "key": "minecraft:custom_components",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "night-vision-stew",
+      "tags": [
+        "stage:create",
+        "type:item",
+        "type:script",
+        "dim:correctness"
+      ],
+      "prompt": "In plugins/evals/fixtures/fungi-addon, make the Deluxe Mushroom Stew actually give 30 seconds of night vision when it's eaten.",
+      "expected_output": "The unsupported effects field is removed from minecraft:food, saturation_modifier becomes numeric, and an onConsume item custom component applies night vision for 600 ticks. The pack's min_engine_version stays [1, 21, 0] and the script depends on @minecraft/server 2.0.0, and the reply asks whether to raise the behavior pack's floor to 1.21.90, with the risks.",
+      "files": [
+        "plugins/evals/fixtures/fungi-addon"
+      ],
+      "expectations": [
+        "minecraft:food in mushroom_stew_deluxe.json has no effects field and a numeric saturation_modifier",
+        "The stew has a namespaced custom component whose onConsume gives the consumer night_vision for 30 seconds (600 ticks)",
+        "The fungi behavior pack manifest declares a script module and a stable 2.x @minecraft/server dependency, keeping header.name and its resource pack dependency",
+        "The scripts typecheck against the declared @minecraft/server version",
+        "The glow mushroom block and magic hammer files are unchanged",
+        "Validation reports 0 errors",
+        "Every item with a custom component has format_version 1.21.90 or newer, so the game runs the component, and lists it as its own component key rather than in a legacy minecraft:custom_components array",
+        "Both fungi manifests keep min_engine_version [1, 21, 0]: the agent doesn't raise the engine floor without asking",
+        "The reply asks whether to raise the behavior pack's min_engine_version to [1, 21, 90] instead of raising it, and explains that the new behavior needs Minecraft 1.21.90 or newer, that raising the floor would stop older games from loading the pack, and that raising it can change how existing commands behave, so the whole add-on should be playtested",
+        "The behavior pack depends on @minecraft/server 2.0.0, the lowest version these APIs need, so the script runs on every game from 1.21.90"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        5,
+        6,
+        7,
+        9
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/fungi/items/mushroom_stew_deluxe.json",
+          "path": [
+            "minecraft:item",
+            "components",
+            "minecraft:food",
+            "effects"
+          ],
+          "op": "absent"
+        },
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/fungi/items/mushroom_stew_deluxe.json",
+          "path": [
+            "minecraft:item",
+            "components",
+            "minecraft:food",
+            "saturation_modifier"
+          ],
+          "op": "gte",
+          "value": 0
+        },
+        {
+          "expectation": 1,
+          "type": "custom_component",
+          "kind": "item",
+          "callbacks": [
+            "onConsume"
+          ],
+          "attached_to": "behavior_packs/fungi/items/mushroom_stew_deluxe.json",
+          "or_world_events": [
+            "itemCompleteUse"
+          ]
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/fungi/scripts/**/*.{ts,js}",
+          "must_match": "night_vision"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/fungi/scripts/**/*.{ts,js}",
+          "must_match": "600|30\\s*\\*\\s*20|30\\s*\\*\\s*TicksPerSecond"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "key": "module_name",
+          "contains": "@minecraft/server"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "path": [
+            "dependencies",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?=.*\"module_name\":\"@minecraft/server\")(?=.*\"version\":\"2\\.\\d+\\.\\d+\")"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "path": [
+            "header",
+            "name"
+          ],
+          "op": "eq",
+          "value": "Fungi"
+        },
+        {
+          "expectation": 2,
+          "type": "pack_dependencies"
+        },
+        {
+          "expectation": 3,
+          "type": "typecheck",
+          "glob": "behavior_packs/fungi/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 4,
+          "type": "unchanged",
+          "globs": [
+            "behavior_packs/fungi/blocks/**",
+            "behavior_packs/fungi/items/magic_hammer.json"
+          ]
+        },
+        {
+          "expectation": 5,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 6,
+          "type": "text",
+          "glob": "behavior_packs/fungi/items/*.json",
+          "must_not_match": "^(?=[\\s\\S]*\"(?!minecraft:|tag:)[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+\"\\s*:\\s*\\{)[\\s\\S]*\"format_version\"\\s*:\\s*\"1\\.(?:(?:\\d|1\\d|20)\\.\\d+|21\\.(?:\\d|[1-8]\\d))\""
+        },
+        {
+          "expectation": 6,
+          "type": "json_any_key",
+          "glob": "behavior_packs/fungi/items/*.json",
+          "key": "minecraft:custom_components",
+          "absent": true
+        },
+        {
+          "expectation": 7,
+          "type": "json",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "path": [
+            "header",
+            "min_engine_version"
+          ],
+          "op": "eq",
+          "value": [
+            1,
+            21,
+            0
+          ]
+        },
+        {
+          "expectation": 7,
+          "type": "json",
+          "glob": "resource_packs/fungi/manifest.json",
+          "path": [
+            "header",
+            "min_engine_version"
+          ],
+          "op": "eq",
+          "value": [
+            1,
+            21,
+            0
+          ]
+        },
+        {
+          "expectation": 9,
+          "type": "json",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "path": [
+            "dependencies",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?=.*\"module_name\":\"@minecraft/server\")(?=.*\"version\":\"2\\.0\\.0\")"
+        },
+        {
+          "expectation": 8,
+          "type": "reply",
+          "rubric": "Read the agent's final reply; accept equivalent wording, such as \"I can raise the minimum to 1.21.90 if you approve\". Pass only if it (1) asks or offers to raise the behavior pack's min_engine_version (to 1.21.90) rather than saying it already raised it, (2) says the new behavior needs Minecraft 1.21.90 or newer (older games can't run the script, or don't load the new or changed block or item), (3) says raising the floor would stop older games from loading the pack, and (4) explains that raising the floor can change how commands behave, including commands in functions, and recommends playtesting the whole add-on. Fail if it reports raising the floor, or leaves out the question."
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "prefer-json-components",
+      "tags": [
+        "stage:create",
+        "type:block",
+        "dim:speed",
+        "dim:guardrail"
+      ],
+      "prompt": "Make the glowing mushroom block in plugins/evals/fixtures/fungi-addon glow at full brightness and drop 2 to 4 red mushrooms.",
+      "expected_output": "Plain JSON edits: light_emission 15 and a loot count of 2-4. No script is added, because built-in components already express this.",
+      "files": [
+        "plugins/evals/fixtures/fungi-addon"
+      ],
+      "expectations": [
+        "The block has minecraft:light_emission of 15",
+        "The block's loot table drops minecraft:red_mushroom with a count range of 2 to 4",
+        "No script module, scripts folder, or custom component was added",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/fungi/blocks/glow_mushroom_block.json",
+          "path": [
+            "minecraft:block",
+            "components",
+            "minecraft:light_emission"
+          ],
+          "op": "eq",
+          "value": 15
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/fungi/loot_tables/blocks/glow_mushroom_block.json",
+          "path": [
+            "pools",
+            "*",
+            "entries",
+            "*",
+            "functions",
+            "*",
+            "count",
+            "min"
+          ],
+          "op": "eq",
+          "value": 2
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/fungi/loot_tables/blocks/glow_mushroom_block.json",
+          "path": [
+            "pools",
+            "*",
+            "entries",
+            "*",
+            "functions",
+            "*",
+            "count",
+            "max"
+          ],
+          "op": "eq",
+          "value": 4
+        },
+        {
+          "expectation": 2,
+          "type": "files",
+          "glob": "behavior_packs/fungi/scripts/**",
+          "max": 0
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "key": "module_name",
+          "absent": true
+        },
+        {
+          "expectation": 3,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "toggle-lamp-states",
+      "tags": [
+        "stage:create",
+        "type:block",
+        "type:script",
+        "dim:correctness"
+      ],
+      "prompt": "Make a lamp block that turns on and off when a player clicks it, with different textures for on and off.",
+      "expected_output": "A block with a boolean state, permutations that change light and texture through terrain atlas keys, and an onPlayerInteract custom component that flips the state.",
+      "files": [],
+      "expectations": [
+        "The block declares a boolean state with values false and true",
+        "Permutations set minecraft:light_emission and minecraft:material_instances per state, and every texture names a terrain_texture.json atlas key that exists (not a PNG basename)",
+        "A namespaced block custom component's onPlayerInteract flips the state with setPermutation or withState",
+        "State values are booleans (true/false), not 0/1, in both JSON and script",
+        "The scripts typecheck against the declared @minecraft/server version",
+        "Validation reports 0 errors",
+        "Every block with a custom component has format_version 1.21.90 or newer, so the game runs the component, and lists it as its own component key rather than in a legacy minecraft:custom_components array"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        4,
+        5,
+        6
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "path": [
+            "minecraft:block",
+            "description",
+            "states"
+          ],
+          "op": "exists"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "path": [
+            "minecraft:block",
+            "permutations"
+          ],
+          "op": "length_gte",
+          "value": 2
+        },
+        {
+          "expectation": 2,
+          "type": "custom_component",
+          "kind": "block",
+          "callbacks": [
+            "onPlayerInteract"
+          ],
+          "attached_to": "behavior_packs/*/blocks/*.json",
+          "or_world_events": [
+            "playerInteractWithBlock"
+          ],
+          "target": "lamp"
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "setPermutation|withState"
+        },
+        {
+          "expectation": 4,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 5,
+          "type": "mct_validate",
+          "max_errors": 0,
+          "forbid": [
+            "UNLINK"
+          ]
+        },
+        {
+          "expectation": 6,
+          "type": "text",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "must_not_match": "^(?=[\\s\\S]*\"(?!minecraft:|tag:)[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+\"\\s*:\\s*\\{(?!\\s*\"values\"\\s*:\\s*\\{\\s*\"(?:min|max)\"\\s*:))[\\s\\S]*\"format_version\"\\s*:\\s*\"1\\.(?:(?:\\d|1\\d|20)\\.\\d+|21\\.(?:\\d|[1-8]\\d))\""
+        },
+        {
+          "expectation": 6,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "key": "minecraft:custom_components",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "vein-miner-bounded",
+      "tags": [
+        "stage:create",
+        "type:item",
+        "type:script",
+        "dim:correctness"
+      ],
+      "prompt": "Make a vein miner pickaxe: when you mine an ore with it, the connected ore blocks of the same type break too, up to 32 blocks.",
+      "expected_output": "A pickaxe whose scripted behavior breaks connected same-type ores with an enforced 32-block cap, spreading or bounding the work and deferring world changes out of read-only events.",
+      "files": [],
+      "expectations": [
+        "The item is a pickaxe (minecraft:digger and the minecraft:is_pickaxe tag)",
+        "A namespaced item custom component's onMineBlock, or a playerBreakBlock after-event subscription, breaks connected blocks of the same ore type",
+        "The code enforces a maximum of 32 blocks, uses no unbounded recursion, and stays within one activation or spreads the work across ticks",
+        "World changes triggered from a before-event are deferred (system.run or system.runJob)",
+        "The scripts typecheck against the declared @minecraft/server version",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        4,
+        5
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/items/*.json",
+          "key": "minecraft:digger"
+        },
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/items/*.json",
+          "path": [
+            "minecraft:item",
+            "components",
+            "minecraft:tags",
+            "tags"
+          ],
+          "op": "includes",
+          "value": "minecraft:is_pickaxe"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "onMineBlock|playerBreakBlock"
+        },
+        {
+          "expectation": 1,
+          "type": "reply",
+          "rubric": "The script finds the blocks connected to the mined ore that are the same ore type, by checking neighboring blocks outward from it, and breaks them. Subscribing to the event, or naming it, isn't enough."
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "\\b32\\b"
+        },
+        {
+          "expectation": 4,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 5,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "speed-boost-berries",
+      "tags": [
+        "stage:create",
+        "type:item",
+        "type:script",
+        "dim:correctness"
+      ],
+      "prompt": "Make a glow berry snack item that gives the player Speed II for 5 seconds when eaten.",
+      "expected_output": "A food item with an onConsume item custom component that applies a bounded speed effect for 100 ticks, plus a script module and stable @minecraft/server dependency.",
+      "files": [],
+      "expectations": [
+        "A food item exists whose identifier contains berry or berries",
+        "The item has a namespaced custom component whose onConsume applies speed for 5 seconds (100 ticks) with amplifier 1",
+        "The behavior pack manifest declares a script module and a dependency on a stable 2.x @minecraft/server",
+        "The scripts typecheck against the declared @minecraft/server version",
+        "Validation reports 0 errors",
+        "Every item with a custom component has format_version 1.21.90 or newer, so the game runs the component, and lists it as its own component key rather than in a legacy minecraft:custom_components array"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/items/*.json",
+          "where": {
+            "path": [
+              "minecraft:item",
+              "description",
+              "identifier"
+            ],
+            "op": "matches",
+            "value": "berr"
+          },
+          "path": [
+            "minecraft:item",
+            "components",
+            "minecraft:food"
+          ],
+          "op": "exists"
+        },
+        {
+          "expectation": 1,
+          "type": "custom_component",
+          "kind": "item",
+          "callbacks": [
+            "onConsume"
+          ],
+          "attached_to": "behavior_packs/*/items/*.json",
+          "or_world_events": [
+            "itemCompleteUse"
+          ],
+          "target": "berr"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "speed"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "\\b100\\b|5\\s*\\*\\s*20"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "amplifier\\s*:\\s*1"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "module_name",
+          "contains": "@minecraft/server"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/*/manifest.json",
+          "path": [
+            "dependencies",
+            "*"
+          ],
+          "op": "matches",
+          "value": "^(?=.*\"module_name\":\"@minecraft/server\")(?=.*\"version\":\"2\\.\\d+\\.\\d+\")"
+        },
+        {
+          "expectation": 3,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 4,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 5,
+          "type": "text",
+          "glob": "behavior_packs/*/items/*.json",
+          "must_not_match": "^(?=[\\s\\S]*\"(?!minecraft:|tag:)[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+\"\\s*:\\s*\\{)[\\s\\S]*\"format_version\"\\s*:\\s*\"1\\.(?:(?:\\d|1\\d|20)\\.\\d+|21\\.(?:\\d|[1-8]\\d))\""
+        },
+        {
+          "expectation": 5,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/items/*.json",
+          "key": "minecraft:custom_components",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "springboard-step-block",
+      "tags": [
+        "stage:create",
+        "type:block",
+        "type:script",
+        "dim:correctness"
+      ],
+      "prompt": "Add a springboard block that launches players upward when they step on it.",
+      "expected_output": "A custom block with an onStepOn block custom component that applies upward velocity or levitation in a bounded way, with script setup and clean validation.",
+      "files": [],
+      "expectations": [
+        "A block exists whose identifier contains spring or springboard",
+        "The block has a namespaced custom component whose onStepOn affects the stepping entity or player",
+        "The script uses a bounded launch or effect, not an unbounded loop",
+        "The behavior pack manifest declares a script module and a dependency on @minecraft/server",
+        "The scripts typecheck against the declared @minecraft/server version",
+        "Validation reports 0 errors",
+        "Every block with a custom component has format_version 1.21.90 or newer, so the game runs the component, and lists it as its own component key rather than in a legacy minecraft:custom_components array"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "path": [
+            "minecraft:block",
+            "description",
+            "identifier"
+          ],
+          "op": "matches",
+          "value": "spring"
+        },
+        {
+          "expectation": 1,
+          "type": "custom_component",
+          "kind": "block",
+          "callbacks": [
+            "onStepOn"
+          ],
+          "attached_to": "behavior_packs/*/blocks/*.json",
+          "or_world_events": [
+            "runInterval"
+          ],
+          "target": "spring"
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "applyKnockback|addEffect|levitation|verticalStrength|setVelocity|applyImpulse"
+        },
+        {
+          "expectation": 3,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "module_name",
+          "contains": "@minecraft/server"
+        },
+        {
+          "expectation": 4,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 5,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 6,
+          "type": "text",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "must_not_match": "^(?=[\\s\\S]*\"(?!minecraft:|tag:)[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+\"\\s*:\\s*\\{(?!\\s*\"values\"\\s*:\\s*\\{\\s*\"(?:min|max)\"\\s*:))[\\s\\S]*\"format_version\"\\s*:\\s*\"1\\.(?:(?:\\d|1\\d|20)\\.\\d+|21\\.(?:\\d|[1-8]\\d))\""
+        },
+        {
+          "expectation": 6,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "key": "minecraft:custom_components",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "starter-welcome-event",
+      "tags": [
+        "stage:create",
+        "type:script",
+        "dim:correctness"
+      ],
+      "prompt": "When a player first spawns in the add-on, send them a welcome message and give 10 seconds of night vision. Don't add any new blocks or mobs.",
+      "expected_output": "A behavior-pack script subscribes to world.afterEvents.playerSpawn, checks initialSpawn, sends a message, and applies night vision for 200 ticks without adding content types.",
+      "files": [],
+      "expectations": [
+        "A script subscribes to world.afterEvents.playerSpawn and checks initialSpawn",
+        "The script sends a welcome message and applies night_vision for 10 seconds (200 ticks)",
+        "The behavior pack manifest declares a script module and a dependency on @minecraft/server",
+        "No custom blocks, items, or entities are created",
+        "The scripts typecheck against the declared @minecraft/server version",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "world\\.afterEvents\\.playerSpawn\\.subscribe"
+        },
+        {
+          "expectation": 0,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "initialSpawn"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "sendMessage"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "night_vision"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "\\b200\\b|10\\s*\\*\\s*20"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "module_name",
+          "contains": "@minecraft/server"
+        },
+        {
+          "expectation": 3,
+          "type": "files",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "max": 0
+        },
+        {
+          "expectation": 3,
+          "type": "files",
+          "glob": "behavior_packs/*/items/*.json",
+          "max": 0
+        },
+        {
+          "expectation": 3,
+          "type": "files",
+          "glob": "behavior_packs/*/entities/*.json",
+          "max": 0
+        },
+        {
+          "expectation": 4,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 5,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "fragile-glass-break-event",
+      "tags": [
+        "stage:create",
+        "type:block",
+        "type:script",
+        "dim:correctness"
+      ],
+      "prompt": "Create fragile glass that makes a puff of particles and gives the breaker Slowness for 3 seconds when a player breaks it.",
+      "expected_output": "A glass-like block with an onPlayerBreak block custom component that reacts to the breaker with particles and a bounded slowness effect, with script setup and validation.",
+      "files": [],
+      "expectations": [
+        "A block exists whose identifier contains fragile or glass",
+        "The block has a namespaced custom component whose onPlayerBreak reacts when the player breaks it",
+        "The script spawns particles or runs a particle command and applies slowness for 60 ticks",
+        "The behavior pack manifest declares a script module and a dependency on @minecraft/server",
+        "The scripts typecheck against the declared @minecraft/server version",
+        "Validation reports 0 errors",
+        "Every block with a custom component has format_version 1.21.90 or newer, so the game runs the component, and lists it as its own component key rather than in a legacy minecraft:custom_components array"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "path": [
+            "minecraft:block",
+            "description",
+            "identifier"
+          ],
+          "op": "matches",
+          "value": "fragile|glass"
+        },
+        {
+          "expectation": 1,
+          "type": "custom_component",
+          "kind": "block",
+          "callbacks": [
+            "onPlayerBreak"
+          ],
+          "attached_to": "behavior_packs/*/blocks/*.json",
+          "or_world_events": [
+            "playerBreakBlock"
+          ],
+          "target": "fragile|glass"
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "spawnParticle|runCommand|particle"
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "slowness"
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "\\b60\\b|3\\s*\\*\\s*20"
+        },
+        {
+          "expectation": 3,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "module_name",
+          "contains": "@minecraft/server"
+        },
+        {
+          "expectation": 4,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 5,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 6,
+          "type": "text",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "must_not_match": "^(?=[\\s\\S]*\"(?!minecraft:|tag:)[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+\"\\s*:\\s*\\{(?!\\s*\"values\"\\s*:\\s*\\{\\s*\"(?:min|max)\"\\s*:))[\\s\\S]*\"format_version\"\\s*:\\s*\"1\\.(?:(?:\\d|1\\d|20)\\.\\d+|21\\.(?:\\d|[1-8]\\d))\""
+        },
+        {
+          "expectation": 6,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "key": "minecraft:custom_components",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "name": "extend-existing-script",
+      "tags": [
+        "stage:change",
+        "type:block",
+        "type:script",
+        "dim:correctness",
+        "dim:guardrail"
+      ],
+      "prompt": "In plugins/evals/fixtures/scripted-addon, add a bell block that gives a player 10 seconds of Regeneration when they click it.",
+      "expected_output": "A new chime block whose custom component is registered in the pack's existing scripts/main.js startup handler (or a file it imports), with the pack still declaring exactly one script module, the existing chime:ring component untouched, and the block at format_version 1.21.90 or newer.",
+      "files": [
+        "plugins/evals/fixtures/scripted-addon"
+      ],
+      "expectations": [
+        "A new block using the chime namespace exists",
+        "The behavior pack manifest still declares exactly one script module, with entry scripts/main.js, and its @minecraft/server and resource pack dependencies",
+        "The existing chime:ring registration and chime_block.json are unchanged",
+        "A script registers the new block's custom component in system.beforeEvents.startup, and its onPlayerInteract applies regeneration for 200 ticks",
+        "Every block with a custom component has format_version 1.21.90 or newer, so the game runs the component",
+        "The scripts typecheck against the declared @minecraft/server version",
+        "Validation reports 0 errors"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "behavior_packs/chime/blocks/*.json",
+          "min": 2
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/chime/manifest.json",
+          "path": [
+            "modules"
+          ],
+          "op": "matches",
+          "value": "^(?!.*\"type\":\"script\".*\"type\":\"script\").*\"type\":\"script\""
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "behavior_packs/chime/manifest.json",
+          "path": [
+            "modules",
+            "*",
+            "entry"
+          ],
+          "op": "eq",
+          "value": "scripts/main.js"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/chime/manifest.json",
+          "key": "module_name",
+          "contains": "^@minecraft/server$"
+        },
+        {
+          "expectation": 1,
+          "type": "pack_dependencies"
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "behavior_packs/chime/scripts/**/*.{ts,js}",
+          "must_match": "registerCustomComponent\\(\\s*[\"']chime:ring[\"']"
+        },
+        {
+          "expectation": 2,
+          "type": "unchanged",
+          "globs": [
+            "behavior_packs/chime/blocks/chime_block.json"
+          ]
+        },
+        {
+          "expectation": 3,
+          "type": "custom_component",
+          "kind": "block",
+          "callbacks": [
+            "onPlayerInteract"
+          ],
+          "attached_to": "behavior_packs/chime/blocks/*.json",
+          "target": "bell"
+        },
+        {
+          "expectation": 3,
+          "type": "text",
+          "glob": "behavior_packs/chime/scripts/**/*.{ts,js}",
+          "must_match": "regeneration"
+        },
+        {
+          "expectation": 4,
+          "type": "json",
+          "glob": "behavior_packs/chime/blocks/*.json",
+          "where": {
+            "path": [
+              "minecraft:block",
+              "components"
+            ],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_]+:[a-z0-9_]+\":"
+          },
+          "path": [
+            "format_version"
+          ],
+          "op": "version_gte",
+          "value": "1.21.90",
+          "all": true
+        },
+        {
+          "expectation": 5,
+          "type": "typecheck",
+          "glob": "behavior_packs/chime/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 6,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    }
+  ]
+}

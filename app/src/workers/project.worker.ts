@@ -224,6 +224,9 @@ function hydrateFolder(folder: Folder, serialized: ISerializedFolder): void {
     hydrateFolder(subFolder, serializedSubFolder);
   }
 
+  if (serialized.loadFailed) {
+    folder.loadFailed = true;
+  }
   folder.updateLastLoadedOrSaved();
 }
 

@@ -1,0 +1,54 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Chime",
+    "description": "Chime blocks that ring when clicked",
+    "uuid": "9c1d8e3a-52b4-4f6e-8a07-1e6b3c9d2f41",
+    "version": [
+      1,
+      0,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      26,
+      60
+    ]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "6a2e4b1c-8d3f-4a59-b7c2-0e9f1d5a3b68",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "type": "script",
+      "language": "javascript",
+      "uuid": "d4f8a2b6-1c3e-4d57-9a0b-7e2c5f8d1b94",
+      "version": [
+        1,
+        0,
+        0
+      ],
+      "entry": "scripts/main.js"
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "3b6f2d64-7a1e-4c55-9f0e-5d2b8c41a7e2",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.11.0"
+    }
+  ]
+}

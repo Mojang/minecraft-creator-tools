@@ -144,15 +144,8 @@ describe("CLI render presentation rendering", function () {
     const address = server.address();
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     if (!address || typeof address === "string") throw new Error("No test port");
-    const routes: Record<string, string> = {
-      rendermodel: "model",
-      renderbatch: "batch",
-      renderstructure: "structure",
-      rendervanilla: "vanilla",
-    };
-    const route = routes[args[0]];
-    const childArgs = [...(route ? ["render", route, ...args.slice(1)] : args), "-i", project, "--offline", "--verbose"];
-    if (args[0] === "rendermodel" || args[0] === "renderbatch") {
+    const childArgs = [...args, "-i", project, "--offline", "--verbose"];
+    if (args[0] === "render" && (args[1] === "model" || args[1] === "batch")) {
       childArgs.push("--port", String(address.port), "--no-vanilla", "--render-wait-ms", "1000");
     }
     const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
@@ -277,7 +270,7 @@ describe("CLI render presentation rendering", function () {
       cameraY: 8,
       cameraZ: 14,
     });
-    const result = await run(["renderbatch", manifest("matrix", entries), "--width", "256", "--height", "192"]);
+    const result = await run(["render", "batch", manifest("matrix", entries), "--width", "256", "--height", "192"]);
     assert.equal(result.code, 0, result.stderr + result.stdout);
     assert.equal((result.stdout.match(/HeadlessRenderer: Using/g) ?? []).length, 1);
     for (const appearance of renderAppearances) {
@@ -338,11 +331,12 @@ describe("CLI render presentation rendering", function () {
       1,
       "Same world-unit scale across materials and cameras"
     );
-    assert.isAbove(captures[0].min[0], 8, "Off-origin geometry remains off-origin");
+    // Model +X maps to scene -X, so geometry authored around x = 80 lands left of the x = 4 placement.
+    assert.isBelow(captures[0].max[0], 0, "Off-origin geometry remains off-origin");
     const center = captures[0].min.map((min: number, axis: number) => (min + captures[0].max[axis]) / 2);
     assert.closeTo(captures[1].camera[0], center[0], 0.002, "Front is not Side");
-    assert.isAbove(captures[1].camera[2], captures[1].max[2], "Model front (-Z) reflects to scene +Z");
-    assert.isAbove(captures[2].camera[0], captures[2].max[0], "Side looks from model +X");
+    assert.isAbove(captures[1].camera[2], captures[1].max[2], "Model front (-Z) turns to scene +Z");
+    assert.isBelow(captures[2].camera[0], captures[2].min[0], "Side looks from model +X, which is scene -X");
     assert.closeTo(captures[2].camera[2], center[2], 0.002, "Side keeps the model Z center");
     assert.isBelow(captures[3].camera[2], captures[3].min[2], "Back looks from scene -Z");
     assert.closeTo(captures[3].camera[0], center[0], 0.002, "Back is not Side");
@@ -356,7 +350,7 @@ describe("CLI render presentation rendering", function () {
       ["no-grid", ["--no-grid"], 1024, 1024],
     ] as const) {
       const file = `biceson-${name}.png`;
-      const result = await run(["rendermodel", "biceson.geo.json", path.join(results, file), ...args], biceson);
+      const result = await run(["render", "model", "biceson.geo.json", path.join(results, file), ...args], biceson);
       assert.equal(result.code, 0, result.stderr + result.stdout);
       image(file, width, height);
     }
@@ -373,7 +367,7 @@ describe("CLI render presentation rendering", function () {
         height: 192,
       },
     ]);
-    const paired = await run(["renderbatch", legacy], biceson);
+    const paired = await run(["render", "batch", legacy], biceson);
     assert.equal(paired.code, 0, paired.stderr + paired.stdout);
     image("biceson-fixed-camera.png", 256, 192);
   });
@@ -395,8 +389,16 @@ describe("CLI render presentation rendering", function () {
       timeOfDay: undefined,
       allViews: false,
     });
+    entries.push({
+      geometryPath: "asymmetric.geo.json",
+      outputPath: path.join(results, "transparent.png"),
+      environment: "transparent",
+      timeOfDay: undefined,
+      allViews: false,
+    });
     const result = await run([
-      "renderbatch",
+      "render",
+      "batch",
       manifest("environments", entries),
       "--environment",
       "desert",
@@ -411,6 +413,9 @@ describe("CLI render presentation rendering", function () {
     for (const environment of ["plains", "desert", "snowy"])
       for (const time of ["noon", "sunset", "night"]) image(`${environment}-${time}.png`, 512, 384);
     image("neutral-reset.png", 256, 192);
+    const transparent = image("transparent.png", 256, 192);
+    assert.equal(transparent.data[3], 0, "Transparent environment must preserve background alpha");
+    assert.include([...transparent.data].filter((_value, index) => index % 4 === 3), 255, "Subject must remain opaque");
   });
 
   it("rejects conflicting request fields before browser startup, then continues the stream", async () => {
@@ -433,7 +438,7 @@ describe("CLI render presentation rendering", function () {
         height: 200,
       },
     ]);
-    const result = await run(["renderbatch", empty, "--stdin", "--no-gpu"], fixture, bad + "\n" + good + "\n");
+    const result = await run(["render", "batch", empty, "--stdin", "--no-gpu"], fixture, bad + "\n" + good + "\n");
     assert.equal(result.code, 0, result.stderr + result.stdout);
     assert.deepEqual(result.stdout.match(/^RENDER_(?:DONE|ERROR)$/gm), ["RENDER_DONE", "RENDER_ERROR", "RENDER_DONE"]);
     assert.equal((result.stdout.match(/HeadlessRenderer: Using/g) ?? []).length, 1);
@@ -463,7 +468,7 @@ describe("CLI render presentation rendering", function () {
       },
     ]);
     const result = await run(
-      ["renderbatch", oversized, "--stdin", "--no-gpu"],
+      ["render", "batch", oversized, "--stdin", "--no-gpu"],
       fixture,
       oversized + "\n" + good + "\n" + oversized + "\n" + good + "\n"
     );
@@ -495,7 +500,7 @@ describe("CLI render presentation rendering", function () {
   ] as const) {
     it(`renders ${name} within the documented canvas and pixel budget`, async () => {
       const file = `${name}.png`;
-      const result = await run(["rendermodel", "asymmetric.geo.json", path.join(results, file), ...flags]);
+      const result = await run(["render", "model", "asymmetric.geo.json", path.join(results, file), ...flags]);
       assert.equal(result.code, 0, result.stderr + result.stdout);
       image(file, width, height);
     });
@@ -510,7 +515,7 @@ describe("CLI render presentation rendering", function () {
     it(`renders structure ${name} at its exact requested dimensions`, async () => {
       const file = `structure-${name}.png`;
       const rendered = await run(
-        ["renderstructure", "cannon.mcstructure", path.join(results, file), "--appearance", "clay", ...flags],
+        ["render", "structure", "cannon.mcstructure", path.join(results, file), "--appearance", "clay", ...flags],
         TestPaths.sampleContentPath("vanilla_gametest")
       );
       assert.equal(rendered.code, 0, rendered.stderr + rendered.stdout);
@@ -526,7 +531,8 @@ describe("CLI render presentation rendering", function () {
     it(`renders vanilla ${type} ${name} through the shared render environment`, async () => {
       const file = `vanilla-${type}.png`;
       const rendered = await run([
-        "rendervanilla",
+        "render",
+        "vanilla",
         type,
         name,
         path.join(results, file),
@@ -556,7 +562,8 @@ describe("CLI render presentation rendering", function () {
   it("renders a vanilla list in one software browser", async () => {
     const listFolder = path.join(results, "vanilla-list");
     const list = await run([
-      "rendervanilla",
+      "render",
+      "vanilla",
       "mob",
       "pig,cow",
       listFolder,
@@ -601,7 +608,7 @@ describe("CLI render presentation rendering", function () {
       cameraZ: 14,
     });
     const result = await run(
-      ["renderbatch", manifest("skeleton", entries), "--skeleton", "--width", "256", "--height", "256"],
+      ["render", "batch", manifest("skeleton", entries), "--skeleton", "--width", "256", "--height", "256"],
       biceson
     );
     assert.equal(result.code, 0, result.stderr + result.stdout);
@@ -669,7 +676,7 @@ describe("CLI render presentation rendering", function () {
       width,
       height,
     }));
-    const result = await run(["renderbatch", manifest("authored-pivots", entries)], biceson);
+    const result = await run(["render", "batch", manifest("authored-pivots", entries)], biceson);
     assert.equal(result.code, 0, result.stderr + result.stdout);
     const captures: ReturnType<RenderCapture["describe"]>[] = result.stdout
       .split("\n")
@@ -691,8 +698,8 @@ describe("CLI render presentation rendering", function () {
       for (const bone of bones!) {
         const pivot = bone.pivot ?? [0, 0, 0];
         // Independently project source coordinates. The model-viewer placement
-        // is (4, .5, 4) blocks; geometry units are 1/16 block with Z reflected.
-        const world = new Vector3(4 + pivot[0] / 16, 0.5 + pivot[1] / 16, 4 - pivot[2] / 16);
+        // is (4, .5, 4) blocks; geometry units are 1/16 block, turned 180° about Y (X and Z negated).
+        const world = new Vector3(4 - pivot[0] / 16, 0.5 + pivot[1] / 16, 4 - pivot[2] / 16);
         const offset = world.subtract(center);
         const expected = {
           x: width / 2 + Vector3.Dot(offset, right) * pixelsPerBlock,
@@ -722,7 +729,8 @@ describe("CLI render presentation rendering", function () {
 
   it("shows rendered nested pivots and authored vanilla hierarchy", async () => {
     const nested = await run([
-      "rendermodel",
+      "render",
+      "model",
       "nested.geo.json",
       path.join(results, "skeleton-nested.png"),
       "--appearance",
@@ -744,7 +752,8 @@ describe("CLI render presentation rendering", function () {
     ]) {
       const file = `skeleton-${name}.png`;
       const result = await run([
-        "rendervanilla",
+        "render",
+        "vanilla",
         type,
         name,
         path.join(results, file),
@@ -765,16 +774,16 @@ describe("CLI render presentation rendering", function () {
 
   it("rejects unsupported appearances and CLI conflicts without opening the browser", async () => {
     for (const args of [
-      ["renderstructure", "missing.mcstructure", "--appearance", "bones"],
-      ["rendervanilla", "block", "stone", "--appearance", "bones"],
-      ["rendermodel", "missing.geo.json", "--view", "front", "--all-views"],
-      ["rendermodel", "missing.geo.json", "--environment", "neutral", "--time-of-day", "noon"],
-      ["rendermodel", "missing.geo.json", "--width", "0"],
-      ["rendermodel", "empty.geo.json", "--appearance", "bones"],
-      ["rendermodel", "asymmetric.geo.json", "--all-views", "--height", "1"],
-      ["rendermodel", "empty.geo.json", "--skeleton"],
-      ["rendervanilla", "block", "stone", "--skeleton"],
-      ["renderstructure", "missing.mcstructure", "--skeleton"],
+      ["render", "structure", "missing.mcstructure", "--appearance", "bones"],
+      ["render", "vanilla", "block", "stone", "--appearance", "bones"],
+      ["render", "model", "missing.geo.json", "--view", "front", "--all-views"],
+      ["render", "model", "missing.geo.json", "--environment", "neutral", "--time-of-day", "noon"],
+      ["render", "model", "missing.geo.json", "--width", "0"],
+      ["render", "model", "empty.geo.json", "--appearance", "bones"],
+      ["render", "model", "asymmetric.geo.json", "--all-views", "--height", "1"],
+      ["render", "model", "empty.geo.json", "--skeleton"],
+      ["render", "vanilla", "block", "stone", "--skeleton"],
+      ["render", "structure", "missing.mcstructure", "--skeleton"],
     ]) {
       const rendered = await run(args);
       assert.equal(rendered.code, 1);
@@ -788,7 +797,7 @@ describe("CLI render presentation rendering", function () {
         height: 1,
       },
     ]);
-    const result = await run(["renderbatch", invalid]);
+    const result = await run(["render", "batch", invalid]);
     assert.equal(result.code, 1, result.stderr + result.stdout);
     assert.include(result.stderr, "at least 2");
     assert.notInclude(result.stdout, "Trying browser:");

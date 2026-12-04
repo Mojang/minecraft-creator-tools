@@ -1,0 +1,7 @@
+interface:
+  display_name: "Override Vanilla"
+  short_description: "Change vanilla Bedrock behavior from an add-on"
+  icon_small: "./assets/icon-small.png"
+  icon_large: "./assets/icon.png"
+  brand_color: "#52A535"
+  default_prompt: "Use $override-vanilla to make a vanilla mob drop one extra item while keeping its normal drops."

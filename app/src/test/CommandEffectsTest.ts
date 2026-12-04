@@ -25,12 +25,14 @@ import ClUtils, { TaskType } from "../cli/ClUtils";
 import { CommandContextFactory } from "../cli/core/CommandContextFactory";
 import {
   COMMAND_EFFECTS,
+  CommandName,
   EFFECT_KEYS,
   EffectFrequency,
   EffectKey,
   DryRunSupport,
   ICommandEffect,
   ICommandEffects,
+  STARTUP_EFFECTS,
   StartupEffectId,
   getCommandEffects,
   getStartupEffectIds,
@@ -231,7 +233,7 @@ function describeEffectProblems(name: string, key: string, effect: ICommandEffec
 
 function describeEntryProblems(name: string, entry: ICommandEffects): string[] {
   const problems: string[] = [];
-  const allowedKeys = new Set<string>([...EFFECT_KEYS, "dryRun", "notes"]);
+  const allowedKeys = new Set<string>([...EFFECT_KEYS, "dryRun", "createsOwnOutputFolder", "notes"]);
 
   for (const key of Object.keys(entry)) {
     if (!allowedKeys.has(key)) {
@@ -247,6 +249,20 @@ function describeEntryProblems(name: string, entry: ICommandEffects): string[] {
     problems.push(`${name}.dryRun.support is '${entry.dryRun?.support}'`);
   } else if (entry.dryRun.support === "partial" && !entry.dryRun.details?.trim()) {
     problems.push(`${name}.dryRun is "partial" but its details don't say which effects still happen`);
+  }
+
+  if (entry.createsOwnOutputFolder !== undefined) {
+    if (!entry.createsOwnOutputFolder.trim()) {
+      problems.push(`${name}.createsOwnOutputFolder doesn't say what the command checks before creating -o`);
+    }
+    if (
+      entry.writesOutputFolder.frequency === "never" ||
+      STARTUP_EFFECTS.detectsProjectsInOutputFolder.commands?.includes(name as CommandName)
+    ) {
+      problems.push(
+        `${name}.createsOwnOutputFolder is only for a command that writes to -o and doesn't look for projects there`
+      );
+    }
   }
 
   for (const note of entry.notes ?? []) {
@@ -536,7 +552,7 @@ describe("CommandEffects", () => {
       { name: "ensureworld", needed: false, withInput: false },
       { name: "setup", needed: false, withInput: false },
       { name: "validate", needed: true, withInput: true },
-      { name: "exportaddon", needed: true, withInput: true },
+      { name: "export addon", needed: true, withInput: true },
       { name: "deploy", needed: true, withInput: true },
       { name: "world", needed: true, withInput: true },
       { name: "add", needed: true, withInput: false },
@@ -544,7 +560,7 @@ describe("CommandEffects", () => {
       { name: "fix", needed: true, withInput: false },
       { name: "view", needed: true, withInput: false },
       { name: "edit", needed: true, withInput: false },
-      { name: "EXPORTADDON", needed: true, withInput: true },
+      { name: "EXPORT ADDON", needed: true, withInput: true },
       { name: "eula", needed: false, withInput: false },
       { name: "notacommand", needed: false, withInput: false },
     ];

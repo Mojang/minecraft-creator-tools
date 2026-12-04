@@ -26,6 +26,7 @@ import { isDarkMode, getThemeColors } from "../hooks/theme/useThemeColors";
 import { CreatorToolsEditPreference } from "../../app/ICreatorToolsData";
 import IProjectTheme from "../types/IProjectTheme";
 import { withLocalization, WithLocalizationProps } from "../withLocalization";
+import { getStatusProgressVisibility, ProgressRecheckTimer } from "./StatusAreaProgress";
 
 interface IStatusAreaProps extends IAppProps, WithLocalizationProps {
   onSetExpandedSize: (newMode: ProjectStatusAreaMode) => void;
@@ -46,7 +47,6 @@ interface IStatusAreaState {
 }
 
 const MESSAGE_FADEOUT_TIME = 20000;
-const PROGRESS_GRACE_MS = 2000;
 
 class StatusArea extends Component<IStatusAreaProps, IStatusAreaState> {
   scrollArea: React.RefObject<HTMLDivElement>;
@@ -54,11 +54,21 @@ class StatusArea extends Component<IStatusAreaProps, IStatusAreaState> {
   private _isMountedInternal: boolean = false;
   private _fadeoutTimer: number | undefined;
 
+  // Re-renders when a validation progress bar's grace period ends. render() records
+  // when that is; componentDidMount/componentDidUpdate schedule it.
+  private _progressRecheck: ProgressRecheckTimer;
+  private _progressRecheckAfterMs: number | undefined;
+
   constructor(props: IStatusAreaProps) {
     super(props);
 
     this.scrollArea = React.createRef();
     this.toggleButtonRef = React.createRef();
+    this._progressRecheck = new ProgressRecheckTimer(() => {
+      if (this._isMountedInternal) {
+        this.forceUpdate();
+      }
+    });
 
     this._handleKeyPress = this._handleKeyPress.bind(this);
     this._handleStatusAdded = this._handleStatusAdded.bind(this);
@@ -325,10 +335,17 @@ class StatusArea extends Component<IStatusAreaProps, IStatusAreaState> {
     if (!this.props.creatorTools.onOperationCompleted.has(this._handleOperationCompleted)) {
       this.props.creatorTools.onOperationCompleted.subscribe(this._handleOperationCompleted);
     }
+
+    this._progressRecheck.update(this._progressRecheckAfterMs);
+  }
+
+  componentDidUpdate(): void {
+    this._progressRecheck.update(this._progressRecheckAfterMs);
   }
 
   componentWillUnmount(): void {
     this._isMountedInternal = false;
+    this._progressRecheck.dispose();
 
     if (this._fadeoutTimer !== undefined) {
       window.clearTimeout(this._fadeoutTimer);
@@ -392,6 +409,7 @@ class StatusArea extends Component<IStatusAreaProps, IStatusAreaState> {
   render() {
     let interior = <></>;
     let editor = <></>;
+    this._progressRecheckAfterMs = undefined;
 
     const heightOffset = this.props.heightOffset;
     const toolbarItems = [];
@@ -465,7 +483,8 @@ class StatusArea extends Component<IStatusAreaProps, IStatusAreaState> {
               : typeof lastStatus.time === "string"
                 ? new Date(lastStatus.time).getTime()
                 : 0;
-          const lastStatusUpdate = new Date().getTime() - lastStatusTime;
+          const now = new Date().getTime();
+          const lastStatusUpdate = now - lastStatusTime;
           // In Focused mode, validation ops shouldn't be surfaced as progress
           // activity — the user has opted out of seeing inspector/validation,
           // so a validation operation running in the background would leave the
@@ -512,11 +531,16 @@ class StatusArea extends Component<IStatusAreaProps, IStatusAreaState> {
           }
 
           if (!skipStatusDisplay) {
-            const shouldShowProgress =
-              hasActiveOperations || (isValidationProgress && lastStatusUpdate < PROGRESS_GRACE_MS);
+            const progressVisibility = getStatusProgressVisibility({
+              hasActiveOperations,
+              isValidationProgress,
+              lastStatusTime,
+              now,
+            });
 
             if (lastStatusUpdate < MESSAGE_FADEOUT_TIME || hasActiveOperations) {
-              if (shouldShowProgress) {
+              if (progressVisibility.showProgress) {
+                this._progressRecheckAfterMs = progressVisibility.recheckAfterMs;
                 // Extract percentage from the active operation's message
                 // (format: "... (18%)" or "... (18.5%)") rather than
                 // lastStatus.message, so the bar reflects the operation that's

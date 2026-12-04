@@ -265,16 +265,16 @@
         "average": 0
       }
     },
-    "errorCount": 1,
+    "errorCount": 0,
     "internalProcessingErrorCount": 0,
-    "warningCount": 1,
-    "testSuccessCount": 36,
-    "testFailCount": 1,
+    "warningCount": 2,
+    "testSuccessCount": 37,
+    "testFailCount": 0,
     "testNotApplicableCount": 14,
-    "errorSummary": "ERROR: [CPACKICON101] pack_icon image file not found for Unnamed pack. It must use the .png extension.",
+    "errorSummary": "",
     "internalProcessingErrorSummary": "",
-    "warningSummary": "WARNING: [JSON114] (/manifest.json) Version format needs updating: The version is written as numbers [1,0,0] but should be text like \"1.0.0\". This is easy to fix — just change it to a quoted string.",
-    "testFailSummary": "TESTFAIL: [CPACKICON000] Found 1 error in Pack Icon check",
+    "warningSummary": "WARNING: [CPACKICON101] pack_icon image file not found for Unnamed pack. It must use the .png extension.\nWARNING: [JSON114] (/manifest.json) Version format needs updating: The version is written as numbers [1,0,0] but should be text like \"1.0.0\". This is easy to fix — just change it to a quoted string.",
+    "testFailSummary": "",
     "infoGenerationTime": 744,
     "endToEndGenerationTime": 785,
     "reds": 0,
@@ -321,15 +321,15 @@
         }
       },
       "CPACKICON": {
-        "0": {
+        "1": {
           "title": "Pack Icon",
-          "defaultMessage": "Found 1 error in Pack Icon check",
-          "testCompleteFails": 1
+          "defaultMessage": "Pack Icon completed successfully",
+          "testCompleteSuccesses": 1
         },
         "101": {
           "title": "Missing Icon",
           "defaultMessage": "pack_icon image file not found for Unnamed pack. It must use the .png extension.",
-          "errors": 1
+          "warnings": 1
         }
       },
       "CPARTI": {
@@ -825,12 +825,12 @@
       "gIx": 1
     },
     {
-      "iTp": 0,
+      "iTp": 1,
       "gId": "CPACKICON",
-      "gIx": 0
+      "gIx": 1
     },
     {
-      "iTp": 3,
+      "iTp": 4,
       "gId": "CPACKICON",
       "gIx": 101
     },

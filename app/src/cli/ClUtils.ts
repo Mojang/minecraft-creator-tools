@@ -15,7 +15,6 @@ import * as path from "path";
 
 export enum TaskType {
   noCommand = 0,
-  runTests = 1,
   exportAddon = 2,
   exportWorld = 3,
   ensureRefWorld = 4,
@@ -31,10 +30,8 @@ export enum TaskType {
   setPasscode = 14,
   setServerProperties = 15,
   minecraftEulaAndPrivacyStatement = 16,
-  deployTestWorld = 17,
   world = 18,
   fix = 19,
-  setProjectProperty = 20,
   autoTest = 21,
   aggregateReports = 22,
   docsUpdateFormSource = 23,
@@ -56,6 +53,9 @@ export enum TaskType {
   generateSchemaPackage = 39,
   renderBatch = 40,
   skills = 41,
+  upgrade = 42,
+  renderSkin = 43,
+  renderSkinPack = 44,
 }
 
 export enum OutputType {

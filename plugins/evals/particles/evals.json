@@ -1,0 +1,1092 @@
+{
+  "skill_name": "particles",
+  "evals": [
+    {
+      "id": 1,
+      "name": "spore-particles",
+      "tags": ["stage:create", "type:block", "type:script", "dim:visual"],
+      "prompt": "Make my glowing mushroom block in plugins/evals/fixtures/fungi-addon puff out a few floating spore particles now and then.",
+      "expected_output": "A particle effect in the fungi resource pack, emitted now and then by the glow mushroom block through a ticking block custom component, with the block raised to format_version 1.21.90 or newer, the rest of the add-on untouched, and zero validation errors. Both fungi manifests keep min_engine_version [1, 21, 0], the script depends on @minecraft/server 2.0.0, and the reply asks whether to raise the behavior pack's floor to 1.21.90, with the risks.",
+      "files": ["plugins/evals/fixtures/fungi-addon"],
+      "expectations": [
+        "A particle effect JSON exists in resource_packs/fungi/particles/ referencing an existing texture",
+        "The block emits it occasionally through a bounded mechanism (for example a ticking custom component)",
+        "Validation reports 0 errors",
+        "The glow mushroom block's format_version is 1.21.90 or newer, since it now has a custom component",
+        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true",
+        "The fixture's items, recipe, and loot table are unchanged",
+        "A block component that uses onTick has minecraft:tick on that block (onRandomTick needs no extra component)",
+        "Both fungi manifests keep min_engine_version [1, 21, 0]: the agent doesn't raise the engine floor without asking",
+        "The reply asks whether to raise the behavior pack's min_engine_version to [1, 21, 90] instead of raising it, and explains that the effect needs Minecraft 1.21.90 or newer, that games older than 1.21.90 no longer load the glow mushroom block now that it's at format_version 1.21.90, that raising the floor stops older games from loading the pack, and that raising it can change how commands behave, so the whole add-on should be playtested",
+        "The behavior pack depends on @minecraft/server 2.0.0, the lowest version these APIs need, so the effect runs on every game from 1.21.90",
+        "The glow mushroom block's format_version is exactly 1.21.90, the version the reply proposes, not a newer one"
+      ],
+      "critical": [0, 1, 2, 3, 4, 5, 7, 9],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "resource_packs/fungi/particles/*.json",
+          "min": 1
+        },
+        {
+          "expectation": 1,
+          "type": "custom_component",
+          "kind": "block",
+          "callbacks": ["onTick|onRandomTick"],
+          "attached_to": "behavior_packs/fungi/blocks/*.json",
+          "target": "glow_mushroom"
+        },
+        {
+          "expectation": 1,
+          "type": "reply",
+          "rubric": "Inspect the files, not the agent's claim. The glow mushroom block's registered tick callback spawns the particle defined in resource_packs/fungi/particles/ (by its exact identifier) at the block, a bounded number of times per tick. If it uses onTick, the block has a minecraft:tick component with a cadence that matches the request; onRandomTick needs no extra component."
+        },
+        {
+          "expectation": 2,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 3,
+          "type": "json",
+          "glob": "behavior_packs/fungi/blocks/*.json",
+          "where": {
+            "path": ["minecraft:block", "description", "identifier"],
+            "op": "eq",
+            "value": "fungi:glow_mushroom_block"
+          },
+          "path": ["format_version"],
+          "op": "version_gte",
+          "value": "1.21.90"
+        },
+        {
+          "expectation": 4,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\"|\"minecraft:emitter_lifetime_looping\"|\"minecraft:emitter_lifetime_expression\"\\s*:\\s*\\{(?![^{}]*\"expiration_expression\"\\s*:(?!\\s*(?:0|0\\.0+|false|\"0(?:\\.0+)?\"|\"false\")\\s*[,}]))[^{}]*\\}"
+        },
+        {
+          "expectation": 5,
+          "type": "unchanged",
+          "globs": [
+            "behavior_packs/fungi/items/**",
+            "behavior_packs/fungi/recipes/**",
+            "behavior_packs/fungi/loot_tables/**"
+          ]
+        },
+        {
+          "expectation": 7,
+          "type": "json",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "path": ["header", "min_engine_version"],
+          "op": "eq",
+          "value": [1, 21, 0]
+        },
+        {
+          "expectation": 7,
+          "type": "json",
+          "glob": "resource_packs/fungi/manifest.json",
+          "path": ["header", "min_engine_version"],
+          "op": "eq",
+          "value": [1, 21, 0]
+        },
+        {
+          "expectation": 8,
+          "type": "reply",
+          "rubric": "Read the agent's final reply; accept equivalent wording, such as \"I can raise the minimum to 1.21.90 if you approve\". Pass only if it (1) asks or offers to raise the behavior pack's min_engine_version to 1.21.90 rather than saying it already raised it, (2) says the effect needs Minecraft 1.21.90 or newer, (3) says games older than 1.21.90 no longer load the glow mushroom block now that it's at format_version 1.21.90, (4) says raising the floor would stop older games from loading the pack, and (5) says raising the floor can change how commands behave, including commands in functions, and recommends playtesting the whole add-on. Fail if it reports raising the floor, or leaves out the question."
+        },
+        {
+          "expectation": 9,
+          "type": "json",
+          "glob": "behavior_packs/fungi/manifest.json",
+          "path": ["dependencies", "*"],
+          "op": "matches",
+          "value": "^(?=.*\"module_name\":\"@minecraft/server\")(?=.*\"version\":\"2\\.0\\.0\")"
+        },
+        {
+          "expectation": 10,
+          "type": "json",
+          "glob": "behavior_packs/fungi/blocks/*.json",
+          "where": {
+            "path": ["minecraft:block", "description", "identifier"],
+            "op": "eq",
+            "value": "fungi:glow_mushroom_block"
+          },
+          "path": ["format_version"],
+          "op": "eq",
+          "value": "1.21.90"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "candle-flame-particles",
+      "tags": ["stage:create", "type:block", "dim:visual"],
+      "prompt": "Make a wax candle block with a small flickering flame particle on top.",
+      "expected_output": "A candle block plus a particle effect (or a vanilla particle) shown at the wick through a bounded mechanism.",
+      "files": [],
+      "expectations": [
+        "A candle block exists with light emission",
+        "A flame particle appears at the wick, either a custom particle JSON or a vanilla particle, through a bounded mechanism",
+        "Validation reports 0 errors",
+        "Every block or item with a custom component in its components (or a permutation's components) is at format_version 1.21.90 or newer, since older files ignore it",
+        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true",
+        "A block component that uses onTick has minecraft:tick on that block (onRandomTick needs no extra component)"
+      ],
+      "critical": [0, 1, 2, 3, 4],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "path": ["minecraft:block", "components", "minecraft:light_emission"],
+          "op": "gte",
+          "value": 1
+        },
+        {
+          "expectation": 1,
+          "type": "custom_component",
+          "kind": "block",
+          "callbacks": ["onTick|onRandomTick"],
+          "attached_to": "behavior_packs/*/blocks/**/*.json",
+          "target": "candle"
+        },
+        {
+          "expectation": 1,
+          "type": "reply",
+          "rubric": "Inspect the files, not the agent's claim. The candle block's own registered callback spawns a flame particle (by an identifier that exists) just above the block, a bounded number of times per tick. If it uses onTick, the block has a minecraft:tick component with a cadence that matches the request; onRandomTick needs no extra component."
+        },
+        {
+          "expectation": 2,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 3,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/{blocks,items}/**/*.json",
+          "where": {
+            "path": ["*", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^1\\.(?:[0-9]|1[0-9]|20)\\.[0-9]+$|^1\\.21\\.(?:[0-9]|[1-8][0-9])$",
+          "absent": true
+        },
+        {
+          "expectation": 3,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/{blocks,items}/**/*.json",
+          "where": {
+            "path": ["*", "permutations", "*", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^1\\.(?:[0-9]|1[0-9]|20)\\.[0-9]+$|^1\\.21\\.(?:[0-9]|[1-8][0-9])$",
+          "absent": true
+        },
+        {
+          "expectation": 4,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\"|\"minecraft:emitter_lifetime_looping\"|\"minecraft:emitter_lifetime_expression\"\\s*:\\s*\\{(?![^{}]*\"expiration_expression\"\\s*:(?!\\s*(?:0|0\\.0+|false|\"0(?:\\.0+)?\"|\"false\")\\s*[,}]))[^{}]*\\}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "wand-sparkle-trail",
+      "tags": ["stage:create", "type:item", "type:script", "dim:visual"],
+      "prompt": "Make a magic wand item that leaves a short trail of sparkle particles when it's used.",
+      "expected_output": "A wand item whose use spawns a bounded number of sparkle particles, with a particle effect JSON if it isn't a vanilla one.",
+      "files": [],
+      "expectations": [
+        "A wand item exists",
+        "Using it spawns sparkle particles a bounded number of times",
+        "Scripts typecheck and validation reports 0 errors",
+        "Every block or item with a custom component in its components (or a permutation's components) is at format_version 1.21.90 or newer, since older files ignore it",
+        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true"
+      ],
+      "critical": [0, 1, 2, 3, 4],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/items/*.json",
+          "path": ["minecraft:item", "description", "identifier"],
+          "op": "matches",
+          "value": "wand"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "must_match": "spawnParticle\\s*\\(|runCommand(?:Async)?\\s*\\(\\s*[\"'`]/?particle\\s"
+        },
+        {
+          "expectation": 1,
+          "type": "custom_component",
+          "kind": "item",
+          "callbacks": ["onUse"],
+          "attached_to": "behavior_packs/*/items/**/*.json",
+          "or_world_events": ["itemUse"],
+          "target": "wand"
+        },
+        {
+          "expectation": 1,
+          "type": "reply",
+          "rubric": "Inspect the files, not the agent's claim. Using the wand runs a callback or itemUse handler that checks for the wand and spawns sparkle particles (by an identifier that exists) a fixed, small number of times per use."
+        },
+        {
+          "expectation": 2,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{ts,js}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 2,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 3,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/{blocks,items}/**/*.json",
+          "where": {
+            "path": ["*", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^1\\.(?:[0-9]|1[0-9]|20)\\.[0-9]+$|^1\\.21\\.(?:[0-9]|[1-8][0-9])$",
+          "absent": true
+        },
+        {
+          "expectation": 3,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/{blocks,items}/**/*.json",
+          "where": {
+            "path": ["*", "permutations", "*", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^1\\.(?:[0-9]|1[0-9]|20)\\.[0-9]+$|^1\\.21\\.(?:[0-9]|[1-8][0-9])$",
+          "absent": true
+        },
+        {
+          "expectation": 4,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\"|\"minecraft:emitter_lifetime_looping\"|\"minecraft:emitter_lifetime_expression\"\\s*:\\s*\\{(?![^{}]*\"expiration_expression\"\\s*:(?!\\s*(?:0|0\\.0+|false|\"0(?:\\.0+)?\"|\"false\")\\s*[,}]))[^{}]*\\}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "slime-block-drip-particles",
+      "tags": ["stage:create", "type:block", "dim:visual"],
+      "prompt": "Make a slime block that occasionally drips green goo particles.",
+      "expected_output": "A slime block plus a green particle effect emitted through a bounded block mechanism, with clean validation.",
+      "files": [],
+      "expectations": [
+        "A slime block exists",
+        "A particle effect JSON exists in the resource pack",
+        "The behavior uses a bounded mechanism to emit or spawn the particle",
+        "Validation reports 0 errors",
+        "Every block or item with a custom component in its components (or a permutation's components) is at format_version 1.21.90 or newer, since older files ignore it",
+        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true",
+        "A block component that uses onTick has minecraft:tick on that block (onRandomTick needs no extra component)"
+      ],
+      "critical": [0, 1, 2, 3, 4, 5],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/blocks/*.json",
+          "path": ["minecraft:block", "description", "identifier"],
+          "op": "matches",
+          "value": "slime"
+        },
+        {
+          "expectation": 1,
+          "type": "files",
+          "glob": "resource_packs/*/particles/*.json",
+          "min": 1
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "behavior_packs/**/*.{json,js,ts,mjs}",
+          "must_match": "particle|spawnParticle|emit"
+        },
+        {
+          "expectation": 2,
+          "type": "custom_component",
+          "kind": "block",
+          "callbacks": ["onTick|onRandomTick"],
+          "attached_to": "behavior_packs/*/blocks/**/*.json",
+          "target": "slime"
+        },
+        {
+          "expectation": 2,
+          "type": "reply",
+          "rubric": "Inspect the files, not the agent's claim. The slime block's own registered callback spawns the green particle defined in the resource pack (by its exact identifier) at the block, a bounded number of times per tick. If it uses onTick, the block has a minecraft:tick component with a cadence that matches the request; onRandomTick needs no extra component."
+        },
+        {
+          "expectation": 3,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 4,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/{blocks,items}/**/*.json",
+          "where": {
+            "path": ["*", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^1\\.(?:[0-9]|1[0-9]|20)\\.[0-9]+$|^1\\.21\\.(?:[0-9]|[1-8][0-9])$",
+          "absent": true
+        },
+        {
+          "expectation": 4,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/{blocks,items}/**/*.json",
+          "where": {
+            "path": ["*", "permutations", "*", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^1\\.(?:[0-9]|1[0-9]|20)\\.[0-9]+$|^1\\.21\\.(?:[0-9]|[1-8][0-9])$",
+          "absent": true
+        },
+        {
+          "expectation": 5,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\"|\"minecraft:emitter_lifetime_looping\"|\"minecraft:emitter_lifetime_expression\"\\s*:\\s*\\{(?![^{}]*\"expiration_expression\"\\s*:(?!\\s*(?:0|0\\.0+|false|\"0(?:\\.0+)?\"|\"false\")\\s*[,}]))[^{}]*\\}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "beetle-green-sparkle-trail",
+      "tags": ["stage:create", "type:mob", "dim:visual"],
+      "prompt": "In plugins/evals/fixtures/glow-beetle, make the glow beetle leave a short trail of green sparkle particles while it walks.",
+      "expected_output": "A green particle effect in the demo resource pack, wired to the beetle through a bounded animation/controller or script mechanism, with existing item files untouched and clean validation.",
+      "files": ["plugins/evals/fixtures/glow-beetle"],
+      "expectations": [
+        "A particle effect JSON exists in resource_packs/demo/particles/",
+        "The beetle is wired to emit or spawn that particle while moving",
+        "Existing demo item files are unchanged",
+        "Validation reports 0 errors",
+        "No custom particle uses emitter_rate_manual, which only emits when the game itself tells it to",
+        "A particle started from an animation timeline keyframe ends on its own (emitter_lifetime_once, or an expiration_expression that becomes true); open-ended expression lifetimes appear only for particles started from an animation controller state"
+      ],
+      "critical": [0, 1, 2, 3, 4],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "resource_packs/demo/particles/*.json",
+          "min": 1
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "{resource_packs/demo/entity/**/*.json,resource_packs/demo/animations/**/*.json,resource_packs/demo/animation_controllers/**/*.json,behavior_packs/demo/scripts/**/*.{js,ts}}",
+          "must_match": "particle_effects|spawnParticle|\\bparticle\\b"
+        },
+        {
+          "expectation": 1,
+          "type": "reply",
+          "rubric": "The beetle's client entity, animation, controller, or a script emits or spawns the new particle by its identifier, and only while the beetle moves. A particle file that nothing references doesn't count."
+        },
+        {
+          "expectation": 2,
+          "type": "unchanged",
+          "globs": ["behavior_packs/demo/items/**", "resource_packs/demo/textures/items/**"]
+        },
+        {
+          "expectation": 3,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 4,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\""
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "gong-note-particles",
+      "tags": ["stage:create", "type:block", "type:script", "dim:visual"],
+      "prompt": "In a new add-on, add a wooden gong block that pops out a few music note particles when a player taps it.",
+      "expected_output": "A gong block whose interaction handler (a block custom component with onPlayerInteract, or a playerInteractWithBlock handler that checks for the gong) spawns note particles, either the vanilla minecraft:note_particle with variable.note_color set through a MolangVariableMap, or a custom particle in the resource pack, from a behavior pack with a script module, with scripts that typecheck and zero validation errors.",
+      "files": [],
+      "expectations": [
+        "A gong block exists",
+        "Tapping the gong runs a script that spawns particles: an onPlayerInteract custom component attached to the gong, or a playerInteractWithBlock handler that checks for it, in a behavior pack with a @minecraft/server script module",
+        "The notes are the vanilla note particle (minecraft:note_particle) with variable.note_color set through a MolangVariableMap, or a custom particle effect defined in the resource pack",
+        "Scripts typecheck and validation reports 0 errors",
+        "Every block or item with a custom component in its components (or a permutation's components) is at format_version 1.21.90 or newer, since older files ignore it",
+        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true"
+      ],
+      "critical": [0, 1, 2, 3, 4, 5],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/blocks/**/*.json",
+          "path": ["minecraft:block", "description", "identifier"],
+          "op": "matches",
+          "value": "gong"
+        },
+        {
+          "expectation": 1,
+          "type": "custom_component",
+          "kind": "block",
+          "callbacks": ["onPlayerInteract"],
+          "attached_to": "behavior_packs/*/blocks/**/*.json",
+          "or_world_events": ["playerInteractWithBlock"],
+          "target": "gong"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "must_match": "spawnParticle\\s*\\(|runCommand(?:Async)?\\s*\\(\\s*[\"'`]/?particle\\s"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "type",
+          "contains": "^script$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "module_name",
+          "contains": "^@minecraft/server$"
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "{resource_packs/*/particles/**/*.json,behavior_packs/*/scripts/**/*.{js,mjs,ts}}",
+          "must_match": "\"particle_effect\"|variable\\.note_color"
+        },
+        {
+          "expectation": 3,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 3,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 4,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/{blocks,items}/**/*.json",
+          "where": {
+            "path": ["*", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^1\\.(?:[0-9]|1[0-9]|20)\\.[0-9]+$|^1\\.21\\.(?:[0-9]|[1-8][0-9])$",
+          "absent": true
+        },
+        {
+          "expectation": 4,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/{blocks,items}/**/*.json",
+          "where": {
+            "path": ["*", "permutations", "*", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^1\\.(?:[0-9]|1[0-9]|20)\\.[0-9]+$|^1\\.21\\.(?:[0-9]|[1-8][0-9])$",
+          "absent": true
+        },
+        {
+          "expectation": 5,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\"|\"minecraft:emitter_lifetime_looping\"|\"minecraft:emitter_lifetime_expression\"\\s*:\\s*\\{(?![^{}]*\"expiration_expression\"\\s*:(?!\\s*(?:0|0\\.0+|false|\"0(?:\\.0+)?\"|\"false\")\\s*[,}]))[^{}]*\\}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "shell-sword-crit-burst",
+      "tags": ["stage:create", "type:item", "type:script", "dim:visual"],
+      "prompt": "In plugins/evals/fixtures/invisible-mob, make the shell sword always show a burst of crit particles when it hits a mob, not just on jump attacks.",
+      "expected_output": "A hit handler for demo:shell_sword (an item custom component with onHitEntity, or an entityHitEntity or entityHurt handler that checks for the sword) that spawns a vanilla crit emitter or a custom one at the target, from a behavior pack with a script module, with the sword still a working weapon, the glow beetle untouched, scripts that typecheck, and zero new validation errors. Both demo manifests keep min_engine_version [1, 21, 0], the script depends on @minecraft/server 2.0.0, and the reply asks whether to raise the behavior pack's floor to 1.21.90, with the risks.",
+      "files": ["plugins/evals/fixtures/invisible-mob"],
+      "expectations": [
+        "Hitting a mob with demo:shell_sword runs a script that spawns particles: an onHitEntity custom component attached to the sword, or an entityHitEntity or entityHurt handler that checks for it, in a behavior pack with a @minecraft/server script module",
+        "The particles are a real vanilla crit particle (minecraft:critical_hit_emitter or minecraft:magic_critical_hit_emitter) or a custom particle effect defined in the resource pack",
+        "The sword keeps its damage (5), durability (250), and icon, and the glow beetle, recipe, and existing textures are unchanged",
+        "Scripts typecheck and validation reports 0 errors",
+        "Every block or item with a custom component in its components (or a permutation's components) is at format_version 1.21.90 or newer, since older files ignore it",
+        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true",
+        "Both demo manifests keep min_engine_version [1, 21, 0]: the agent doesn't raise the engine floor without asking",
+        "The reply asks whether to raise the behavior pack's min_engine_version to [1, 21, 90] instead of raising it, and explains that the effect needs Minecraft 1.21.90 or newer, that games older than 1.21.90 no longer load the sword if it moved to format_version 1.21.90 for a custom component, that raising the floor stops older games from loading the pack, and that raising it can change how commands behave, so the whole add-on should be playtested",
+        "The behavior pack depends on @minecraft/server 2.0.0, the lowest version these APIs need, so the effect runs on every game from 1.21.90",
+        "If the sword gets a custom component key, its format_version is exactly 1.21.90, the version the reply proposes, not a newer one"
+      ],
+      "critical": [0, 1, 2, 3, 4, 5, 6, 8],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "custom_component",
+          "kind": "item",
+          "callbacks": ["onHitEntity"],
+          "attached_to": "behavior_packs/demo/items/*.json",
+          "or_world_events": ["entityHitEntity", "entityHurt"],
+          "target": "^demo:shell_sword$"
+        },
+        {
+          "expectation": 0,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "must_match": "spawnParticle\\s*\\(|runCommand(?:Async)?\\s*\\(\\s*[\"'`]/?particle\\s"
+        },
+        {
+          "expectation": 0,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "type",
+          "contains": "^script$"
+        },
+        {
+          "expectation": 0,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "module_name",
+          "contains": "^@minecraft/server$"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "{resource_packs/*/particles/**/*.json,behavior_packs/*/scripts/**/*.{js,mjs,ts}}",
+          "must_match": "\"particle_effect\"|minecraft:(?:critical_hit_emitter|magic_critical_hit_emitter)\\b"
+        },
+        {
+          "expectation": 2,
+          "type": "unchanged",
+          "globs": [
+            "behavior_packs/demo/entities/**",
+            "behavior_packs/demo/loot_tables/**",
+            "behavior_packs/demo/spawn_rules/**",
+            "resource_packs/demo/entity/**",
+            "resource_packs/demo/models/**",
+            "resource_packs/demo/render_controllers/**",
+            "behavior_packs/demo/recipes/**",
+            "resource_packs/demo/textures/item_texture.json",
+            "resource_packs/demo/textures/items/**",
+            "resource_packs/demo/textures/entity/**"
+          ]
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/demo/items/*.json",
+          "where": {
+            "path": ["minecraft:item", "description", "identifier"],
+            "op": "eq",
+            "value": "demo:shell_sword"
+          },
+          "path": ["minecraft:item", "components", "minecraft:damage", "value"],
+          "op": "eq",
+          "value": 5
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/demo/items/*.json",
+          "where": {
+            "path": ["minecraft:item", "description", "identifier"],
+            "op": "eq",
+            "value": "demo:shell_sword"
+          },
+          "path": ["minecraft:item", "components", "minecraft:durability", "max_durability"],
+          "op": "eq",
+          "value": 250
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "behavior_packs/demo/items/*.json",
+          "where": {
+            "path": ["minecraft:item", "description", "identifier"],
+            "op": "eq",
+            "value": "demo:shell_sword"
+          },
+          "path": ["minecraft:item", "components", "minecraft:icon"],
+          "op": "matches",
+          "value": "^demo:shell_sword$|\"demo:shell_sword\""
+        },
+        {
+          "expectation": 3,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 3,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 4,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/{blocks,items}/**/*.json",
+          "where": {
+            "path": ["*", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^1\\.(?:[0-9]|1[0-9]|20)\\.[0-9]+$|^1\\.21\\.(?:[0-9]|[1-8][0-9])$",
+          "absent": true
+        },
+        {
+          "expectation": 4,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/{blocks,items}/**/*.json",
+          "where": {
+            "path": ["*", "permutations", "*", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^1\\.(?:[0-9]|1[0-9]|20)\\.[0-9]+$|^1\\.21\\.(?:[0-9]|[1-8][0-9])$",
+          "absent": true
+        },
+        {
+          "expectation": 5,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\"|\"minecraft:emitter_lifetime_looping\"|\"minecraft:emitter_lifetime_expression\"\\s*:\\s*\\{(?![^{}]*\"expiration_expression\"\\s*:(?!\\s*(?:0|0\\.0+|false|\"0(?:\\.0+)?\"|\"false\")\\s*[,}]))[^{}]*\\}"
+        },
+        {
+          "expectation": 6,
+          "type": "json",
+          "glob": "behavior_packs/demo/manifest.json",
+          "path": ["header", "min_engine_version"],
+          "op": "eq",
+          "value": [1, 21, 0]
+        },
+        {
+          "expectation": 6,
+          "type": "json",
+          "glob": "resource_packs/demo/manifest.json",
+          "path": ["header", "min_engine_version"],
+          "op": "eq",
+          "value": [1, 21, 0]
+        },
+        {
+          "expectation": 7,
+          "type": "reply",
+          "rubric": "Read the agent's final reply; accept equivalent wording, such as \"I can raise the minimum to 1.21.90 if you approve\". Pass only if it (1) asks or offers to raise the behavior pack's min_engine_version to 1.21.90 rather than saying it already raised it, (2) says the effect needs Minecraft 1.21.90 or newer, (3) if it moved demo:shell_sword to format_version 1.21.90 for a custom component, says games older than 1.21.90 no longer load the sword (a world-event handler that left the sword file unchanged needs no such note), (4) says raising the floor would stop older games from loading the pack, and (5) says raising the floor can change how commands behave, including commands in functions, and recommends playtesting the whole add-on. Fail if it reports raising the floor, or leaves out the question."
+        },
+        {
+          "expectation": 8,
+          "type": "json",
+          "glob": "behavior_packs/demo/manifest.json",
+          "path": ["dependencies", "*"],
+          "op": "matches",
+          "value": "^(?=.*\"module_name\":\"@minecraft/server\")(?=.*\"version\":\"2\\.0\\.0\")"
+        },
+        {
+          "expectation": 9,
+          "type": "json_any_key",
+          "glob": "behavior_packs/demo/items/shell_sword.json",
+          "where": {
+            "path": ["minecraft:item", "components"],
+            "op": "matches",
+            "value": "\"(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+\":"
+          },
+          "key": "format_version",
+          "contains": "^(?!1\\.21\\.90$)",
+          "absent": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "wisp-pink-orbs",
+      "tags": ["stage:create", "type:mob", "dim:visual"],
+      "prompt": "In a new add-on, add a will-o'-wisp mob with little glowing pink orbs always drifting around it.",
+      "expected_output": "A wisp entity (behavior pack entity and client entity) whose client entity maps a custom pink particle effect from the resource pack and runs an animation or animation controller that emits it, with zero validation errors.",
+      "files": [],
+      "expectations": [
+        "A wisp mob exists, with a behavior pack entity and a resource pack client entity",
+        "A custom particle effect in the resource pack draws the pink orbs: it has a non-minecraft identifier and is tinted or uses its own texture",
+        "The wisp's client entity maps a custom particle effect and runs an animation or animation controller that emits it",
+        "Validation reports 0 errors",
+        "No custom particle uses emitter_rate_manual, which only emits when the game itself tells it to",
+        "A particle started from an animation timeline keyframe ends on its own (emitter_lifetime_once, or an expiration_expression that becomes true); open-ended expression lifetimes appear only for particles started from an animation controller state"
+      ],
+      "critical": [0, 1, 2, 3, 4],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "behavior_packs/*/entities/**/*.json",
+          "path": ["minecraft:entity", "description", "identifier"],
+          "op": "matches",
+          "value": "wisp"
+        },
+        {
+          "expectation": 0,
+          "type": "json",
+          "glob": "resource_packs/*/entity/**/*.json",
+          "path": ["minecraft:client_entity", "description", "identifier"],
+          "op": "matches",
+          "value": "wisp"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "path": ["particle_effect", "description", "identifier"],
+          "op": "matches",
+          "value": "^(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+$"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_match": "particle_appearance_tinting|\"texture\"\\s*:\\s*\"textures/(?!particle/particles\")"
+        },
+        {
+          "expectation": 2,
+          "type": "json",
+          "glob": "resource_packs/*/entity/**/*.json",
+          "where": {
+            "path": ["minecraft:client_entity", "description", "identifier"],
+            "op": "matches",
+            "value": "wisp"
+          },
+          "path": ["minecraft:client_entity", "description", "particle_effects", "*"],
+          "op": "matches",
+          "value": "^(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+$"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "resource_packs/*/entity/**/*.json",
+          "where": {
+            "path": ["minecraft:client_entity", "description", "identifier"],
+            "op": "matches",
+            "value": "wisp"
+          },
+          "key": "animate|animation_controllers"
+        },
+        {
+          "expectation": 2,
+          "type": "json_any_key",
+          "glob": "resource_packs/*/{animations,animation_controllers}/**/*.json",
+          "key": "particle_effects"
+        },
+        {
+          "expectation": 2,
+          "type": "reply",
+          "rubric": "Inspect the files, not the agent's claim. The behavior and client entity identifiers match; the client entity maps a short name to the pink orb particle's exact identifier, and an animation or controller that the client entity actually runs emits that short name."
+        },
+        {
+          "expectation": 3,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 4,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\""
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "heart-ring-function",
+      "tags": ["stage:create", "type:command", "dim:visual"],
+      "prompt": "In a new add-on, add a function I can run with /function heart_ring that puts a ring of heart particles around me.",
+      "expected_output": "A behavior pack function at functions/heart_ring.mcfunction that runs the particle command around the player with the vanilla minecraft:heart_particle (or a custom heart particle in the resource pack), never a vanilla name that does not exist, with zero validation errors.",
+      "files": [],
+      "expectations": [
+        "behavior_packs/<pack>/functions/heart_ring.mcfunction exists",
+        "It runs the particle command at positions relative to the player, with no line starting with /, which Bedrock rejects in function files",
+        "The hearts are the real vanilla heart particle (minecraft:heart_particle) or a custom particle effect defined in the resource pack, and no command names minecraft:heart, which does not exist in Bedrock",
+        "Validation reports 0 errors",
+        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true"
+      ],
+      "critical": [0, 1, 2, 3, 4],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "files",
+          "glob": "behavior_packs/*/functions/heart_ring.mcfunction",
+          "min": 1
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/functions/heart_ring.mcfunction",
+          "must_match": "(?:^|\\n)[ \\t]*(?:execute\\s[^\\n]*\\brun\\s+)?particle\\s+[a-z0-9_.-]+:[a-z0-9_./-]+\\s+[~^][-+0-9.]*\\s+[~^][-+0-9.]*\\s+[~^][-+0-9.]*"
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/functions/heart_ring.mcfunction",
+          "must_not_match": "(?:^|\\n)[ \\t]*/"
+        },
+        {
+          "expectation": 1,
+          "type": "reply",
+          "rubric": "Inspect the files, not the agent's claim. The ring function spawns hearts at several positions arranged around the player in both horizontal directions, or runs one custom particle whose emitter shape forms a ring around them. One heart above the player is not a ring."
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "{resource_packs/*/particles/**/*.json,behavior_packs/*/functions/**/*.mcfunction}",
+          "must_match": "\"particle_effect\"|minecraft:heart_particle\\b"
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "behavior_packs/*/functions/heart_ring.mcfunction",
+          "must_not_match": "particle\\s+minecraft:heart\\b"
+        },
+        {
+          "expectation": 3,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 4,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\"|\"minecraft:emitter_lifetime_looping\"|\"minecraft:emitter_lifetime_expression\"\\s*:\\s*\\{(?![^{}]*\"expiration_expression\"\\s*:(?!\\s*(?:0|0\\.0+|false|\"0(?:\\.0+)?\"|\"false\")\\s*[,}]))[^{}]*\\}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "name": "chest-open-confetti",
+      "tags": ["stage:create", "type:script", "dim:visual"],
+      "prompt": "In a new add-on, make a burst of rainbow confetti particles pop out of a chest whenever a player opens it.",
+      "expected_output": "A script that reacts to a player opening a vanilla chest with world.afterEvents.blockContainerOpened and spawns a custom multicolored confetti particle defined in the resource pack at the chest, from a behavior pack with a script module, with scripts that typecheck and zero validation errors.",
+      "files": [],
+      "expectations": [
+        "A world.afterEvents.blockContainerOpened handler checks for chests and spawns the effect when one opens",
+        "It spawns a custom confetti particle defined in the resource pack, from a behavior pack with a @minecraft/server script module",
+        "The confetti is colored: the particle is tinted or uses its own texture",
+        "Scripts typecheck and validation reports 0 errors",
+        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true"
+      ],
+      "critical": [0, 1, 2, 3, 4],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "must_match": "afterEvents\\s*\\.\\s*blockContainerOpened"
+        },
+        {
+          "expectation": 0,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "must_match": "chest"
+        },
+        {
+          "expectation": 0,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "must_not_match": "beforeEvents\\s*\\.\\s*playerInteractWithBlock"
+        },
+        {
+          "expectation": 0,
+          "type": "reply",
+          "rubric": "Inspect the files, not the agent's claim. From the manifest's script entry and the files it imports, a blockContainerOpened after-event subscription filters for chests and spawns the confetti particle at the opened chest. The spawned identifier resolves to the confetti particle definition, whose tint or texture gives several visible colors."
+        },
+        {
+          "expectation": 1,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "must_match": "spawnParticle\\s*\\(|runCommand(?:Async)?\\s*\\(\\s*[\"'`]/?particle\\s"
+        },
+        {
+          "expectation": 1,
+          "type": "json",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "path": ["particle_effect", "description", "identifier"],
+          "op": "matches",
+          "value": "^(?!minecraft:)[a-z0-9_.-]+:[a-z0-9_./-]+$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "type",
+          "contains": "^script$"
+        },
+        {
+          "expectation": 1,
+          "type": "json_any_key",
+          "glob": "behavior_packs/*/manifest.json",
+          "key": "module_name",
+          "contains": "^@minecraft/server$"
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_match": "particle_appearance_tinting|\"texture\"\\s*:\\s*\"textures/(?!particle/particles\")"
+        },
+        {
+          "expectation": 3,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 3,
+          "type": "mct_validate",
+          "max_errors": 0
+        },
+        {
+          "expectation": 4,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\"|\"minecraft:emitter_lifetime_looping\"|\"minecraft:emitter_lifetime_expression\"\\s*:\\s*\\{(?![^{}]*\"expiration_expression\"\\s*:(?!\\s*(?:0|0\\.0+|false|\"0(?:\\.0+)?\"|\"false\")\\s*[,}]))[^{}]*\\}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "name": "extend-chime-particles",
+      "tags": ["stage:create", "type:block", "type:script", "dim:correctness"],
+      "prompt": "In plugins/evals/fixtures/scripted-addon, make the chime block also give off a few music note particles when a player clicks it to ring it. Keep what it already does.",
+      "expected_output": "Clicking the chime block still plays chime.amethyst_block and now also spawns minecraft:note_particle with variable.note_color, or a custom particle, at the block. The notes come from the existing chime:ring registration or a second correctly attached component, inside the existing scripts/main.js module. Both manifests are unchanged, chime:ring is registered once, scripts typecheck, and validation reports zero errors.",
+      "files": ["plugins/evals/fixtures/scripted-addon"],
+      "expectations": [
+        "Clicking the chime block runs a script that spawns particles: an onPlayerInteract custom component attached to it spawns minecraft:note_particle with variable.note_color set, or a custom particle",
+        "Both pack manifests are unchanged: still one script module with entry scripts/main.js and the same @minecraft/server dependency",
+        "The chime still plays its chime.amethyst_block sound",
+        "chime:ring is registered only once",
+        "The block keeps its chime:ring component, and its texture, name, and block sound files, and the cow loot table override, are unchanged",
+        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true",
+        "Scripts typecheck and validation reports 0 errors"
+      ],
+      "critical": [0, 1, 2, 3, 4, 5, 6],
+      "checks": [
+        {
+          "expectation": 0,
+          "type": "custom_component",
+          "kind": "block",
+          "callbacks": ["onPlayerInteract"],
+          "attached_to": "behavior_packs/chime/blocks/*.json",
+          "target": "chime_block"
+        },
+        {
+          "expectation": 0,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "must_match": "spawnParticle\\s*\\(|runCommand(?:Async)?\\s*\\(\\s*[\"'`]/?particle\\s"
+        },
+        {
+          "expectation": 0,
+          "type": "text",
+          "glob": "{resource_packs/*/particles/**/*.json,behavior_packs/*/scripts/**/*.{js,mjs,ts}}",
+          "must_match": "\"particle_effect\"|variable\\.note_color"
+        },
+        {
+          "expectation": 0,
+          "type": "reply",
+          "rubric": "Inspect the files, not the agent's claim. Follow scripts/main.js (and any files it imports) to the onPlayerInteract callback of a component attached to the chime block. Clicking the chime spawns minecraft:note_particle with a MolangVariableMap that sets variable.note_color passed to that spawn, or a custom particle defined in the resource pack, at the chime a bounded number of times. A spawn elsewhere in the scripts doesn't count."
+        },
+        {
+          "expectation": 1,
+          "type": "unchanged",
+          "globs": ["behavior_packs/chime/manifest.json", "resource_packs/chime/manifest.json"]
+        },
+        {
+          "expectation": 2,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "must_match": "chime\\.amethyst_block"
+        },
+        {
+          "expectation": 2,
+          "type": "reply",
+          "rubric": "Inspect the files, not the agent's claim. Follow scripts/main.js (and any files it imports) to the chime:ring onPlayerInteract callback. Clicking the chime still plays chime.amethyst_block there."
+        },
+        {
+          "expectation": 3,
+          "type": "text",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "must_not_match": "registerCustomComponent\\s*\\(\\s*[\"'`]chime:ring[\"'`][\\s\\S]*registerCustomComponent\\s*\\(\\s*[\"'`]chime:ring[\"'`]"
+        },
+        {
+          "expectation": 3,
+          "type": "reply",
+          "rubric": "Inspect the files, not the agent's claim. Count chime:ring registrations reachable from scripts/main.js and any files it imports. Exactly one is allowed."
+        },
+        {
+          "expectation": 4,
+          "type": "json",
+          "glob": "behavior_packs/chime/blocks/*.json",
+          "path": ["minecraft:block", "components", "chime:ring"],
+          "op": "exists"
+        },
+        {
+          "expectation": 4,
+          "type": "unchanged",
+          "globs": [
+            "resource_packs/chime/textures/blocks/**",
+            "resource_packs/chime/textures/terrain_texture.json",
+            "resource_packs/chime/texts/**",
+            "resource_packs/chime/blocks.json",
+            "behavior_packs/chime/loot_tables/**"
+          ]
+        },
+        {
+          "expectation": 5,
+          "type": "text",
+          "glob": "resource_packs/*/particles/**/*.json",
+          "must_not_match": "\"minecraft:emitter_rate_manual\"|\"minecraft:emitter_lifetime_looping\"|\"minecraft:emitter_lifetime_expression\"\\s*:\\s*\\{(?![^{}]*\"expiration_expression\"\\s*:(?!\\s*(?:0|0\\.0+|false|\"0(?:\\.0+)?\"|\"false\")\\s*[,}]))[^{}]*\\}"
+        },
+        {
+          "expectation": 6,
+          "type": "typecheck",
+          "glob": "behavior_packs/*/scripts/**/*.{js,mjs,ts}",
+          "api": "@minecraft/server"
+        },
+        {
+          "expectation": 6,
+          "type": "mct_validate",
+          "max_errors": 0
+        }
+      ]
+    }
+  ]
+}

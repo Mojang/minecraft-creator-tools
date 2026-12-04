@@ -1,0 +1,7 @@
+interface:
+  display_name: "Particles"
+  short_description: "Add particle effects to Minecraft Bedrock add-ons"
+  icon_small: "./assets/icon-small.png"
+  icon_large: "./assets/icon.png"
+  brand_color: "#52A535"
+  default_prompt: "Use $particles to show a portal swirl when a player uses my custom gateway."

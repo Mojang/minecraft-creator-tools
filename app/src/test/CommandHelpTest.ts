@@ -106,6 +106,21 @@ function visibleCommandNames(): string[] {
     .map((command) => command.name());
 }
 
+/** Each command under `parent`, including the commands in each group, with the words that run it. */
+function commandsWithPaths(parent: Command, includeHidden: boolean, path: string[] = []): [Command, string[]][] {
+  const commands: readonly Command[] = includeHidden ? parent.commands : parent.createHelp().visibleCommands(parent);
+  return commands.flatMap((command): [Command, string[]][] => {
+    const commandPath = [...path, command.name()];
+    return [[command, commandPath], ...commandsWithPaths(command, includeHidden, commandPath)];
+  });
+}
+
+/** The words that run each command help lists, such as ["validate"] and ["render", "model"]. */
+function visibleCommandPaths(): string[][] {
+  const { program } = buildProgram(100, false, { stdout: "", stderr: "" });
+  return commandsWithPaths(program, false).map(([, path]) => path);
+}
+
 describe("CLI help", () => {
   describe("equivalent invocations render identical help", () => {
     const cases: { name: string; invocations: string[][] }[] = [
@@ -174,10 +189,7 @@ describe("CLI help", () => {
       const lines = help.split("\n");
 
       expect(help).to.not.include("ADDITIONAL COMMANDS");
-      const compatibilityNames = getAllCommands()
-        .filter((command) => command.metadata.route)
-        .map((command) => command.metadata.name);
-      for (const name of visibleCommandNames().filter((name) => !compatibilityNames.includes(name))) {
+      for (const name of visibleCommandNames()) {
         expect(
           lines.some((line) => line.startsWith(`  ${name}:`)),
           `root help should list ${name}`
@@ -285,13 +297,11 @@ describe("CLI help", () => {
 
     it("lists the process-wide options on every command", () => {
       const { program, registry } = buildProgram(100, false, { stdout: "", stderr: "" });
-      for (const name of visibleCommandNames().filter((name) => {
-        const command = program.commands.find((candidate) => candidate.name() === name);
-        return command && registry.getForCommand(command);
-      })) {
-        const inherited = sectionBody(runCli([name, "--help"]).stdout, "INHERITED FLAGS");
+      const commands = commandsWithPaths(program, false).filter(([command]) => registry.getForCommand(command));
+      for (const [, path] of commands) {
+        const inherited = sectionBody(runCli([...path, "--help"]).stdout, "INHERITED FLAGS");
         for (const flag of ["--verbose", "-q, --quiet", "-d, --debug", "--isolated"]) {
-          expect(inherited, `${name} ${flag}`).to.include(flag);
+          expect(inherited, `${path.join(" ")} ${flag}`).to.include(flag);
         }
       }
     });
@@ -333,8 +343,8 @@ describe("CLI help", () => {
     });
 
     it("never advertises options that nothing reads", () => {
-      for (const name of visibleCommandNames()) {
-        const inherited = sectionBody(runCli([name, "--help"]).stdout, "INHERITED FLAGS");
+      for (const path of visibleCommandPaths()) {
+        const inherited = sectionBody(runCli([...path, "--help"]).stdout, "INHERITED FLAGS");
         for (const flag of [
           "--mctemplate",
           "--mcpack",
@@ -343,7 +353,7 @@ describe("CLI help", () => {
           "--preview-server",
           "--unsafe-skip-signature-validation",
         ]) {
-          expect(inherited, `${name} ${flag}`).to.not.include(flag);
+          expect(inherited, `${path.join(" ")} ${flag}`).to.not.include(flag);
         }
       }
     });
@@ -358,8 +368,8 @@ describe("CLI help", () => {
       }
 
       let shadowedCount = 0;
-      for (const command of program.commands) {
-        const help = runCli([command.name(), "--help"]).stdout;
+      for (const [command, path] of commandsWithPaths(program, true)) {
+        const help = runCli([...path, "--help"]).stdout;
         const local = sectionBody(help, "FLAGS");
         const inherited = sectionBody(help, "INHERITED FLAGS");
 
@@ -371,9 +381,9 @@ describe("CLI help", () => {
 
           shadowedCount++;
           const localLabels = local.split("\n").map((line) => line.trim().split(/ {2,}/)[0]);
-          expect(localLabels, `${command.name()} ${option.flags}`).to.not.include(option.flags);
+          expect(localLabels, `${path.join(" ")} ${option.flags}`).to.not.include(option.flags);
           for (const token of tokens) {
-            expect(inherited, `${command.name()} ${token}`).to.include(rootTokens.get(token) as string);
+            expect(inherited, `${path.join(" ")} ${token}`).to.include(rootTokens.get(token) as string);
           }
         }
       }
@@ -385,13 +395,14 @@ describe("CLI help", () => {
       // A command that calls Commander's addHelpText("after", ...) would append text after this.
       const { program } = buildProgram(100, true, { stdout: "", stderr: "" });
 
-      for (const command of program.commands) {
-        const help = runCli([command.name(), "--help"]).stdout;
+      for (const [, path] of commandsWithPaths(program, true)) {
+        const name = path.join(" ");
+        const help = runCli([...path, "--help"]).stdout;
         const lastLine = help.trimEnd().split("\n").pop() ?? "";
 
-        expect(sectionTitles(help)[0], command.name()).to.equal("USAGE");
-        expect(help.split("\n")[0], command.name()).to.not.equal("USAGE");
-        expect(lastLine, command.name()).to.match(/^  Read the documentation at /);
+        expect(sectionTitles(help)[0], name).to.equal("USAGE");
+        expect(help.split("\n")[0], name).to.not.equal("USAGE");
+        expect(lastLine, name).to.match(/^  Read the documentation at /);
       }
     });
   });
@@ -407,6 +418,12 @@ describe("CLI help", () => {
       {
         args: ["help", "bogus"],
         header: 'error: unknown command "bogus" for "mct"',
+        usage: "Usage:  mct <command> [arguments] [flags]",
+      },
+      // Starts with a group's name, but the rest isn't close to any of its commands.
+      {
+        args: ["renderxyz"],
+        header: 'error: unknown command "renderxyz" for "mct"',
         usage: "Usage:  mct <command> [arguments] [flags]",
       },
       {
@@ -452,7 +469,7 @@ describe("CLI help", () => {
       { name: "unknown option (CSI)", args: ["--bo\u001b[31mgus"] },
       { name: "unknown option (OSC)", args: ["validate", "--x\u001b]8;;https://example.test\u0007y"] },
       { name: "invalid choice", args: ["validate", "ma\u001b[2Jin"] },
-      { name: "invalid choice (carriage return)", args: ["rendervanilla", "blo\rck", "stone"] },
+      { name: "invalid choice (carriage return)", args: ["render", "vanilla", "blo\rck", "stone"] },
     ];
 
     for (const testCase of injectionCases) {
@@ -476,10 +493,11 @@ describe("CLI help", () => {
     // A command-specific flag after a mistyped command must not mask the command suggestion.
     const typoWithFlagCases: { args: string[]; header: string; suggestion: string }[] = [
       { args: ["serv", "--port", "8080"], header: 'error: unknown command "serv" for "mct"', suggestion: "serve" },
+      // A group's name run together with one of its commands suggests the command in the group.
       {
         args: ["exportadon", "-i", "x", "--format", "mcaddon"],
         header: 'error: unknown command "exportadon" for "mct"',
-        suggestion: "exportaddon",
+        suggestion: "export addon",
       },
     ];
 
@@ -722,7 +740,7 @@ describe("CLI help", () => {
   describe("layout", () => {
     for (const width of [40, 60, 80, 120]) {
       it(`wraps prose within ${width} columns`, () => {
-        for (const args of [["--help"], ...visibleCommandNames().map((name) => [name, "--help"])]) {
+        for (const args of [["--help"], ...visibleCommandPaths().map((path) => [...path, "--help"])]) {
           const help = runCli(args, width).stdout;
 
           for (const line of help.split("\n")) {
@@ -861,9 +879,9 @@ describe("CLI help", () => {
         }
       }
 
-      for (const command of program.commands) {
+      for (const [command, path] of commandsWithPaths(program, true)) {
         const known = new Set([...rootFlags, ...tokens(command), "-h", "--help"]);
-        const metadata = registry.get(command.name())?.metadata;
+        const metadata = registry.getHelpMetadata(command);
         const texts = [
           command.description(),
           ...command.registeredArguments.map((argument) => argument.description),
@@ -874,7 +892,7 @@ describe("CLI help", () => {
 
         for (const text of texts) {
           for (const [, flag] of text.matchAll(flagPattern)) {
-            expect(known.has(flag), `${command.name()} mentions ${flag}: "${text}"`).to.equal(true);
+            expect(known.has(flag), `${path.join(" ")} mentions ${flag}: "${text}"`).to.equal(true);
           }
         }
       }

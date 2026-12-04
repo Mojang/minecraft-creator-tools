@@ -20,7 +20,10 @@
  * - Entity behaviors by ID (minecraft:pig → ProjectItem)
  * - Attachable resources by ID
  * - Item types by ID
- * - Block types by ID
+ * - Block types by ID (every block also exists as an item with the same ID, so loot tables
+ *   and recipes that name a block as an item resolve against this index; lookups keep only
+ *   blocks whose pack is always loaded with the referencing item's pack, see
+ *   BlockTypeDefinition.findAvailableBlock)
  * - Animations by animation ID (one file → multiple IDs)
  * - Animation controllers by controller ID
  * - Render controllers by controller ID

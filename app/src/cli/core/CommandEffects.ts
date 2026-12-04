@@ -43,8 +43,8 @@
  * COMMON PITFALLS:
  * - From the CLI, context.outputFolder is -o, which defaults to ./out, with or without --dry-run.
  *   The CLI creates it only when the run needs it (needsOutputFolder()): for commands that write
- *   there, and for add, create, fix, view, and edit when, without -i or --if, they look for projects
- *   there. It's never created under --dry-run, so it may not exist. Don't make the input folder
+ *   there (except upgrade, which creates it itself once it has checked it), and for add, create, fix,
+ *   view, and edit when, without -i or --if, they look for projects there. It's never created under --dry-run, so it may not exist. Don't make the input folder
  *   the output folder as a dry-run shortcut: commands that write to -o would write into the project,
  *   and the docsgenerate* commands would delete its contents.
  * - Without -i, add, create, and fix look for projects in the output folder (./out), not in
@@ -52,7 +52,8 @@
  * - An explicit --if package is opened before execute(), including honored dry runs. A missing or unreadable
  *   package fails with exit code 1, never selecting a same-name project from saved storage.
  * - --isolated and --offline only stop vanilla-content downloads in the main thread. Version
- *   checks against raw.githubusercontent.com and registry.npmjs.org ignore them.
+ *   checks against raw.githubusercontent.com and registry.npmjs.org ignore them, except in upgrade,
+ *   which makes no requests with them or with --dry-run.
  * - serve's HTTP server also offers the MCP tools at /mcp (HttpServer.setMcpEnabled), so its
  *   entry includes what a client can do through those tools, marked unverified like the mcp
  *   entry. No other command's HTTP server does: view, edit, and the render commands' temporary
@@ -151,6 +152,13 @@ export interface ICommandEffects {
   /** How the command treats --dry-run today. */
   readonly dryRun: IDryRunBehavior;
 
+  /**
+   * Set when the command creates the output folder itself, once it has checked it, so the CLI doesn't create
+   * it first (needsOutputFolder() is false). Says what the command checks. Only for a command that writes
+   * there and never looks for projects in it.
+   */
+  readonly createsOwnOutputFolder?: string;
+
   /** Surprising behavior found while mapping the command, worth knowing before relying on the entry. */
   readonly notes?: readonly string[];
 }
@@ -180,21 +188,23 @@ export type CommandName =
   | "create"
   | "add"
   | "fix"
+  | "upgrade"
   | "setup"
-  | "set"
   | "deploy"
-  | "exportaddon"
-  | "exportworld"
+  | "export addon"
+  | "export world"
   | "serve"
   | "mcp"
   | "dedicatedserve"
   | "passcodes"
   | "setserverprops"
   | "minecrafteulaandprivacystatement"
-  | "rendermodel"
-  | "renderbatch"
-  | "rendervanilla"
-  | "renderstructure"
+  | "render model"
+  | "render batch"
+  | "render skin"
+  | "render skinpack"
+  | "render vanilla"
+  | "render structure"
   | "buildstructure"
   | "docsupdateformsource"
   | "docsupdatemccat"
@@ -277,10 +287,11 @@ export const STARTUP_EFFECTS: Readonly<Record<StartupEffectId, IStartupEffect>> 
   createsOutputFolder: {
     description:
       "CommandContextFactory creates the output folder (-o, default ./out) before the command runs, but only when " +
-      "the run needs it (needsOutputFolder()): for the commands that write there, and for add, create, fix, view, " +
-      "and edit when, without -i or --if, they look for projects there. For every other run, it leaves -o alone " +
-      "and doesn't create ./out in the current folder; only ensureworld reads -o then, and creates it itself " +
-      "when it's inside the input folder (see its entry). This effect lists the commands that need it with " +
+      "the run needs it (needsOutputFolder()): for the commands that write there, except upgrade, which creates it " +
+      "itself after checking it, and for add, create, fix, view, and edit when, without -i or --if, they look for " +
+      "projects there. For every other run, it leaves -o alone and doesn't create ./out in the current folder; " +
+      "only ensureworld and upgrade read -o then. ensureworld creates it itself when it's inside the input " +
+      "folder, and upgrade when it's empty or missing and outside the input (see their entries). This effect lists the commands that need it with " +
       "default options, which have no -i. The folder isn't created when -o resolves to the input folder, or under --dry-run, which for these " +
       "runs fails instead where a real run couldn't create it, as when -o is a file. Without -i, cli/index.ts's " +
       "older project scan also creates it for world, create, add, and fix (ClUtils.getIsWriteCommand), which all " +
@@ -394,8 +405,8 @@ const HEADLESS_CHROMIUM =
   "--no-gpu skips hardware detection.";
 
 const MCP_TOOLS_UNTRACED =
-  "Tool effects come from MinecraftMcpServer.ts and weren't traced tool by tool; only createProject and " +
-  "writeImageFileFromPixelArt were tried.";
+  "Tool effects come from MinecraftMcpServer.ts and weren't traced tool by tool; only createProject, " +
+  "writeImageFileFromPixelArt, and upgradeContent were tried.";
 
 const NO_EFFECTS_TO_SKIP = "Has no effects of its own to skip.";
 
@@ -438,8 +449,9 @@ const MCP_CLIENT_CHANGES_FILES =
   "A local client can call the MCP tools at /mcp, which create and change files in projects (see the mcp entry).";
 
 const MCP_CLIENT_WRITES =
-  "Through /mcp, createProject creates a project in any folder the client passes once the EULA is accepted, and " +
-  "image tools write where a .mct/mcp/prefs.json near the path allows it (see the mcp entry).";
+  "Through /mcp, createProject creates a project in any folder the client passes once the EULA is accepted, " +
+  "upgradeContent writes an upgraded copy to a new or empty folder outside its input, and image tools write " +
+  "where a .mct/mcp/prefs.json near the path allows it (see the mcp entry).";
 
 // The MCP parts of the serve entry come from the mcp entry, so they share its uncertainty.
 const MCP_ENDPOINT_UNTRACED = "What the MCP tools do wasn't traced tool by tool (see the mcp entry).";
@@ -637,7 +649,9 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
         "in behavior and resource pack manifests, and setnewestformatversions raises base_game_version in world " +
         "template manifests, to the latest Minecraft version. Both keep comments but rewrite the manifest with " +
         "2-space indentation, never lower a version, and skip manifests without a header, including ones that " +
-        "don't parse. Without -i, the project is the output folder (./out)."
+        "don't parse. setnewestminengineversion also leaves a behavior pack alone when it has commands " +
+        "(.mcfunction files or commands in its JSON), because min_engine_version sets the command version they " +
+        "run at, and warns instead. Without -i, the project is the output folder (./out)."
     ),
     writesOutputFolder: sometimes(
       "Without -i, the project is the output folder (./out), so the changes described in changesProject land there."
@@ -659,6 +673,47 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
     ],
   },
 
+  upgrade: {
+    readsInput: always(
+      "Lists every file in the input folder, and reads its manifests, item and block definitions, " +
+        "package.json files, world pack lists, and the files in behavior packs that hold commands (functions " +
+        "and command strings in JSON) (not with --list)."
+    ),
+    changesProject: never("Never writes to the input folder; the upgraded copy goes to -o."),
+    writesOutputFolder: always(
+      "A copy of every file in the input, with the upgrades applied, plus upgrade-report.md and " +
+        ".mct/upgrade-report.json. Unchanged files are copied byte for byte. It leaves out .git and " +
+        "node_modules folders and .mct/mcp/prefs.json files, and names them in the report (not with --list)."
+    ),
+    writesOtherLocations: never(
+      "Builds the copy in a hidden .mct-upgrade-partial-<random> folder inside -o, then moves its contents up."
+    ),
+    updatesSavedState: never(),
+    usesNetwork: sometimes(
+      "Looks up the latest Minecraft version at raw.githubusercontent.com, falling back to the version bundled " +
+        "with the CLI, and @minecraft script module versions at registry.npmjs.org when the scripts area runs. " +
+        "Not with --dry-run, --offline, or --isolated: those runs use the bundled version and leave script " +
+        "modules for review."
+    ),
+    startsLocalServer: never(),
+    launchesProcesses: never(),
+    promptsForInput: never(),
+    dryRun: {
+      support: "honored",
+      details:
+        "Reads the input and reports what would change, without writing anything or using the network. It warns " +
+        "when the real run would refuse -o.",
+    },
+    createsOwnOutputFolder:
+      "Creates -o only after checking that it's empty or missing and isn't the input or inside it, through " +
+      "symbolic links too, and only on the upgrade's first write, so a refused -o or input, a dry run, or --list " +
+      "creates nothing. A failed or interrupted run removes the staging folder, and every folder it created.",
+    notes: [
+      "Refuses an input with symbolic links in it, rather than following them or leaving them out of the copy.",
+      "Refuses --if and --psw: it upgrades the -i folder itself, not the projects they select.",
+    ],
+  },
+
   setup: {
     readsInput: always("Loads each project."),
     changesProject: always(
@@ -675,19 +730,6 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
     dryRun: { support: "honored", details: "Skips setup for every project." },
   },
 
-  set: {
-    readsInput: never("The command is disabled and exits with an error."),
-    changesProject: never(),
-    writesOutputFolder: never(),
-    writesOtherLocations: never(),
-    updatesSavedState: never(),
-    usesNetwork: never(),
-    startsLocalServer: never(),
-    launchesProcesses: never(),
-    promptsForInput: never(),
-    dryRun: { support: "ignored", details: NO_EFFECTS_TO_SKIP },
-  },
-
   deploy: {
     readsInput: always(
       "Loads each project; `deploy env` also reads MINECRAFT_PRODUCT from .env in the input folder, or from --env-file."
@@ -699,7 +741,7 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
         "write a generated world with the packs to minecraftWorlds/<world id>/ there instead."
     ),
     writesOtherLocations: sometimes(
-      "retail and preview (and mcuwp, mcpreview, and env) copy the packs into Minecraft's com.mojang folder " +
+      "retail and preview (and env) copy the packs into Minecraft's com.mojang folder " +
         "under AppData\\Roaming in the home folder, a Windows path that deploy also creates on macOS and Linux. " +
         "server copies them into the --server-path folder, creating it if needed, and any other mode that names " +
         "an existing folder deploys there. With --test-world, the target gets a generated world with the packs " +
@@ -722,7 +764,7 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
     ],
   },
 
-  exportaddon: {
+  "export addon": {
     readsInput: always("Loads each project."),
     changesProject: sometimes(PREPARES_PROJECT, PREPARES_PROJECT_UNVERIFIED),
     writesOutputFolder: always(
@@ -739,7 +781,7 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
     notes: ["Exporting can change the project itself; see changesProject."],
   },
 
-  exportworld: {
+  "export world": {
     readsInput: always("Loads each project."),
     changesProject: sometimes(PREPARES_PROJECT, PREPARES_PROJECT_UNVERIFIED),
     writesOutputFolder: always(
@@ -820,14 +862,16 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
       MCP_TOOLS_UNTRACED
     ),
     changesProject: sometimes(
-      "Tools such as createProject, addItem, createMinecraftContent, designModel, and designStructure write files.",
+      "Tools such as createProject, addItem, createMinecraftContent, designModel, and designStructure write files. " +
+        "renderProjectContent saves each preview under the project's .mct/previews folder.",
       MCP_TOOLS_UNTRACED
     ),
     writesOutputFolder: never(),
     writesOtherLocations: sometimes(
-      "createProject creates a project in any folder the client passes, once the EULA is accepted. Image tools " +
-        "such as writeImageFile write only where a .mct/mcp/prefs.json in the target's folder, or up to 3 folders " +
-        "above it, allows it. Previews write image files.",
+      "createProject creates a project in any folder the client passes, once the EULA is accepted. upgradeContent " +
+        "writes an upgraded copy and its report to any new or empty folder outside its input, never to the input. " +
+        "Image tools such as writeImageFile write only where a .mct/mcp/prefs.json in the target's folder, or up to " +
+        "9 folders above it, allows it. Previews write image files.",
       MCP_TOOLS_UNTRACED
     ),
     updatesSavedState: sometimes(
@@ -837,11 +881,13 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
     ),
     usesNetwork: sometimes(
       "Sets the content root to https://mctools.dev/ at startup, even with --isolated or --offline, so tools " +
-        "that need vanilla content download it.",
+        "that need vanilla content download it. upgradeContent looks up the latest Minecraft version and " +
+        "@minecraft script module versions online in every mode, including 'plan'.",
       MCP_TOOLS_UNTRACED
     ),
     startsLocalServer: sometimes(
-      "Preview and Minecraft session tools start local HTTP servers, for example on port 6128 for sessions.",
+      "Preview and Minecraft session tools start a local HTTP server on 127.0.0.1. It prefers port 6128 for " +
+        "sessions and a port from 6136 to 6336 for previews, and uses any free port when that one is taken.",
       MCP_TOOLS_UNTRACED
     ),
     launchesProcesses: sometimes(
@@ -852,6 +898,8 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
     dryRun: { support: "ignored" },
     notes: [
       "--isolated and --offline have no effect: the MCP server always uses https://mctools.dev/ as its content root.",
+      "upgradeContent needs no .mct/mcp/prefs.json opt-in: it writes only into a new or empty folder, never next to " +
+        "existing files. It refuses input and output paths that go through a symlink, and an input with symlinks in it.",
     ],
   },
 
@@ -946,7 +994,7 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
 
   // Render commands
 
-  rendermodel: {
+  "render model": {
     readsInput: always("Finds the .geo.json file, and a texture that belongs with it, in the project."),
     changesProject: never(),
     writesOutputFolder: never("Ignores -o."),
@@ -961,7 +1009,7 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
     dryRun: { support: "ignored" },
   },
 
-  renderbatch: {
+  "render batch": {
     readsInput: always(
       "Reads the manifest file and the project; with --stdin, each line can name another project folder."
     ),
@@ -979,7 +1027,35 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
     dryRun: { support: "ignored" },
   },
 
-  rendervanilla: {
+  "render skin": {
+    readsInput: always("Reads one skins.json entry and its texture from the skin-pack project."),
+    changesProject: never(),
+    writesOutputFolder: never("Ignores -o."),
+    writesOtherLocations: always("The PNG at the outputPath argument, or <localization_name>.png."),
+    updatesSavedState: never(),
+    usesNetwork: never("Uses embedded player geometry and does not load vanilla fallback resources."),
+    startsLocalServer: always(RENDER_SERVER),
+    launchesProcesses: always(HEADLESS_CHROMIUM),
+    promptsForInput: never(),
+    dryRun: { support: "ignored" },
+  },
+
+  "render skinpack": {
+    readsInput: always("Reads skins.json and every referenced skin texture from the skin-pack project."),
+    changesProject: never(),
+    writesOutputFolder: never("Ignores -o."),
+    writesOtherLocations: always(
+      "One PNG per skin in outputFolder, or in <serialize_name>-renders in the current folder."
+    ),
+    updatesSavedState: never(),
+    usesNetwork: never("Uses embedded player geometry and does not load vanilla fallback resources."),
+    startsLocalServer: always(RENDER_SERVER),
+    launchesProcesses: always(HEADLESS_CHROMIUM + " One instance is reused for the whole skin pack."),
+    promptsForInput: never(),
+    dryRun: { support: "ignored" },
+  },
+
+  "render vanilla": {
     readsInput: never("Doesn't use the project; with @file, reads the identifiers from that file."),
     changesProject: never(),
     writesOutputFolder: never("Ignores -o."),
@@ -999,7 +1075,7 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
     notes: ["Several identifiers go to ./output by default, not to the -o folder."],
   },
 
-  renderstructure: {
+  "render structure": {
     readsInput: always("Finds the .mcstructure file in the project."),
     changesProject: never(),
     writesOutputFolder: never("Ignores -o."),
@@ -1371,7 +1447,8 @@ export interface IOutputFolderRun {
  *   projects there: without -i or --if, which name the projects instead. Their entries' writesOutputFolder records
  *   only changes to the project they find there, so with -i or --if they never use -o. view and edit serve the
  *   input folder, but without -i they still look for projects in -o first, so they still need it then.
- * - Every other command needs it when it writes there (its writesOutputFolder isn't "never"), whatever its input.
+ * - Every other command needs it when it writes there (its writesOutputFolder isn't "never"), whatever its input,
+ *   unless it creates -o itself after checking it (createsOwnOutputFolder, as upgrade does).
  * For every other run, the CLI leaves -o alone and doesn't create ./out in the current folder, though ensureworld
  * reads -o and creates it itself when it's inside the input folder. cli/index.ts's header names -o for runs that
  * need it and for commands that read it (ensureworld), except edit-in-place commands, which show only the input
@@ -1389,7 +1466,8 @@ export function needsOutputFolder(commandName: string, run: IOutputFolderRun = {
     return !run.inputFolder && !hasInputFileOption(run.inputFile);
   }
 
-  return COMMAND_EFFECTS[name].writesOutputFolder.frequency !== "never";
+  const effects = COMMAND_EFFECTS[name];
+  return effects.writesOutputFolder.frequency !== "never" && effects.createsOwnOutputFolder === undefined;
 }
 
 function appliesTo(startupEffect: IStartupEffect, name: CommandName): boolean {

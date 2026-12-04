@@ -3,7 +3,7 @@
 
 /**
  * CliTranscriptTest - Snapshot test for what the mct core workflow prints: validate, fix, create, add,
- * exportaddon, deploy, info, and help.
+ * export addon, deploy, info, and help.
  *
  * Each step in TRANSCRIPT_STEPS runs the built CLI (toolbuild/jsn/cli/index.mjs) in isolation and
  * compares its normalized transcript (see CliTranscriptHarness.ts) with
@@ -18,7 +18,8 @@
  * paths, and next steps in the tests for the behavior itself.
  *
  * FIXTURES (copied into <work> for every step)
- * - simple: samplecontent/simple, a clean behavior pack with no script module dependencies.
+ * - simple: samplecontent/simple, a behavior pack with no errors or script dependencies, but an
+ *   older-minimum-version suggestion. The historical validate-clean snapshot names are retained.
  * - platform_version_errors: samplecontent/platform_version_errors, a behavior and resource pack
  *   with errors in two checks and no script module dependencies. It stands in for
  *   samplecontent/addon, whose @minecraft/* dependencies make validate and info look up versions on
@@ -105,11 +106,25 @@ const TRANSCRIPT_STEPS: ITranscriptStep[] = [
   },
   { id: "add-list-types", args: ["add", "--list-types"], cwd: "simple" },
 
-  { id: "exportaddon", args: ["exportaddon", "-i", "simple", "-o", "exported"] },
+  { id: "export-addon", args: ["export", "addon", "-i", "simple", "-o", "exported"] },
+  {
+    id: "exportaddon",
+    args: ["--json", "-q", "exportaddon", "-i", "simple", "-o", "exported"],
+    note:
+      "exportaddon is a deprecated name for `export addon`: it prints the same --json record on stdout, and a " +
+      "deprecation warning on stderr, even with -q.",
+  },
 
   { id: "deploy-folder", args: ["deploy", "folder", "-i", "simple", "-o", "deployed"] },
   { id: "deploy-server-without-path", args: ["deploy", "server", "-i", "simple"] },
   { id: "deploy-server-path", args: ["deploy", "server", "-i", "simple", "--server-path", "server"] },
+  {
+    id: "deploy-mcuwp",
+    args: ["deploy", "mcuwp", "-i", "simple"],
+    note:
+      "mcuwp and mcpreview were legacy names for the retail and preview targets. They were removed, so scripts " +
+      "that still use them get this error, unless a folder with that name exists.",
+  },
 
   { id: "info-clean", args: ["info", "-i", "simple"] },
   { id: "info-errors", args: ["info", "-i", "platform_version_errors"] },
@@ -126,7 +141,6 @@ const TRANSCRIPT_STEPS: ITranscriptStep[] = [
   { id: "help-export-world", args: ["help", "export", "world"] },
   { id: "render-missing-subcommand", args: ["render"] },
   { id: "render-unknown-subcommand", args: ["render", "modle", "--width", "256"] },
-  { id: "export-addon-group", args: ["export", "addon", "-i", "simple", "-o", "exported"] },
 ];
 
 /** What the CLI needs from the full build. jsncorebuild alone leaves out res/, which changes the output. */

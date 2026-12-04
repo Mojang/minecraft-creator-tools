@@ -2,8 +2,11 @@
 // Licensed under the MIT License.
 
 /**
- * Task routes share the flat commands' parser state and guards. The subprocess cases
- * exercise the built entry point with closed stdin, isolated profiles and real exports;
+ * Commands in the render and export groups parse, guard, and run through their group paths
+ * (`mct render model`). The one-word names those commands had before the groups existed
+ * (DEPRECATED_COMMAND_NAMES) still run them, unlisted, with a deprecation warning on stderr; the exportaddon
+ * transcript (CliTranscriptTest) runs one with the built CLI. The subprocess cases exercise the built
+ * entry point with closed stdin, isolated profiles and real exports;
  * renderer artifacts and the browser-ready stream handshake live in CliRenderGpuSmokeTest.
  */
 import { expect } from "chai";
@@ -14,7 +17,12 @@ import * as path from "path";
 import JSZip from "jszip";
 import { TaskType } from "../cli/ClUtils";
 import { getAllCommands } from "../cli/commands";
-import { CommandRegistry } from "../cli/core/CommandRegistry";
+import {
+  CommandRegistry,
+  DEPRECATED_COMMAND_NAMES,
+  formatDeprecatedCommandWarning,
+  getCommandPath,
+} from "../cli/core/CommandRegistry";
 import { createCliProgram } from "../cli/core/CliProgram";
 import { parseCommandLine } from "../cli/core/CommandLineHelp";
 import { isDryRunSupported } from "../cli/core/DryRunGuard";
@@ -23,7 +31,49 @@ import { buildCliEnvironment, copyFixture, diffTrees, snapshotTree } from "./Cli
 import { cliEnv, createTestDataDir } from "./TestDataDir";
 import TestPaths from "./TestPaths";
 
-const commands = getAllCommands().filter((command) => command.metadata.route);
+const commands = getAllCommands().filter((command) => getCommandPath(command.metadata.name).length > 1);
+
+/** Every way to ask for help with the group commands and their groups. */
+const helpCases = [
+  ["--help"],
+  ["--all-commands"],
+  ["render", "--help"],
+  ["export", "--help"],
+  ["help", "render"],
+  ["help", "export"],
+  ...commands.flatMap(({ metadata }) => [
+    [...getCommandPath(metadata.name), "--help"],
+    ["help", ...getCommandPath(metadata.name)],
+  ]),
+];
+
+/** Command lines that parsing rejects, so the CLI exits 1 before it starts anything. */
+const rejectedCases = [
+  ["render"],
+  ["export"],
+  ["--json", "-o", "must not exist", "render"],
+  ["render", "modle", "--width", "32"],
+  ["help", "render", "modle"],
+  ["export", "adddon", "--format", "mcaddon"],
+  ["render", "model"],
+  ["render", "model", "--no-such-option"],
+  ["render", "model", "x", "--dry-run"],
+  ["export", "world", "--dry-run"],
+  ["render", "--", "--json"],
+  ["render", "mo\u001b[31mdel"],
+  ["render", "vanilla", "blo\rck", "stone"],
+  ["--if", "", "export", "addon"],
+  ["render", "model", "x", "--psw", ""],
+];
+
+function expectRejectionText(args: string[], stderr: string) {
+  expect(stderr).not.to.match(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+  if (args.includes("modle")) {
+    expect(stderr).to.include('unknown command "modle" for "mct render"');
+    expect(stderr).to.include("Did you mean this?\n  model");
+    expect(stderr).to.include("Run `mct help render`");
+  }
+}
 
 function parse(args: string[]) {
   const registry = new CommandRegistry();
@@ -88,38 +138,46 @@ describe("Export destination assertions", () => {
 });
 
 describe("Task command routes", () => {
-  it("exposes only the bounded six routes, without registering duplicate implementations", () => {
+  it("registers the six group commands by their full names, without duplicate implementations", () => {
     const { registry } = parse(["version"]);
-    expect(commands.map(({ metadata }) => metadata.route?.join(" ")).sort()).to.deep.equal([
+    expect(commands.map(({ metadata }) => metadata.name).sort()).to.deep.equal([
       "export addon",
       "export world",
       "render batch",
       "render model",
+      "render skin",
+      "render skinpack",
       "render structure",
       "render vanilla",
     ]);
     expect(registry.getAll()).to.have.length(getAllCommands().length);
     for (const command of commands) {
-      expect(registry.get(command.metadata.route!.join(" "))).to.equal(command);
+      expect(registry.get(command.metadata.name)).to.equal(command);
       expect(registry.getByTaskType(command.metadata.taskType)).to.equal(command);
+      expect(command.metadata.aliases ?? []).to.deep.equal([]);
     }
   });
 
-  it("rejects duplicate routes", () => {
+  it("rejects duplicate and deprecated names and names outside a known group, and keeps a group command's alias in it", () => {
     const registry = new CommandRegistry();
     registry.register(commands[0]);
-    expect(() =>
-      registry.register({
-        metadata: { ...commands[1].metadata, route: commands[0].metadata.route },
-        configure: () => {},
-        execute: async () => {},
-      })
-    ).to.throw("Command route");
+    const withName = (name: string, aliases?: string[]) => ({
+      metadata: { ...commands[1].metadata, name, aliases },
+      configure: () => {},
+      execute: async () => {},
+    });
+    expect(() => registry.register(withName(commands[0].metadata.name))).to.throw("already registered");
+    expect(() => registry.register(withName("rendermodel"))).to.throw("deprecated command name");
+    expect(() => registry.register(withName("draw model"))).to.throw("COMMAND_GROUPS");
+    expect(() => registry.register(withName("render model preview"))).to.throw("COMMAND_GROUPS");
+    const aliased = withName("render sample", ["s"]);
+    registry.register(aliased);
+    expect([registry.get("render s"), registry.has("s")]).to.deep.equal([aliased, false]);
   });
 
   it("lists only task leaves, without a second implicit Commander help command", () => {
     for (const [group, names] of [
-      ["render", ["model", "batch", "vanilla", "structure"]],
+      ["render", ["model", "batch", "skin", "skinpack", "vanilla", "structure"]],
       ["export", ["addon", "world"]],
     ] as const) {
       const help = parse([group, "--help"]).stdout;
@@ -128,44 +186,72 @@ describe("Task command routes", () => {
     }
   });
 
-  it("teaches canonical groups by default and lists compatibility only on all-commands", () => {
-    const normal = parse(["--help"]).stdout;
-    const all = parse(["--all-commands"]).stdout;
-    expect(normal).to.include("  render:");
-    expect(normal).to.include("  export:");
-    expect(normal).to.include("  buildstructure:");
-    expect(normal).not.to.include("COMPATIBILITY COMMANDS");
-    expect(all).to.include("COMPATIBILITY COMMANDS");
-    for (const { metadata } of commands) {
-      expect(normal).not.to.include(`  ${metadata.name}:`);
-      expect(all).to.include(`  ${metadata.name}:`);
-      for (const alias of metadata.aliases ?? []) expect(all).to.include(alias);
+  it("lists the groups in root help, with or without --all-commands", () => {
+    for (const args of [["--help"], ["--all-commands"]]) {
+      const help = parse(args).stdout;
+      for (const name of ["render", "export", "buildstructure"]) expect(help).to.include(`  ${name}:`);
+      expect(help).not.to.match(/compatibility command/i);
     }
+  });
+
+  it("runs each deprecated one-word name exactly as its group command, without listing it", () => {
+    const listed = parse(["--help"]).stdout + parse(["--all-commands"]).stdout;
+    for (const [name, route] of Object.entries(DEPRECATED_COMMAND_NAMES)) {
+      const command = commands.find(({ metadata }) => metadata.name === route)!;
+      const args = [...requiredArgs(command), "--json", "-q"];
+      const warning = formatDeprecatedCommandWarning(name) + "\n";
+      const expected = parse(["--offline", ...getCommandPath(route), ...args]);
+      const result = parse(["--offline", name, ...args]);
+      expect(result.exitCode, result.stderr).to.equal(0);
+      expect(result.stdout, name).to.equal(expected.stdout);
+      expect(result.stderr, name).to.equal(warning);
+      expect(result.state).to.deep.equal(expected.state);
+      expect(result.program.opts()).to.deep.equal(expected.program.opts());
+      const leaf = result.program.commands.find((candidate) => candidate.name() === name)!;
+      expect(result.registry.getForCommand(leaf), name).to.equal(command);
+      expect(parse([name, ...args, "--dry-run"]).exitCode, name).to.equal(isDryRunSupported(route) ? 0 : 1);
+      expect(listed, name).not.to.match(new RegExp(`^ {2}${name}:`, "m"));
+    }
+  });
+
+  it("warns for a deprecated name on help and usage errors too, and shows its group command's help", () => {
+    const help = parse(["rm", "--help"]);
+    expect(help.stderr).to.equal(formatDeprecatedCommandWarning("rm") + "\n");
+    expect(help.stdout).to.equal(parse(["render", "model", "--help"]).stdout);
+    const helpCommand = parse(["help", "rm"]);
+    expect(helpCommand.stdout).to.equal(help.stdout);
+    expect(helpCommand.stderr).to.equal(help.stderr);
+
+    const usageError = parse(["rendermodel", "--no-such-flag"]);
+    expect(usageError.exitCode).to.equal(1);
+    expect(usageError.stderr).to.match(/^Warning: `mct rendermodel` is deprecated/);
+    expect(usageError.stderr).to.include("Run `mct help render model` for more information.");
   });
 
   for (const command of commands) {
     const { metadata } = command;
-    const route = [...metadata.route!];
+    const route = getCommandPath(metadata.name);
     const positional = requiredArgs(command);
-    it(`${route.join(" ")} captures the same arguments and options as every original name`, () => {
-      const canonical = parse([...route, ...positional]);
-      expect(canonical.exitCode, canonical.stderr).to.equal(0);
-      for (const name of [metadata.name, ...(metadata.aliases ?? [])]) {
-        const legacy = parse([name, ...positional]);
-        expect(legacy.exitCode, legacy.stderr).to.equal(0);
-        expect(canonical.state).to.deep.equal(legacy.state);
-      }
-      const group = canonical.program.commands.find((candidate) => candidate.name() === route[0])!;
+    it(`${metadata.name} captures its arguments and options through the group`, () => {
+      const result = parse([...route, ...positional]);
+      expect(result.exitCode, result.stderr).to.equal(0);
+      expect(result.state.taskType).to.equal(metadata.taskType);
+      (metadata.arguments ?? [])
+        .filter((argument) => argument.required)
+        .forEach((argument, index) => expect(result.state.args[argument.contextField!]).to.equal(positional[index]));
+      const group = result.program.commands.find((candidate) => candidate.name() === route[0])!;
       const leaf = group.commands.find((candidate) => candidate.name() === route[1])!;
-      expect(canonical.registry.getForCommand(leaf)).to.equal(command);
-      expect(canonical.registry.getHelpMetadata(leaf)?.globalOptionGroups).to.deep.equal(metadata.globalOptionGroups);
+      expect(result.registry.getForCommand(leaf)).to.equal(command);
+      expect(result.registry.getHelpMetadata(leaf)?.globalOptionGroups).to.deep.equal(metadata.globalOptionGroups);
     });
 
-    it(`${route.join(" ")} keeps global options before, between and after the route`, () => {
+    it(`${metadata.name} keeps global options before, between and after the route`, () => {
       const globals = ["--json", "--offline", "-q", "-i", "render", "-o", "export", "--psw", "Demo"];
-      const expected = parse([metadata.name, ...positional, ...globals]);
+      const expected = parse([...globals, ...route, ...positional]);
+      expect(expected.exitCode, expected.stderr).to.equal(0);
+      expect(expected.state.taskType).to.equal(metadata.taskType);
+      expect(expected.program.opts()).to.include({ json: true, inputFolder: "render", outputFolder: "export" });
       for (const args of [
-        [...globals, ...route, ...positional],
         [route[0], ...globals, route[1], ...positional],
         [...route, ...globals, ...positional],
         [...route, ...positional, ...globals],
@@ -177,7 +263,7 @@ describe("Task command routes", () => {
       }
     });
 
-    it(`${route.join(" ")} preserves its dry-run policy and contextual help`, () => {
+    it(`${metadata.name} preserves its dry-run policy and contextual help`, () => {
       const result = parse([...route, ...positional, "--dry-run"]);
       const supported = isDryRunSupported(metadata.name);
       expect(result.exitCode).to.equal(supported ? 0 : 1);
@@ -189,10 +275,7 @@ describe("Task command routes", () => {
       const help = parse([...route, "--help"]);
       expect(help.stdout).to.equal(parse(["help", ...route]).stdout);
       expect(help.stdout.includes("--dry-run")).to.equal(supported);
-      expect(help.stdout).not.to.include("Existing commands still work");
       expect(help.stdout).to.include(`mct ${route.join(" ")}`);
-      const flags = (text: string) => text.slice(text.indexOf("\nFLAGS\n"), text.indexOf("\nEXAMPLES\n"));
-      expect(flags(help.stdout)).to.equal(flags(parse([metadata.name, "--help"]).stdout));
     });
   }
 
@@ -214,7 +297,11 @@ describe("Task command routes", () => {
         "--canvas-timeout-ms",
         "1234",
       ];
-      for (const flags of [[], ["--gpu"], ["--no-gpu"], ["--gpu", "--no-gpu"], ["--no-gpu", "--gpu"]]) {
+      // The last of --gpu and --no-gpu wins; CliGpuRenderingTest covers every combination for each command.
+      for (const [flags, useHardwareGpu] of [
+        [["--gpu", "--no-gpu"], false],
+        [["--no-gpu", "--gpu"], true],
+      ] as const) {
         const result = parse([
           "--offline",
           "render",
@@ -225,16 +312,8 @@ describe("Task command routes", () => {
           "--no-vanilla",
           ...flags,
         ]);
-        const flat = parse([
-          "--offline",
-          `render${name}`,
-          "input.json",
-          ...local,
-          "--vanilla",
-          "--no-vanilla",
-          ...flags,
-        ]);
-        expect(result.state).to.deep.equal(flat.state);
+        expect(result.exitCode, result.stderr).to.equal(0);
+        expect(result.state.taskType).to.equal(name === "model" ? TaskType.renderModel : TaskType.renderBatch);
         expect(result.state.commandOptions).to.include({
           port: "6789",
           width: "320",
@@ -243,9 +322,7 @@ describe("Task command routes", () => {
           canvasTimeoutMs: "1234",
           vanilla: false,
         });
-        expect(getRenderGpuOptions(result.state.commandOptions)).to.deep.equal(
-          getRenderGpuOptions(flat.state.commandOptions)
-        );
+        expect(getRenderGpuOptions(result.state.commandOptions)).to.deep.equal({ useHardwareGpu });
       }
     });
   }
@@ -256,6 +333,27 @@ describe("Task command routes", () => {
     expect(result.state.args).to.deep.equal({ mode: "--render.geo.json", newName: "image \n name.png" });
     expect(result.program.opts().inputFolder).to.equal("export");
   });
+
+  // The built CLI handles help and these rejections inside parseCommandLine, before it starts anything, so each
+  // command line is checked here. "Built task command routes" starts the CLI for a few of them.
+  for (const args of helpCases) {
+    it(`${args.join(" ")} prints help on stdout and exits 0`, () => {
+      const result = parse(args);
+      expect(result.exitCode, result.stderr).to.equal(0);
+      expect(result.stderr).to.equal("");
+      expect(result.stdout).to.include("USAGE");
+    });
+  }
+
+  for (const args of rejectedCases) {
+    it(`rejects ${JSON.stringify(args)} with exit 1 and nothing on stdout`, () => {
+      const result = parse(args);
+      expect(result.exitCode, result.stderr).to.equal(1);
+      expect(result.stdout).to.equal("");
+      expect(result.stderr).not.to.equal("");
+      expectRejectionText(args, result.stderr);
+    });
+  }
 });
 
 describe("Built task command routes", function () {
@@ -307,22 +405,10 @@ describe("Built task command routes", function () {
     });
   }
 
-  const helpCases = [
-    ["--help"],
-    ["--all-commands"],
-    ["render", "--help"],
-    ["export", "--help"],
-    ["help", "render"],
-    ["help", "export"],
-    ...commands.flatMap(({ metadata }) => [
-      [...metadata.route!, "--help"],
-      ["help", ...metadata.route!],
-      [metadata.name, "--help"],
-      ["help", metadata.name],
-      ...(metadata.aliases ?? []).map((alias) => [alias, "--help"]),
-    ]),
-  ];
-  for (const args of helpCases) {
+  // One run for each way the entry point gets to help: root help (which also lists the bundled skills),
+  // --all-commands (handled before Commander parses), a route's --help, and the help command. Every other help
+  // command line is checked in process in "Task command routes".
+  for (const args of [["--help"], ["--all-commands"], ["render", "model", "--help"], ["help", "export", "addon"]]) {
     it(`${args.join(" ")} completes before filesystem, server, or browser effects`, async () => {
       const before = snapshotTree(root);
       const result = await run(args, true);
@@ -333,22 +419,12 @@ describe("Built task command routes", function () {
     });
   }
 
+  // One run for a Commander usage error, one with --json and an -o that must not be created, and one rejected by
+  // parseCommandLine after Commander parses. Every rejected command line is checked in process.
   for (const args of [
-    ["render"],
-    ["export"],
-    ["--json", "-o", "must not exist", "render"],
     ["render", "modle", "--width", "32"],
-    ["help", "render", "modle"],
-    ["export", "adddon", "--format", "mcaddon"],
-    ["render", "model"],
-    ["render", "model", "--no-such-option"],
-    ["render", "model", "x", "--dry-run"],
-    ["export", "world", "--dry-run"],
-    ["render", "--", "--json"],
-    ["render", "mo\u001b[31mdel"],
-    ["render", "vanilla", "blo\rck", "stone"],
+    ["--json", "-o", "must not exist", "render"],
     ["--if", "", "export", "addon"],
-    ["render", "model", "x", "--psw", ""],
   ]) {
     it(`rejects ${JSON.stringify(args)} before startup`, async () => {
       const before = snapshotTree(root);
@@ -356,33 +432,19 @@ describe("Built task command routes", function () {
       expect(result.exitCode, result.stderr).to.equal(1);
       expect(result.stdout).to.equal("");
       expect(result.stderr).not.to.include(launchMarker);
-      expect(result.stderr).not.to.match(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+      expectRejectionText(args, result.stderr);
       expect(diffTrees(before, snapshotTree(root))).to.deep.equal([]);
-      if (args.includes("modle")) {
-        expect(result.stderr).to.include('unknown command "modle" for "mct render"');
-        expect(result.stderr).to.include("Did you mean this?\n  model");
-        expect(result.stderr).to.include("Run `mct help render`");
-      }
     });
   }
 
-  it("keeps legacy feature-probe errors exact", async () => {
-    for (const [args, stderr] of [
-      [["rendermodel"], "error: missing required argument 'geometryPath'\n"],
-      [["rendermodel", "--no-such-flag"], "error: unknown option '--no-such-flag'\n"],
-      [["--width", "0", "rendermodel", "x"], "error: unknown option '--width'\n"],
-      [
-        ["exportadon", "--format", "mcaddon"],
-        'error: unknown command "exportadon" for "mct"\n\nDid you mean this?\n  exportaddon\n\nUsage:  mct <command> [arguments] [flags]\n\nRun `mct help` to see available commands.\n',
-      ],
-    ] as const) {
-      const result = await run([...args], true);
-      expect(result).to.deep.equal({ exitCode: 1, stdout: "", stderr });
-    }
-  });
-
-  it("exports equivalent real packages through both names and all global-option placements", async () => {
-    const globals = [
+  // The route runs end to end once per behavior. That every global-option placement parses to the same command
+  // and options is checked in process in "Task command routes". The exportaddon transcript (CliTranscriptTest) runs a
+  // deprecated name end to end.
+  it("exports a real package through the route with global options after it", async () => {
+    const projectBefore = snapshotTree(path.join(work, "Demo Addon"));
+    const result = await run([
+      "export",
+      "addon",
       "--json",
       "-q",
       "--offline",
@@ -392,55 +454,33 @@ describe("Built task command routes", function () {
       "packages",
       "--of",
       "packages/Demo Pack.mcpack",
-    ];
-    const argsList = [
-      [...globals, "exportaddon"],
-      [...globals, "export", "addon"],
-      ["export", ...globals, "addon"],
-      ["export", "addon", ...globals],
-    ];
-    const projectBefore = snapshotTree(path.join(work, "Demo Addon"));
-    const contents: Record<string, string>[] = [];
-    let legacyResult: { outputPath: string; stdout: string } | undefined;
-    for (const args of argsList) {
-      const result = await run(args);
-      expect(result.exitCode, result.stderr + result.stdout).to.equal(0);
-      expect(result.stderr).to.equal("");
-      const record = JSON.parse(result.stdout);
-      expect(record).to.have.all.keys(
-        "schemaVersion",
-        "command",
-        "project",
-        "success",
-        "outputPath",
-        "format",
-        "extension",
-        "bytes"
-      );
-      expect(record).to.include({
-        schemaVersion: "1.0.0",
-        command: "exportaddon",
-        project: "Demo Addon",
-        success: true,
-        format: "mcpack",
-        extension: ".mcpack",
-      });
-      expectOutputDestination(record.outputPath, path.join(work, "packages/Demo Pack.mcpack"));
-      if (legacyResult) {
-        expect(record.outputPath).to.equal(legacyResult.outputPath);
-        expect(result.stdout).to.equal(legacyResult.stdout);
-      } else {
-        legacyResult = { outputPath: record.outputPath, stdout: result.stdout };
-      }
-      const bytes = fs.readFileSync(record.outputPath);
-      expect(record.bytes).to.equal(bytes.length);
-      const zip = await JSZip.loadAsync(bytes);
-      const entries: Record<string, string> = {};
-      for (const name of Object.keys(zip.files).sort()) entries[name] = await zip.files[name].async("base64");
-      expect(Object.keys(entries).some((name) => name.endsWith("/manifest.json"))).to.equal(true);
-      contents.push(entries);
-    }
-    for (const entries of contents) expect(entries).to.deep.equal(contents[0]);
+    ]);
+    expect(result.exitCode, result.stderr + result.stdout).to.equal(0);
+    expect(result.stderr).to.equal("");
+    const record = JSON.parse(result.stdout);
+    expect(record).to.have.all.keys(
+      "schemaVersion",
+      "command",
+      "project",
+      "success",
+      "outputPath",
+      "format",
+      "extension",
+      "bytes"
+    );
+    expect(record).to.include({
+      schemaVersion: "2.0.0",
+      command: "export addon",
+      project: "Demo Addon",
+      success: true,
+      format: "mcpack",
+      extension: ".mcpack",
+    });
+    expectOutputDestination(record.outputPath, path.join(work, "packages/Demo Pack.mcpack"));
+    const bytes = fs.readFileSync(record.outputPath);
+    expect(record.bytes).to.equal(bytes.length);
+    const zip = await JSZip.loadAsync(bytes);
+    expect(Object.keys(zip.files).some((name) => name.endsWith("/manifest.json"))).to.equal(true);
     expect(diffTrees(projectBefore, snapshotTree(path.join(work, "Demo Addon")))).to.deep.equal([]);
   });
 
@@ -448,18 +488,16 @@ describe("Built task command routes", function () {
     const collection = path.join(work, "projects");
     copyFixture(TestPaths.sampleContentPath("simple"), path.join(collection, "One"));
     copyFixture(TestPaths.sampleContentPath("simple"), path.join(collection, "Two"));
-    for (const route of [["exportaddon"], ["export", "addon"]]) {
-      const result = await run([...route, "-i", "projects", "-o", "packages", "--json", "-q", "--offline"]);
-      expect(result.exitCode, result.stderr).to.equal(0);
-      const records = result.stdout
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      expect(records.map((record) => record.project).sort()).to.deep.equal(["One", "Two"]);
-      for (const record of records) {
-        expect(record).to.include({ command: "exportaddon", success: true });
-        expect(fs.existsSync(record.outputPath)).to.equal(true);
-      }
+    const result = await run(["export", "addon", "-i", "projects", "-o", "packages", "--json", "-q", "--offline"]);
+    expect(result.exitCode, result.stderr).to.equal(0);
+    const records = result.stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(records.map((record) => record.project).sort()).to.deep.equal(["One", "Two"]);
+    for (const record of records) {
+      expect(record).to.include({ schemaVersion: "2.0.0", command: "export addon", success: true });
+      expect(fs.existsSync(record.outputPath)).to.equal(true);
     }
   });
 
@@ -479,45 +517,45 @@ describe("Built task command routes", function () {
     expect(created.exitCode, created.stderr).to.equal(0);
     const sourceFile = path.join(work, "packages/Demo.mcpack");
     const original = fs.readFileSync(sourceFile);
-    for (const route of [["exportaddon"], ["export", "addon"]]) {
-      const result = await run([
-        "--if",
-        sourceFile,
-        "--single",
-        "--psw",
-        "Demo",
-        ...route,
-        "-o",
-        "repacked",
-        "--json",
-        "-q",
-        "--offline",
-      ]);
-      expect(result.exitCode, result.stderr).to.equal(0);
-      const record = JSON.parse(result.stdout);
-      expect(record).to.include({ command: "exportaddon", success: true });
-      expect(fs.existsSync(record.outputPath)).to.equal(true);
-      expect(fs.readFileSync(sourceFile)).to.deep.equal(original);
+    const result = await run([
+      "--if",
+      sourceFile,
+      "--single",
+      "--psw",
+      "Demo",
+      "export",
+      "addon",
+      "-o",
+      "repacked",
+      "--json",
+      "-q",
+      "--offline",
+    ]);
+    expect(result.exitCode, result.stderr).to.equal(0);
+    const record = JSON.parse(result.stdout);
+    expect(record).to.include({ schemaVersion: "2.0.0", command: "export addon", success: true });
+    expect(fs.existsSync(record.outputPath)).to.equal(true);
+    expect(fs.readFileSync(sourceFile)).to.deep.equal(original);
 
-      const rejected = await run([
-        ...route,
-        "--if",
-        sourceFile,
-        "--psw",
-        "not selected",
-        "-o",
-        "must not exist",
-        "--json",
-        "--offline",
-      ]);
-      expect(rejected.exitCode, rejected.stderr).to.equal(1);
-      expect(rejected.stdout).to.equal("");
-      expect(fs.existsSync(path.join(work, "must not exist"))).to.equal(false);
-      expect(fs.readFileSync(sourceFile)).to.deep.equal(original);
-    }
+    const rejected = await run([
+      "export",
+      "addon",
+      "--if",
+      sourceFile,
+      "--psw",
+      "not selected",
+      "-o",
+      "must not exist",
+      "--json",
+      "--offline",
+    ]);
+    expect(rejected.exitCode, rejected.stderr).to.equal(1);
+    expect(rejected.stdout).to.equal("");
+    expect(fs.existsSync(path.join(work, "must not exist"))).to.equal(false);
+    expect(fs.readFileSync(sourceFile)).to.deep.equal(original);
   });
 
-  it("preserves frame-based failure and closed-stdin completion for batch and rb", async () => {
+  it("preserves frame-based failure and closed-stdin completion for render batch", async () => {
     const manifest = path.join(work, "missing geometry.json");
     fs.writeFileSync(
       manifest,
@@ -525,21 +563,20 @@ describe("Built task command routes", function () {
         renders: [{ geometryPath: "missing.geo.json", outputPath: path.join(work, "must not exist.png") }],
       })
     );
-    for (const route of [["renderbatch"], ["rb"], ["render", "batch"]]) {
-      const result = await run([
-        ...route,
-        manifest,
-        "--stdin",
-        "-i",
-        "Demo Addon",
-        "--offline",
-        "--no-gpu",
-        "--no-vanilla",
-      ]);
-      expect(result.exitCode, result.stderr).to.equal(0);
-      expect(result.stdout.match(/^RENDER_(DONE|ERROR)$/gm)).to.deep.equal(["RENDER_ERROR"]);
-      expect(result.stderr, result.stderr).to.include("Could not find geometry file");
-      expect(fs.existsSync(path.join(work, "must not exist.png"))).to.equal(false);
-    }
+    const result = await run([
+      "render",
+      "batch",
+      manifest,
+      "--stdin",
+      "-i",
+      "Demo Addon",
+      "--offline",
+      "--no-gpu",
+      "--no-vanilla",
+    ]);
+    expect(result.exitCode, result.stderr).to.equal(0);
+    expect(result.stdout.match(/^RENDER_(DONE|ERROR)$/gm)).to.deep.equal(["RENDER_ERROR"]);
+    expect(result.stderr, result.stderr).to.include("Could not find geometry file");
+    expect(fs.existsSync(path.join(work, "must not exist.png"))).to.equal(false);
   });
 });

@@ -78,10 +78,11 @@ describe("renderModelCommandBiceson", async () => {
     removeResultFolder("renderModelCommandBiceson");
     ensureResultFolder("renderModelCommandBiceson");
 
-    // Test rendermodel command with the biceson geometry from addon_starter samples
+    // Test the render model command with the biceson geometry from addon_starter samples
     const process = spawn("node", [
       "./toolbuild/jsn/cli/index.mjs",
-      "rendermodel",
+      "render",
+      "model",
       "--no-gpu",
       "biceson.geo.json",
       "./test/results/renderModelCommandBiceson/biceson.png",
@@ -158,7 +159,8 @@ describe("renderModelCommandSheepomelon", async () => {
 
     const process = spawn("node", [
       "./toolbuild/jsn/cli/index.mjs",
-      "rendermodel",
+      "render",
+      "model",
       "--no-gpu",
       "sheepomelon.geo.json",
       "./test/results/renderModelCommandSheepomelon/sheepomelon.png",

@@ -6,7 +6,9 @@
  * rules (format, header, module, UUID, dependency, capability, subpack,
  * settings, and Vibrant Visuals checks). One accepting/rejecting pair per
  * production rule; CHKMANIF:101 keeps its original pair in
- * ValidationRuleHarnessPairs.ts.
+ * ValidationRuleHarnessPairs.ts. CHKMANIF:103 has two more pairs proving that
+ * packaged copies aren't counted as extra manifests: a .mcpack saved inside a
+ * pack folder, and an .mcaddon of .mcpack files saved next to the packs.
  *
  * All pairs run under the currentPlatformVersions suite (CHKMANIF is a
  * member) because that suite runs only five generators, keeping the paired
@@ -28,6 +30,7 @@ import {
   RpManifestPath,
   RpRoot,
   WtManifestPath,
+  archiveBytes,
   bpManifest,
   coveragePairFromBase,
   fixtureUuid,
@@ -77,6 +80,15 @@ delete schemaInvalidManifest.header.name;
 const noDescriptionManifest = bpManifest();
 delete noDescriptionManifest.header.description;
 
+// CHKMANIF:103 — a packaged copy (.mcpack) of the behavior pack saved inside the pack's folder.
+const PackagedCopyPath = `${BpRoot}/test_bp.mcpack`;
+
+// CHKMANIF:103 — an .mcaddon of .mcpack copies of both packs, as saved next to the unpacked packs.
+const packagedAddonOfPacks = archiveBytes({
+  "test_bp.mcpack": archiveBytes({ "manifest.json": json(bpManifest()) }),
+  "test_rp.mcpack": archiveBytes({ "manifest.json": json(rpManifest()) }),
+});
+
 const texturSetPath = `${RpRoot}/textures/blocks/harness_stone.texture_set.json`;
 const textureSetJson = json({
   format_version: "1.16.100",
@@ -110,6 +122,48 @@ export const ManifestRulePairs: readonly ValidationRuleCoveragePair[] = [
       "A second manifest.json nested inside the same behavior pack; CHKMANIF:103 must flag the outer pack.",
     rejectingFiles: {
       [`${BpRoot}/nested/manifest.json`]: json(bpManifest({ headerUuid: fixtureUuid(0x61), moduleUuid: fixtureUuid(0x62) })),
+    },
+    rejectingExpectation: {
+      severity: InfoItemType.error,
+      count: 1,
+      message: "Packs must have exactly one manifest",
+    },
+  }),
+
+  // A packaged copy of the pack saved inside its own folder holds a separate pack: the archive's
+  // manifest must not count toward the folder pack's manifests.
+  chkmanifPair("manifest-count-packaged-copy", {
+    ruleKey: "CHKMANIF:103",
+    baseFiles: { ...minimalBpFiles(), [PackagedCopyPath]: archiveBytes({ "manifest.json": json(bpManifest()) }) },
+    acceptingDescription:
+      "Behavior pack with a packaged copy of itself (.mcpack) saved in its folder; CHKMANIF:103 must stay quiet.",
+    rejectingDescription:
+      "The same pack and packaged copy plus a nested manifest.json; CHKMANIF:103 must still flag the outer pack.",
+    rejectingFiles: {
+      [`${BpRoot}/nested/manifest.json`]: json(
+        bpManifest({ headerUuid: fixtureUuid(0x63), moduleUuid: fixtureUuid(0x64) })
+      ),
+    },
+    rejectingExpectation: {
+      severity: InfoItemType.error,
+      count: 1,
+      message: "Packs must have exactly one manifest",
+    },
+  }),
+
+  // The usual .mcaddon layout (one .mcpack per pack) saved next to the unpacked packs: each pack
+  // inside the archive inside the archive must be found with its own manifest.
+  chkmanifPair("manifest-count-packaged-addon", {
+    ruleKey: "CHKMANIF:103",
+    baseFiles: { ...minimalBpFiles(), ...minimalRpFiles(), "test_addon.mcaddon": packagedAddonOfPacks },
+    acceptingDescription:
+      "Behavior and resource packs with a packaged .mcaddon of .mcpack copies beside them; CHKMANIF:103 must stay quiet.",
+    rejectingDescription:
+      "The same packs and .mcaddon plus a nested manifest.json in the behavior pack; CHKMANIF:103 must flag only that pack.",
+    rejectingFiles: {
+      [`${BpRoot}/nested/manifest.json`]: json(
+        bpManifest({ headerUuid: fixtureUuid(0x65), moduleUuid: fixtureUuid(0x66) })
+      ),
     },
     rejectingExpectation: {
       severity: InfoItemType.error,

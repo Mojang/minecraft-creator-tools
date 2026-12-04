@@ -257,7 +257,7 @@ export default class ProjectItemCreateManager {
 
         zipStorage.containerFile = containerFile;
         containerFile.fileContainerStorage = zipStorage;
-        containerFile.fileContainerStorage.storagePath = containerFilePath + "#";
+        containerFile.fileContainerStorage.storagePath = StorageUtilities.getContainerStoragePath(containerFile);
       }
 
       targetFolder = containerFile.fileContainerStorage.rootFolder;
@@ -330,7 +330,7 @@ export default class ProjectItemCreateManager {
 
         zipStorage.containerFile = containerFile;
         containerFile.fileContainerStorage = zipStorage;
-        containerFile.fileContainerStorage.storagePath = containerFilePath + "#";
+        containerFile.fileContainerStorage.storagePath = StorageUtilities.getContainerStoragePath(containerFile);
       }
 
       targetFolder = containerFile.fileContainerStorage.rootFolder;

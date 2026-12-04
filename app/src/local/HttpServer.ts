@@ -149,6 +149,26 @@
  * closing partial listeners and WebSocket resources. ServerManager coalesces concurrent
  * starts and caches only a ready server, so callers must await ensureHttpServer().
  *
+ * ## Port and Host Selection
+ *
+ * init() listens on options.port and options.host when a caller passes them, and otherwise on the
+ * environment's serverHostPort (the port `mct serve` saves, 6126 by default) and serverDomainName
+ * (the host `mct setserverprops --domain` saves). Explicit values win so that internal servers,
+ * such as the MCP server's preview and session server, don't take the serve port that a user's
+ * profile remembers, or listen on a saved 0.0.0.0 or LAN address: that server passes localhost,
+ * because it serves preview content under /temp/ without authentication. With
+ * options.fallbackToFreePort, a taken (EADDRINUSE) or reserved (EACCES) port falls back to port 0,
+ * a free port the OS picks; `port` then holds the bound port. Local clients use `localUrl` after
+ * startup so wildcard/IPv6 addresses, HTTPS-only listeners, and assigned ports stay consistent.
+ * EPERM never falls back: a sandbox that forbids listening rejects every port. serve, view, edit,
+ * and render don't fall back.
+ *
+ * Pitfall: never choose a port by probing it at startup and binding it later. Another process,
+ * such as a second MCP server, can bind it in between. Bind, and handle the failure, instead.
+ *
+ * Once a listener is listening, its later "error" events are logged. An "error" event with
+ * no listener is an uncaught exception, which would end the whole process.
+ *
  * Shutdown gives notification WebSockets one second to receive the shutdown message
  * and finish their close handshake, then terminates remaining upgraded connections.
  * HTTP close waits for upgraded sockets too; closeAllConnections() does not close them.
@@ -213,6 +233,7 @@ import SecurityUtilities from "../core/SecurityUtilities";
 import Project from "../app/Project";
 import { ProjectInfoSuite } from "../info/IProjectInfoData";
 import ProjectInfoSet from "../info/ProjectInfoSet";
+import { parseOfferTypeHeader } from "../info/packaging/MarketplaceOfferType";
 import ProjectInfoUtilities from "../info/ProjectInfoUtilities";
 import IProjectMetaState from "../info/IProjectMetaState";
 import MinecraftMcpServer from "./MinecraftMcpServer";
@@ -275,22 +296,49 @@ export function buildDebugSlotConfig(ds: DedicatedServer): ISlotConfig {
 // Allow a local notification/close round-trip without delaying owned-server cleanup for ws's 30s timeout.
 const WEBSOCKET_SHUTDOWN_GRACE_MS = 1000;
 
+export type HttpServerListenErrorCode = "EADDRINUSE" | "EACCES" | "EPERM";
+
+const LISTEN_ERROR_REASONS: { [code in HttpServerListenErrorCode]: string } = {
+  EADDRINUSE: "The port is already in use. Stop the process using this address and try again.",
+  EACCES: "Permission denied. Check your network permissions or choose an allowed address and port.",
+  EPERM:
+    "The operating system or a sandbox doesn't allow this process to listen on local ports. " +
+    "Allow it to listen on this address, or run it outside the sandbox.",
+};
+
 /** An expected bind failure, with recovery guidance and the original diagnostic as its cause. */
 export class HttpServerListenError extends Error {
   constructor(
-    public readonly code: "EADDRINUSE" | "EACCES",
+    public readonly code: HttpServerListenErrorCode,
     public readonly address: string,
     public readonly port: number,
     public readonly protocol: "HTTP" | "HTTPS",
     cause: Error
   ) {
-    const reason =
-      code === "EADDRINUSE"
-        ? "The port is already in use. Stop the process using this address and try again."
-        : "Permission denied. Check your network permissions or choose an allowed address and port.";
-    super(`Cannot start ${protocol} server at ${address}:${port}. ${reason}`, { cause });
+    super(`Cannot start ${protocol} server at ${address}:${port}. ${LISTEN_ERROR_REASONS[code]}`, { cause });
     this.name = "HttpServerListenError";
   }
+}
+
+/** How init() picks the HTTP address and port. */
+export interface IHttpServerStartOptions {
+  /** Listen on this port instead of the environment's serverHostPort, which `mct serve` saves. */
+  port?: number;
+
+  /**
+   * Listen on this host instead of the environment's serverDomainName, which
+   * `mct setserverprops --domain` saves. localhost listens on 127.0.0.1. The MCP server's internal
+   * server passes localhost, so a saved 0.0.0.0 or LAN address can't expose it beyond this machine.
+   */
+  host?: string;
+
+  /**
+   * When the port is taken (EADDRINUSE) or reserved (EACCES), listen on a free port that the OS
+   * picks instead of failing. `port` then holds the port actually bound. The MCP server's internal
+   * server uses this so MCP servers in several agent sessions can share a machine. serve, view, and
+   * edit don't, because users browse to the port they chose.
+   */
+  fallbackToFreePort?: boolean;
 }
 
 export default class HttpServer {
@@ -347,6 +395,19 @@ export default class HttpServer {
     }
 
     return false;
+  }
+
+  /** URL local clients can reach, using the listener's actual address and assigned port. */
+  public get localUrl(): string {
+    const listener = this._httpServer ?? this._httpsServer;
+    const address = listener?.address();
+    if (!address || typeof address === "string") {
+      throw new Error("HTTP server is not listening.");
+    }
+
+    const host = address.address === "0.0.0.0" ? "127.0.0.1" : address.address === "::" ? "::1" : address.address;
+    const authority = host.includes(":") ? `[${host}]` : host;
+    return `${listener === this._httpServer ? "http" : "https"}://${authority}:${address.port}`;
   }
 
   /**
@@ -557,20 +618,24 @@ export default class HttpServer {
     this.processRequest = this.processRequest.bind(this);
   }
 
-  init(): Promise<void> {
-    this._startupPromise = this.startListening();
+  init(options: IHttpServerStartOptions = {}): Promise<void> {
+    this._startupPromise = this.startListening(options);
     return this._startupPromise;
   }
 
-  private async startListening(): Promise<void> {
+  private async startListening(options: IHttpServerStartOptions): Promise<void> {
     const requestListener = this.processRequest;
     this._isListeningMetaFlag = false;
 
-    if (this._localEnvironment && this._localEnvironment.serverHostPort) {
+    if (options.port !== undefined) {
+      this.port = options.port;
+    } else if (this._localEnvironment && this._localEnvironment.serverHostPort) {
       this.port = this._localEnvironment.serverHostPort;
     }
 
-    if (this._localEnvironment && this._localEnvironment.serverDomainName) {
+    if (options.host !== undefined) {
+      this.host = options.host;
+    } else if (this._localEnvironment && this._localEnvironment.serverDomainName) {
       this.host = this._localEnvironment.serverDomainName;
     }
 
@@ -583,7 +648,7 @@ export default class HttpServer {
       if (!this._sslConfig?.httpsOnly) {
         this._httpServer = http.createServer(requestListener);
         this.initWebSocketServer(this._httpServer);
-        await this.listen(this._httpServer, this.port, "HTTP");
+        await this.listenOnHttpPort(this._httpServer, options.fallbackToFreePort === true);
 
         const address = this._httpServer.address();
         if (address && typeof address !== "string") {
@@ -603,6 +668,31 @@ export default class HttpServer {
     }
   }
 
+  /**
+   * Listens on this.port. With fallbackToFreePort, a taken (EADDRINUSE) or reserved (EACCES, as in
+   * Windows' excluded port ranges) port falls back to a free port that the OS picks. EPERM isn't
+   * retried: a sandbox or the OS forbids listening at all, so another port would fail the same way.
+   */
+  private async listenOnHttpPort(server: http.Server, fallbackToFreePort: boolean): Promise<void> {
+    try {
+      await this.listen(server, this.port, "HTTP");
+    } catch (error) {
+      if (
+        !fallbackToFreePort ||
+        this.port === 0 ||
+        !(error instanceof HttpServerListenError) ||
+        error.code === "EPERM"
+      ) {
+        throw error;
+      }
+
+      Log.verbose(
+        `HTTP port ${this.port} isn't available (${error.code}), so the server is using a free port instead.`
+      );
+      await this.listen(server, 0, "HTTP");
+    }
+  }
+
   private listen(server: http.Server | https.Server, port: number, protocol: "HTTP" | "HTTPS"): Promise<void> {
     // Use IPv4 so clients can connect even when the OS resolves localhost to ::1.
     const address = this.host === "localhost" ? "127.0.0.1" : this.host;
@@ -613,11 +703,21 @@ export default class HttpServer {
       };
       const onListening = () => {
         cleanup();
+        // A listening server can still emit errors, such as a failed accept when the process runs
+        // out of file descriptors. Node throws an unhandled "error" event as an uncaught exception,
+        // which would end the whole process (in `mct mcp`, every tool with it), so log them instead.
+        server.on("error", (error: Error) => {
+          Log.debug(`${protocol} server reported an error after it started listening: ${error.message}`);
+        });
         resolve();
       };
       const onError = (error: unknown) => {
         cleanup();
-        if (error instanceof Error && "code" in error && (error.code === "EADDRINUSE" || error.code === "EACCES")) {
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          (error.code === "EADDRINUSE" || error.code === "EACCES" || error.code === "EPERM")
+        ) {
           if (Utilities.isDebug || process.env.MCT_DEBUG === "1") {
             Log.error(error.stack || error.message);
           }
@@ -2114,6 +2214,7 @@ export default class HttpServer {
         res.writeHead(200, {
           ...corsHeaders,
           "Content-Type": tempContent.contentType,
+          "Cache-Control": "no-store",
         });
         res.end(tempContent.content);
         return;
@@ -2590,6 +2691,18 @@ export default class HttpServer {
                 return;
               }
 
+              // Reject a bad offer type up front rather than silently skipping the checks it selects.
+              const { offerType, error: offerTypeError } = parseOfferTypeHeader(
+                req.headers["mctoffertype"],
+                typeof req.headers["mctsuite"] === "string" &&
+                  ProjectInfoSet.getSuiteFromString(req.headers["mctsuite"]) === ProjectInfoSuite.marketplace
+              );
+
+              if (offerTypeError) {
+                this.sendErrorRequest(400, offerTypeError, req, res);
+                return;
+              }
+
               const zipStorage = new ZipStorage();
 
               const contentUint = new Uint8Array(bodyContent);
@@ -2634,6 +2747,8 @@ export default class HttpServer {
                 // Server-side context: enable aggressive cleanup for memory efficiency
                 const pis = new ProjectInfoSet(packProject, suiteInst, excludeTests, undefined, undefined, undefined);
                 pis.skipWorldDataBlockCounts = req.headers["mctskipworldblockcounts"] === "true";
+
+                pis.marketplaceOfferType = offerType;
 
                 await pis.generateForProject();
 

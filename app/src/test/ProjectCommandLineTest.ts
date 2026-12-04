@@ -76,9 +76,10 @@ describe("addLootTable", async () => {
     assert.equal(project.items.length, 3);
   }).timeout(10000);
 
-  it("main validation should have 2 errors (which is expected, no manifest exists)", async () => {
+  it("main validation should only warn about the missing pack icon", async () => {
     assert(allProjectInfoSet);
-    assert.equal(allProjectInfoSet.errorFailWarnCount, 2, allProjectInfoSet.errorFailWarnString);
+    assert.equal(allProjectInfoSet.errorFailWarnCount, 1, allProjectInfoSet.errorFailWarnString);
+    assert.match(allProjectInfoSet.errorFailWarnString, /^WARNING: \[CPACKICON101\]/);
   }).timeout(10000);
 
   it("should generate loot table file", () => {
@@ -169,7 +170,8 @@ describe("exportAddonCommand", async () => {
 
     const process = spawn("node", [
       "./toolbuild/jsn/cli/index.mjs",
-      "exportaddon",
+      "export",
+      "addon",
       "-i",
       "./../samplecontent/simple/",
       "-o",
@@ -218,7 +220,8 @@ describe("exportWorldCommand", async () => {
 
     const process = spawn("node", [
       "./toolbuild/jsn/cli/index.mjs",
-      "exportworld",
+      "export",
+      "world",
       "-i",
       "./../samplecontent/simple/",
       "-o",
@@ -477,12 +480,15 @@ describe("fixCommandWritesFiles", () => {
       formatVersion3Count += manifest.format_version >= 3 ? 1 : 0;
     }
     assert.isAbove(formatVersion3Count, 0, "the addon sample should include format_version 3 manifests");
+    // aop_mobsbp runs commands from an animation timeline, so its version must stay put.
+    assert.notInclude(changed, path.join("behavior_packs", "aop_mobsbp", "manifest.json"));
+    assert.include(result.stdout, "behavior_packs/aop_mobsbp/manifest.json: Kept behavior pack min_engine_version");
 
     const afterFirstRun = hashFiles(project);
     const rerun = await runFix(["setnewestminengineversion", "-i", project]);
 
     assert.equal(rerun.exitCode, 0, rerun.stderr);
-    assert.include(rerun.stdout, "No min engine versions to update");
+    assert.equal(reportedCount(rerun.stdout, "min_engine_version"), 0, rerun.stdout);
     assert.deepEqual(changedFiles(afterFirstRun, hashFiles(project)), [], "a second run shouldn't change files");
   }).timeout(60000);
 
@@ -876,108 +882,6 @@ describe("infoCommandJson", async () => {
     const parsed = JSON.parse(jsonLine!);
     assert(parsed.name, "JSON should have a 'name' field");
     assert(typeof parsed.itemCount === "number", "JSON should have an 'itemCount' field");
-  }).timeout(10000);
-});
-
-describe("setCommandDryRun", async () => {
-  let exitCode: number | null = null;
-  const stdoutLines: string[] = [];
-  const stderrLines: string[] = [];
-
-  before(function (done) {
-    this.timeout(15000);
-
-    const process = spawn("node", [
-      "./toolbuild/jsn/cli/index.mjs",
-      "set",
-      "name",
-      "TestProjectName",
-      "-i",
-      "./../samplecontent/simple/",
-      "--dry-run",
-    ]);
-
-    collectLines(process.stdout, stdoutLines);
-    collectLines(process.stderr, stderrLines);
-
-    process.on("exit", (code) => {
-      exitCode = code;
-      done();
-    });
-  });
-
-  it("should exit with code 1", async () => {
-    assert.equal(exitCode, 1, "set doesn't support --dry-run");
-  }).timeout(10000);
-
-  it("should reject --dry-run before set runs", () => {
-    const allOutput = stdoutLines.join("\n") + stderrLines.join("\n");
-    assert(
-      stderrLines.join("\n").includes("`mct set` doesn't support --dry-run yet, so nothing was changed."),
-      "Should reject --dry-run. Got: " + allOutput
-    );
-    assert(!allOutput.toLowerCase().includes("temporarily disabled"), "set should not have run. Got: " + allOutput);
-  }).timeout(10000);
-});
-
-describe("setCommandInvalidProperty", async () => {
-  let exitCode: number | null = null;
-  const stdoutLines: string[] = [];
-  const stderrLines: string[] = [];
-
-  before(function (done) {
-    this.timeout(15000);
-
-    const process = spawn("node", [
-      "./toolbuild/jsn/cli/index.mjs",
-      "set",
-      "invalidprop",
-      "somevalue",
-      "-i",
-      "./../samplecontent/simple/",
-    ]);
-
-    collectLines(process.stdout, stdoutLines);
-    collectLines(process.stderr, stderrLines);
-
-    process.on("exit", (code) => {
-      exitCode = code;
-      done();
-    });
-  });
-
-  it("should exit with non-zero code", async () => {
-    assert.notEqual(exitCode, 0, "Invalid property should fail");
-  }).timeout(10000);
-
-  it("should report that set is temporarily disabled", () => {
-    const allOutput = stdoutLines.join("\n") + stderrLines.join("\n");
-    const hasDisableMessage = allOutput.toLowerCase().includes("temporarily disabled");
-    assert(hasDisableMessage, "Should mention temporary disablement. Got: " + stdoutLines.join(" | "));
-  }).timeout(10000);
-});
-
-describe("setCommandMissingValue", async () => {
-  let exitCode: number | null = null;
-  const stdoutLines: string[] = [];
-  const stderrLines: string[] = [];
-
-  before(function (done) {
-    this.timeout(15000);
-
-    const process = spawn("node", ["./toolbuild/jsn/cli/index.mjs", "set", "name", "-i", "./../samplecontent/simple/"]);
-
-    collectLines(process.stdout, stdoutLines);
-    collectLines(process.stderr, stderrLines);
-
-    process.on("exit", (code) => {
-      exitCode = code;
-      done();
-    });
-  });
-
-  it("should exit with non-zero code while disabled", async () => {
-    assert.notEqual(exitCode, 0, "set should be disabled");
   }).timeout(10000);
 });
 

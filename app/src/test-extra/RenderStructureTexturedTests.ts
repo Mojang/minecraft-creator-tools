@@ -61,7 +61,7 @@ async function collectLines(readable: Readable, data: string[]) {
 }
 
 /**
- * Tests for renderstructure command with cannon structure - WITH vanilla textures.
+ * Tests for the render structure command with cannon structure - WITH vanilla textures.
  * This test does NOT use --isolated, so it connects to mctools.dev for textures.
  */
 describe("renderStructureCommandCannonTextured", () => {
@@ -79,7 +79,8 @@ describe("renderStructureCommandCannonTextured", () => {
     // Note: NO --isolated flag - this will fetch textures from mctools.dev
     const process = spawn("node", [
       "./toolbuild/jsn/cli/index.mjs",
-      "renderstructure",
+      "render",
+      "structure",
       "--no-gpu",
       "cannon.mcstructure",
       "./test/results/renderStructureCommandCannonTextured/cannon.png",
@@ -157,7 +158,7 @@ describe("renderStructureCommandCannonTextured", () => {
 });
 
 /**
- * Tests for renderstructure command with piston double extender - WITH vanilla textures.
+ * Tests for the render structure command with piston double extender - WITH vanilla textures.
  * This test does NOT use --isolated, so it connects to mctools.dev for textures.
  */
 describe("renderStructureCommandDoubleExtenderTextured", () => {
@@ -175,7 +176,8 @@ describe("renderStructureCommandDoubleExtenderTextured", () => {
     // Note: NO --isolated flag - this will fetch textures from mctools.dev
     const process = spawn("node", [
       "./toolbuild/jsn/cli/index.mjs",
-      "renderstructure",
+      "render",
+      "structure",
       "--no-gpu",
       "double_extender.mcstructure",
       "./test/results/renderStructureCommandDoubleExtenderTextured/double_extender.png",
@@ -243,7 +245,7 @@ describe("renderStructureCommandDoubleExtenderTextured", () => {
 });
 
 /**
- * Tests for renderstructure command with redstone repeater clock - WITH vanilla textures.
+ * Tests for the render structure command with redstone repeater clock - WITH vanilla textures.
  * This test does NOT use --isolated, so it connects to mctools.dev for textures.
  */
 describe("renderStructureCommandRepeaterClockTextured", () => {
@@ -261,7 +263,8 @@ describe("renderStructureCommandRepeaterClockTextured", () => {
     // Note: NO --isolated flag - this will fetch textures from mctools.dev
     const process = spawn("node", [
       "./toolbuild/jsn/cli/index.mjs",
-      "renderstructure",
+      "render",
+      "structure",
       "--no-gpu",
       "repeater_clock.mcstructure",
       "./test/results/renderStructureCommandRepeaterClockTextured/repeater_clock.png",

@@ -223,6 +223,8 @@ export default class BrowserFolder extends FolderBase implements IFolder {
 
     this._lastLoadedPath = this.fullPath + BrowserStorage.slashFolderDelimiter;
     const listingContent = await localforage.getItem<string>(this.fullPath + BrowserStorage.slashFolderDelimiter);
+    // A stored listing that doesn't parse may be missing content (IFolder.loadFailed).
+    let listingFailed = false;
 
     if (listingContent != null) {
       this._lastSavedContent = listingContent;
@@ -232,6 +234,7 @@ export default class BrowserFolder extends FolderBase implements IFolder {
       try {
         folderState = JSON.parse(listingContent);
       } catch (e: any) {
+        listingFailed = true;
         Log.debugAlert("Failure to parse browser folder content JSON:" + e.toString());
       }
 
@@ -269,6 +272,7 @@ export default class BrowserFolder extends FolderBase implements IFolder {
       }
     }
 
+    this.loadFailed = listingFailed;
     this.updateLastLoadedOrSaved();
 
     return this.lastLoadedOrSaved as Date;

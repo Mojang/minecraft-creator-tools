@@ -1,0 +1,7 @@
+interface:
+  display_name: "Add Script"
+  short_description: "Add Script API behavior to Minecraft Bedrock add-ons"
+  icon_small: "./assets/icon-small.png"
+  icon_large: "./assets/icon.png"
+  brand_color: "#52A535"
+  default_prompt: "Use $add-script to make a doorbell block that rings when clicked."

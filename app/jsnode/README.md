@@ -75,11 +75,11 @@ Run `mct add --list-types` to see the other mobs, blocks, and items you can star
 <details>
 <summary><strong>More commands</strong></summary>
 
-- **Project:** `create` · `add` · `fix` · `set` · `setup` · `deploy` · `exportaddon` · `exportworld`
+- **Project:** `create` · `add` · `fix` · `setup` · `deploy` · `export addon` · `export world`
 - **Validation:** `validate` · `search` · `aggregatereports`
 - **Content:** `view` · `edit` · `autotest`
 - **Server:** `serve` · `mcp` · `dedicatedserve` · `passcodes` · `setserverprops` · `eula`
-- **Render:** `rendervanilla` · `rendermodel` · `renderstructure` · `renderbatch` · `buildstructure`
+- **Render:** `render vanilla` · `render model` · `render structure` · `render batch` · `buildstructure`
 - **World:** `world` · `ensureworld`
 - **Information:** `info` · `version` · `skills`
 

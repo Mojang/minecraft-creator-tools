@@ -90,7 +90,12 @@ export default class VsLocalUtilities implements ILocalUtilities {
     if (CreatorToolsHost.hostType === HostType.vsCodeWebService) {
       return HttpStorage.get(this.ensureEndsWithSlash(CreatorToolsHost.contentWebRoot) + path);
     } else {
-      return new VsFsStorage(this.context, this.ensureEndsWithSlash(this.extensionStorage.path) + path, "storage");
+      return new VsFsStorage(
+        this.context,
+        this.ensureEndsWithSlash(this.extensionStorage.path) + path,
+        "storage",
+        false
+      );
     }
   }
 

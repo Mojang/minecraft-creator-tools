@@ -4,6 +4,7 @@
 import React, { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import Log from "../../core/Log";
+import { DEFAULT_LOCALE, resolveLocale } from "./LocaleResolution";
 
 import enUSMessages from "../../locales/en_US.json";
 import bgBGMessages from "../../locales/bg_BG.json";
@@ -11,6 +12,7 @@ import csCZMessages from "../../locales/cs_CZ.json";
 import daDKMessages from "../../locales/da_DK.json";
 import deDEMessages from "../../locales/de_DE.json";
 import elGRMessages from "../../locales/el_GR.json";
+import enGBMessages from "../../locales/en_GB.json";
 import esESMessages from "../../locales/es_ES.json";
 import esMXMessages from "../../locales/es_MX.json";
 import fiFIMessages from "../../locales/fi_FI.json";
@@ -44,6 +46,7 @@ const messages: Record<string, Messages> = {
   da_DK: daDKMessages,
   de_DE: deDEMessages,
   el_GR: elGRMessages,
+  en_GB: enGBMessages,
   es_ES: esESMessages,
   es_MX: esMXMessages,
   fi_FI: fiFIMessages,
@@ -74,8 +77,8 @@ export interface ILocalizationProviderProps {
   locale?: string;
 }
 
-export const LocalizationProvider: React.FC<ILocalizationProviderProps> = ({ children, locale = "en_US" }) => {
-  const selectedLocale = messages[locale] ? locale : "en_US";
+export const LocalizationProvider: React.FC<ILocalizationProviderProps> = ({ children, locale = DEFAULT_LOCALE }) => {
+  const selectedLocale = messages[locale] ? locale : DEFAULT_LOCALE;
   const selectedMessages = { ...enUSMessages, ...messages[selectedLocale] };
   const bcp47Locale = selectedLocale.replace("_", "-");
 
@@ -103,21 +106,6 @@ export function getUserLocale(): string {
     return overrideLocale;
   }
 
-  const browserLocale = navigator.language || "en";
-  const fileFormatLocale = browserLocale.replace("-", "_");
-
-  if (messages[fileFormatLocale]) {
-    return fileFormatLocale;
-  }
-
-  if (messages[browserLocale]) {
-    return browserLocale;
-  }
-
-  const baseLocale = browserLocale.split(/[-_]/)[0];
-  if (messages[baseLocale]) {
-    return baseLocale;
-  }
-
-  return "en_US";
+  const shipped = Object.keys(messages).filter((locale) => locale !== "pseudo");
+  return resolveLocale(navigator.language || DEFAULT_LOCALE, shipped);
 }

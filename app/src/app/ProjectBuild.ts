@@ -183,6 +183,23 @@ export default class ProjectBuild implements IErrorable {
       "Script building '" + this.project.name + "'"
     );
 
+    // End the operation on every path, including early returns and exceptions, or the status
+    // area keeps showing it as active.
+    let completionMessage: string | undefined;
+    try {
+      completionMessage = await this._buildScripts();
+    } finally {
+      await this.project.creatorTools?.notifyOperationEnded(
+        operId,
+        completionMessage,
+        StatusTopic.scriptBuild,
+        this.isInErrorState
+      );
+    }
+  }
+
+  /** Builds the scripts; returns the status message to end the build operation with, if any. */
+  private async _buildScripts(): Promise<string | undefined> {
     const defaultBehaviorPack = await this.project.getDefaultBehaviorPack();
 
     if (defaultBehaviorPack === undefined) {
@@ -226,13 +243,7 @@ export default class ProjectBuild implements IErrorable {
             }
           } catch (e: any) {
             this._pushError("Failed to initialize build system: " + e.toString());
-            await this.project.creatorTools?.notifyOperationEnded(
-              operId,
-              "Unable to continue script building '" + this.project.name + "'",
-              StatusTopic.scriptBuild,
-              this.isInErrorState
-            );
-            return;
+            return "Unable to continue script building '" + this.project.name + "'";
           }
 
           ProjectBuild.isInitialized = true;
@@ -270,14 +281,11 @@ export default class ProjectBuild implements IErrorable {
           }
         }
 
-        await me.project.creatorTools?.notifyOperationEnded(
-          operId,
-          "Completed script building '" + this.project.name + "'",
-          StatusTopic.scriptBuild,
-          this.isInErrorState
-        );
+        return "Completed script building '" + this.project.name + "'";
       }
     }
+
+    return undefined;
   }
 
   async aggregateScripts(scriptFolder: IFolder) {

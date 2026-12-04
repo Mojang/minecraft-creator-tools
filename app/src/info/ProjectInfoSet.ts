@@ -40,6 +40,8 @@
  * - sharing: Checks for content to be shared
  * - sharingStrict: Sharing + additional strictness
  * - currentPlatformVersions: Version compatibility checks
+ * - marketplace: Marketplace submission packaging (zip layout, Store Art,
+ *   real image formats). Intent-dependent rules need marketplaceOfferType.
  *
  * KEY METHODS:
  * ------------
@@ -60,6 +62,14 @@
  * - info: IProjectInfo object with aggregated statistics
  * - itemsByStoragePath: Quick lookup by file path
  * - contentIndex: ContentIndex for text search across results
+ *
+ * HTML REPORT (getReportHtml):
+ * ----------------------------
+ * A standalone page that embeds getDataObject() in an inline <script> and renders it with
+ * DOM textContent. Pack names, descriptions, paths and messages are untrusted, so the data
+ * is serialized by stringifyForInlineScript (no literal <, >, & or U+2028/U+2029), and a
+ * per-report nonce CSP lets only the report's own scripts and styles run.
+ * Package.ensureData reads saved reports back by parsing the _addReportJson(...) call.
  *
  * GENERATOR OPTIONS:
  * ------------------
@@ -93,7 +103,11 @@ import { constants } from "../core/Constants";
 import Utilities from "../core/Utilities";
 import Log from "../core/Log";
 import { StatusTopic } from "../app/Status";
-import GeneratorRegistrations, { TestsToExcludeFromDefaultSuite } from "./registration/GeneratorRegistrations";
+import GeneratorRegistrations, {
+  MarketplaceSuiteGeneratorIds,
+  TestsToExcludeFromDefaultSuite,
+} from "./registration/GeneratorRegistrations";
+import { MarketplaceOfferType } from "./packaging/MarketplaceOfferType";
 import StorageUtilities from "../storage/StorageUtilities";
 import ContentIndex from "../core/ContentIndex";
 import IProjectMetaState from "./IProjectMetaState";
@@ -115,6 +129,34 @@ const ItemBatchSize = 500;
  *  Set high enough to accommodate legitimately large worlds (e.g. LevelDB loads). */
 const GeneratorTimeoutMs = 1_200_000; // 20 minutes
 const LoadContentTimeoutMs = 600_000; // 10 minutes
+
+/**
+ * Serializes a value for an inline <script> element. JSON.stringify leaves "</script>"
+ * and "<!--" intact, and the HTML parser acts on those before JavaScript runs. Writing
+ * <, > and & as \u escapes keeps them inert, and JSON.parse and JavaScript still decode
+ * the original text. U+2028 and U+2029 are escaped for engines older than ES2019.
+ */
+function stringifyForInlineScript(value: object): string {
+  return JSON.stringify(value).replace(
+    /[<>&\u2028\u2029]/g,
+    (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")
+  );
+}
+
+/**
+ * Returns a fresh nonce for the report's Content-Security-Policy. It must be
+ * unpredictable to whoever wrote the pack content embedded in the report.
+ */
+function createReportCspNonce(): string {
+  const webCrypto = (globalThis as { crypto?: { getRandomValues?: (array: Uint8Array) => Uint8Array } }).crypto;
+
+  if (webCrypto?.getRandomValues) {
+    const bytes = webCrypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  return Utilities.createRandomId(32);
+}
 
 /**
  * Controls how aggressively generators should constrain resource consumption.
@@ -175,6 +217,8 @@ export default class ProjectInfoSet {
   performAggressiveCleanup: boolean = false;
   constrainResourceConsumption: ResourceConsumptionConstraint = ResourceConsumptionConstraint.medium;
   skipWorldDataBlockCounts: boolean = false;
+  /** Offer type for the marketplace suite's intent-dependent rules; applied to generators that declare it. */
+  marketplaceOfferType?: MarketplaceOfferType;
 
   static _generatorsById: { [name: string]: IProjectInfoGenerator } = {};
   _isGenerating: boolean = false;
@@ -202,6 +246,9 @@ export default class ProjectInfoSet {
       case "currentplatform":
         return ProjectInfoSuite.currentPlatformVersions;
 
+      case "marketplace":
+        return ProjectInfoSuite.marketplace;
+
       default:
         return ProjectInfoSuite.defaultInDevelopment; // default is all infogenerators except cooperative add-on and sharing
     }
@@ -220,6 +267,9 @@ export default class ProjectInfoSet {
 
       case ProjectInfoSuite.currentPlatformVersions:
         return "currentplatform";
+
+      case ProjectInfoSuite.marketplace:
+        return "marketplace";
 
       default:
         return "all";
@@ -701,6 +751,10 @@ export default class ProjectInfoSet {
       }
     }
 
+    if (suite === ProjectInfoSuite.marketplace && MarketplaceSuiteGeneratorIds.includes(generator.id)) {
+      return true;
+    }
+
     return false;
   }
 
@@ -836,7 +890,7 @@ export default class ProjectInfoSet {
               onProgress(`Validating: ${gen.title}`, percent);
             }
 
-            GeneratorRegistrations.configureForSuite(gen, this.suite);
+            GeneratorRegistrations.configureForSuite(gen, this.suite, this.marketplaceOfferType);
 
             // Heartbeat: if a generator runs for more than a few seconds without finishing,
             // update the in-browser status message with elapsed time so the user can see that
@@ -969,7 +1023,7 @@ export default class ProjectInfoSet {
             const gen = itemGenerators[j];
 
             if ((!this._excludeTests || !this._excludeTests.includes(gen.id)) && this.matchesSuite(gen)) {
-              GeneratorRegistrations.configureForSuite(gen, this.suite);
+              GeneratorRegistrations.configureForSuite(gen, this.suite, this.marketplaceOfferType);
 
               try {
                 const itemGenStart = Date.now();
@@ -1629,9 +1683,18 @@ export default class ProjectInfoSet {
 
   getReportHtml(sourceName?: string, sourcePath?: string, sourceHash?: string): string {
     const lines = [];
+    const nonce = createReportCspNonce();
 
+    // The report embeds pack-supplied text, so only this report's own nonce-tagged
+    // scripts and styles may run. Package.ensureData parses the _addReportJson(...)
+    // call back out of saved reports, so keep that call's shape.
     lines.push("<html><head>");
-    lines.push("<script>");
+    lines.push('<meta charset="utf-8">');
+    lines.push(
+      `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; ` +
+        `style-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'">`
+    );
+    lines.push(`<script nonce="${nonce}">`);
     lines.push(`const _reportObjects = [];
 
 function _addReportJson(data) {
@@ -1641,8 +1704,8 @@ function _addReportJson(data) {
     const dataObject = this.getDataObject(sourceName, sourcePath, sourceHash);
 
     dataObject.index = undefined;
-    lines.push("_addReportJson(" + JSON.stringify(dataObject) + ");");
-    lines.push("</script><script>");
+    lines.push("_addReportJson(" + stringifyForInlineScript(dataObject) + ");");
+    lines.push(`</script><script nonce="${nonce}">`);
     lines.push(`
     function getDataName(name) {
       if (typeof name === "boolean" || typeof name === "number") {
@@ -1838,7 +1901,7 @@ function _addReportJson(data) {
     }
 
     </script>
-    <style>
+    <style nonce="${nonce}">
       body {
         font-family: Noto Sans, Arial, Helvetica, sans-serif;
         padding: 8px;
@@ -1867,7 +1930,7 @@ function _addReportJson(data) {
     </style>
     </head><body> 
 `);
-    lines.push("<script>");
+    lines.push(`<script nonce="${nonce}">`);
     lines.push("generateReports();");
     lines.push("</script>");
     lines.push("</body></html>");

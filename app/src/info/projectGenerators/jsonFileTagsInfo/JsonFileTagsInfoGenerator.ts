@@ -272,7 +272,7 @@ export default class JsonFileTagsInfoGenerator implements IProjectInfoGenerator 
           if (!file.fileContainerStorage) {
             const zipStorage = new ZipStorage();
 
-            zipStorage.storagePath = file.storageRelativePath + "#";
+            zipStorage.storagePath = StorageUtilities.getContainerStoragePath(file);
 
             // An unreadable container is PACKSIZE's finding to report, not a
             // reason to abort the JSON tag scan.

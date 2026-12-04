@@ -43,6 +43,7 @@ describe("Zip import size handling", function () {
     it("normalizes leading slashes and backslashes", () => {
       expect(SecurityUtilities.isContentPath("/Content/foo.json")).to.equal(true);
       expect(SecurityUtilities.isContentPath("Content\\foo.json")).to.equal(true);
+      expect(SecurityUtilities.isContentPath("content/foo.json")).to.equal(true);
     });
 
     it("rejects non-Content paths", () => {

@@ -73,6 +73,7 @@ const AllSuites: readonly ProjectInfoSuite[] = [
   ProjectInfoSuite.cooperativeAddOn,
   ProjectInfoSuite.sharing,
   ProjectInfoSuite.sharingStrict,
+  ProjectInfoSuite.marketplace,
 ];
 
 const SeverityNames: Record<number, string> = {

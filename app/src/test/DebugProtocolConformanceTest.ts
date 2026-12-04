@@ -29,7 +29,7 @@
  * - ../debugger/DebugMessageStreamParser.ts length-prefixed framing
  * - ../debugger/MinecraftDebugClient.ts     handshake + version-gated shapes
  * - ../debugger/DebuggerLifecycle.ts        failure classification
- * - ./DebugAdapterTest.ts                   pre-existing client/session tests
+ * - ./MinecraftDebugClient*Test.ts          client/session tests over a loopback mock endpoint
  */
 
 import { expect } from "chai";

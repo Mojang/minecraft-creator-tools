@@ -18,6 +18,10 @@ import * as vscode from "vscode";
 import Log from "../../core/Log";
 import IStorage from "../../storage/IStorage";
 import Project from "../../app/Project";
+import IInfoItemData from "../../info/IInfoItemData";
+import ValidationCache, { buildValidationToolResult, waitForProjectValidation } from "../ValidationCache";
+
+const VALIDATION_WAIT_MS = 20000;
 
 /**
  * Tool names - these must match the declarations in package.json
@@ -26,6 +30,7 @@ export const TOOL_VALIDATE_PROJECT = "mctools-validateProject";
 export const TOOL_GET_PROJECT_INFO = "mctools-getProjectInfo";
 export const TOOL_LIST_ENTITIES = "mctools-listEntities";
 export const TOOL_GET_ENTITY_INFO = "mctools-getEntityInfo";
+export const TOOL_LOOKUP_REFERENCE = "mctools-lookupBedrockReference";
 
 /**
  * Input types for tools
@@ -42,6 +47,11 @@ interface ListEntitiesInput {
   folderPath?: string;
 }
 
+interface LookupReferenceInput {
+  name: string;
+  kind?: string;
+}
+
 interface GetEntityInfoInput {
   identifier: string;
   folderPath?: string;
@@ -53,14 +63,17 @@ interface GetEntityInfoInput {
 export default class McToolsLmTools {
   private storageProvider: (uri: vscode.Uri) => IStorage | undefined;
   private projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>;
+  private validationCache: ValidationCache;
   private disposables: vscode.Disposable[] = [];
 
   constructor(
     storageProvider: (uri: vscode.Uri) => IStorage | undefined,
-    projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>
+    projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>,
+    validationCache: ValidationCache
   ) {
     this.storageProvider = storageProvider;
     this.projectProvider = projectProvider;
+    this.validationCache = validationCache;
   }
 
   /**
@@ -79,6 +92,7 @@ export default class McToolsLmTools {
       this.registerGetProjectInfoTool(context);
       this.registerListEntitiesTool(context);
       this.registerGetEntityInfoTool(context);
+      this.registerDisposable(context, vscode.lm.registerTool(TOOL_LOOKUP_REFERENCE, new LookupReferenceTool()));
 
       Log.debug("Minecraft Language Model Tools registered successfully");
     } catch (error) {
@@ -90,7 +104,7 @@ export default class McToolsLmTools {
    * Register the validateProject tool
    */
   private registerValidateProjectTool(context: vscode.ExtensionContext): void {
-    const tool = new ValidateProjectTool(this.projectProvider);
+    const tool = new ValidateProjectTool(this.projectProvider, this.validationCache);
     const disposable = vscode.lm.registerTool(TOOL_VALIDATE_PROJECT, tool);
     this.disposables.push(disposable);
     context.subscriptions.push(disposable);
@@ -126,6 +140,11 @@ export default class McToolsLmTools {
     context.subscriptions.push(disposable);
   }
 
+  private registerDisposable(context: vscode.ExtensionContext, disposable: vscode.Disposable): void {
+    this.disposables.push(disposable);
+    context.subscriptions.push(disposable);
+  }
+
   /**
    * Dispose of all registered tools
    */
@@ -156,9 +175,11 @@ async function getWorkspaceFolderUri(folderPath?: string): Promise<vscode.Uri | 
  */
 class ValidateProjectTool implements vscode.LanguageModelTool<ValidateProjectInput> {
   private projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>;
+  private validationCache: ValidationCache;
 
-  constructor(projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>) {
+  constructor(projectProvider: (uri: vscode.Uri) => Promise<Project | undefined>, validationCache: ValidationCache) {
     this.projectProvider = projectProvider;
+    this.validationCache = validationCache;
   }
 
   async invoke(
@@ -172,31 +193,39 @@ class ValidateProjectTool implements vscode.LanguageModelTool<ValidateProjectInp
       ]);
     }
 
-    const project = await this.projectProvider(uri);
-    if (!project) {
+    const validation = await waitForProjectValidation(
+      this.validationCache,
+      () => this.projectProvider(uri),
+      (project) => project.indevInfoSet,
+      VALIDATION_WAIT_MS,
+      token
+    );
+
+    if (validation.status === "unavailable") {
       return new vscode.LanguageModelToolResult([
         new vscode.LanguageModelTextPart(JSON.stringify({ error: "Could not load project" })),
       ]);
     }
 
-    // Run validation
-    const infoSet = project.indevInfoSet;
-    await infoSet.generateForProject();
-    const data = infoSet.getDataObject(undefined, undefined, undefined);
+    // Validation of a large project can outlast the tool call, so wait up to a budget
+    // and let the model call again for results while it keeps running.
+    if (validation.status !== "ready") {
+      return new vscode.LanguageModelToolResult([
+        new vscode.LanguageModelTextPart(
+          JSON.stringify({
+            status: "running",
+            message: "Validation is still running in the background. Call this tool again shortly for results.",
+          })
+        ),
+      ]);
+    }
 
-    // Summarize results
-    const summary = {
-      totalItems: data.items?.length || 0,
-      errors: data.items?.filter((i: any) => i.type === "error").length || 0,
-      warnings: data.items?.filter((i: any) => i.type === "warning").length || 0,
-      recommendations: data.items?.filter((i: any) => i.type === "recommendation").length || 0,
-      topIssues: data.items?.slice(0, 20).map((i: any) => ({
-        type: i.type,
-        generator: i.generatorId,
-        message: i.message,
-        file: i.file,
-      })),
-    };
+    const data = validation.project.indevInfoSet.getDataObject(undefined, undefined, undefined);
+    const items: IInfoItemData[] = data.items || [];
+    const summary = buildValidationToolResult(
+      items.map((i) => ({ itemType: i.iTp, generatorId: i.gId, message: i.m, projectItemPath: i.p })),
+      20
+    );
 
     return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(JSON.stringify(summary, null, 2))]);
   }
@@ -435,5 +464,38 @@ class GetEntityInfoTool implements vscode.LanguageModelTool<GetEntityInfoInput> 
     return {
       invocationMessage: `Getting info for entity: ${options.input.identifier}...`,
     };
+  }
+}
+
+/**
+ * Looks up commands, Molang, blocks, vanilla identifiers, and command enums in the engine-derived Bedrock
+ * Knowledge snapshot, so answers reflect the game version the user targets rather than model memory.
+ */
+class LookupReferenceTool implements vscode.LanguageModelTool<LookupReferenceInput> {
+  async invoke(
+    options: vscode.LanguageModelToolInvocationOptions<LookupReferenceInput>,
+    token: vscode.CancellationToken
+  ): Promise<vscode.LanguageModelToolResult> {
+    // Served by the Bedrock language server (desktop only); registered in BedrockLanguageClient.
+    let result: { markdown: string } | undefined;
+    try {
+      result = await vscode.commands.executeCommand(
+        "mctools.lookupReferenceData",
+        options.input.name,
+        options.input.kind
+      );
+    } catch {
+      result = undefined;
+    }
+    const text =
+      result?.markdown ?? "The Minecraft Bedrock language server isn't running, so no reference data is available.";
+    return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(text)]);
+  }
+
+  prepareInvocation(
+    options: vscode.LanguageModelToolInvocationPrepareOptions<LookupReferenceInput>,
+    token: vscode.CancellationToken
+  ): vscode.ProviderResult<vscode.PreparedToolInvocation> {
+    return { invocationMessage: `Looking up ${options.input.name} in Minecraft Bedrock reference data...` };
   }
 }

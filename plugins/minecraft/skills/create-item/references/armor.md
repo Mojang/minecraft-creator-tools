@@ -9,7 +9,9 @@ Bedrock armor uses two 64x32 textures laid out like the vanilla armor textures:
 - Layer 1 (`<material>_1.png`): helmet, chestplate, and boots.
 - Layer 2 (`<material>_2.png`): leggings.
 
-Save them in `resource_packs/<pack>/textures/models/armor/`. For a quick placeholder, a solid-color 64x32 PNG works (for example with `writeImageFileFromSvg` and a single `<rect>`). For a proper look, start from Mojang's vanilla textures in the `Mojang/bedrock-samples` GitHub repository (`resource_pack/textures/models/armor/iron_1.png` and `iron_2.png`) and recolor them, so the pixels line up with the armor geometry.
+Save them in `resource_packs/<pack>/textures/models/armor/` with Creator Tools' image tools, at unused filenames. If a tool says image writes aren't enabled, offer to create `.mct/mcp/prefs.json` as `references/icons.md` describes; never create it without the user's yes, and don't write the PNG some other way. For a quick placeholder, a solid-color 64x32 PNG works: `writeImageFileFromSvg` with a `width` of 64, a `height` of 32, and a single `<rect>`. For a proper look, start from Mojang's vanilla textures in the `Mojang/bedrock-samples` GitHub repository (`resource_pack/textures/models/armor/iron_1.png` and `iron_2.png`) and recolor them, so the pixels line up with the armor geometry.
+
+The image tools create new files only. When redrawing existing armor, choose an unused filename for each changed layer (for example `ruby_custom_1.png`), then use your agent's normal JSON-editing tools to update `description.textures.default` in each affected attachable's `minecraft:attachable` object to the new path without `.png`. Keep the old image, unrelated attachable fields, and enchanted-texture reference unchanged. Armor layers use attachable references, not `item_texture.json`; an inventory icon is a separate image handled by design-model step 5.
 
 ## 2. One attachable per armor piece
 
@@ -20,10 +22,10 @@ Create `resource_packs/<pack>/attachables/<item id>.json`. Example for a chestpl
   "format_version": "1.10.0",
   "minecraft:attachable": {
     "description": {
-      "identifier": "gems:ruby_chestplate",
+      "identifier": "tinker:brass_chestplate",
       "materials": { "default": "armor", "enchanted": "armor_enchanted" },
       "textures": {
-        "default": "textures/models/armor/ruby_1",
+        "default": "textures/models/armor/brass_1",
         "enchanted": "textures/misc/enchanted_actor_glint"
       },
       "geometry": { "default": "geometry.humanoid.armor.chestplate" },

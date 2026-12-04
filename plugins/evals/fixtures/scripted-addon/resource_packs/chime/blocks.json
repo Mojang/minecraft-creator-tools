@@ -1,0 +1,6 @@
+{
+  "chime:chime_block": {
+    "textures": "chime_chime_block",
+    "sound": "amethyst_block"
+  }
+}

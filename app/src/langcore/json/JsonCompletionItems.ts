@@ -14,10 +14,7 @@ import IFormDefinition from "../../dataform/IFormDefinition";
 import { FormMetadataProvider } from "../shared/FormMetadataProvider";
 import { IJsonPathResult } from "./JsonPathResolver";
 import { VANILLA_ENTITIES } from "../shared/MinecraftKnowledge";
-import {
-  ReferenceType,
-  getReferenceTypeFromPath,
-} from "../shared/MinecraftReferenceTypes";
+import { ReferenceType, getReferenceTypeFromPath } from "../shared/MinecraftReferenceTypes";
 
 /**
  * Completion item kind (platform-agnostic)
@@ -70,6 +67,11 @@ export interface ICompletionItem {
   isSnippet?: boolean;
   /** Whether this item is deprecated */
   deprecated?: boolean;
+  /**
+   * 0-based range the insert text replaces, when the editor's own word range would be wrong. It covers the whole
+   * token under the cursor, including any text after the cursor.
+   */
+  replaceRange?: { start: { line: number; character: number }; end: { line: number; character: number } };
 }
 
 /**

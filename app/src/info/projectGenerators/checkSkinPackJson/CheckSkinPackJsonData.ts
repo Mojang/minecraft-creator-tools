@@ -16,15 +16,17 @@ const rule = (spec: {
   title: string;
   defaultMessage?: string;
   severities?: readonly ValidationSeverity[];
+  description?: string;
 }): ValidationRuleDefinition =>
   defineValidationRule({
     generatorId: "CSPJ",
     ruleIndex: spec.ruleIndex,
     name: spec.name,
     title: spec.title,
+    description: spec.description,
     defaultMessage: spec.defaultMessage,
     severities: spec.severities ?? [InfoItemType.error],
-    suites: [ProjectInfoSuite.defaultInDevelopment],
+    suites: [ProjectInfoSuite.defaultInDevelopment, ProjectInfoSuite.marketplace],
     source: {
       file: "app/src/info/projectGenerators/checkSkinPackJson/CheckSkinPackJsonData.ts",
       symbol: `CheckSkinPackJsonTests.${spec.name[0].toUpperCase()}${spec.name.substring(1)}`,
@@ -86,6 +88,14 @@ export const CheckSkinPackJsonTests = {
     name: "invalidNumberOfSkins",
     title: "Invalid Number Of Skins",
     defaultMessage: "Maximum Allowable skins is: 80",
+  }),
+  // 117-120 are reserved by CheckSkinPackJsonUnwiredTests below.
+  TextureNotPng: rule({
+    ruleIndex: 121,
+    name: "textureNotPng",
+    title: "Skin Texture Is Not a PNG",
+    description:
+      "The Marketplace decodes each skin texture and rejects it unless its bytes are actually PNG. Checked only in the marketplace suite.",
   }),
 } as const;
 

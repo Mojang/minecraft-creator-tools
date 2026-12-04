@@ -2,7 +2,8 @@ $ mct validate -i simple -q
 cwd: <work>
 exit code: 0
 
-stdout: (empty)
+stdout:
+Validation findings: 0 errors, 0 warnings, 1 suggestion (1 project).
 
 stderr: (empty)
 
