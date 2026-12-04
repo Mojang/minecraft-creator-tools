@@ -1,0 +1,5 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Expression Field",
+  "description": "A field of a legacy Molang expression object ({ \"expression\": string, \"version\": int })."
+}
