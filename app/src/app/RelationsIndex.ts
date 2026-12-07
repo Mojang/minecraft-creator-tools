@@ -29,7 +29,8 @@
  * - Render controllers by controller ID
  * - Models by geometry identifier (one file → multiple identifiers)
  * - Loot tables by pack-relative path
- * - Textures by canonicalized relative path
+ * - Textures and UI textures by file name without its extension, built on first use, which narrows
+ *   the textures that a texture path in a script (TypeScriptDefinition) can resolve to
  *
  * ## Usage
  * ```typescript
@@ -54,6 +55,7 @@ import SpawnRulesBehaviorDefinition from "../minecraft/SpawnRulesBehaviorDefinit
 import { ProjectItemType } from "./IProjectItemData";
 import Project from "./Project";
 import ProjectItem from "./ProjectItem";
+import StorageUtilities from "../storage/StorageUtilities";
 
 /** Batch size for parallel content loading */
 const PRELOAD_BATCH_SIZE = 100;
@@ -94,6 +96,8 @@ export default class RelationsIndex {
 
   /** Loot tables indexed by canonicalized pack-relative path */
   lootTablesByPath = new Map<string, ProjectItem>();
+
+  private _texturesByFileBaseName: Map<string, ProjectItem[]> | undefined;
 
   /** Whether the index has been built */
   isBuilt = false;
@@ -177,6 +181,37 @@ export default class RelationsIndex {
   }
 
   private static readonly EMPTY_ITEMS: ProjectItem[] = [];
+
+  /** The project's textures and UI textures by file name, lowercase and without its extension ("shop" for shop.png). */
+  static groupTexturesByFileBaseName(project: Project): Map<string, ProjectItem[]> {
+    const texturesByName = new Map<string, ProjectItem[]>();
+
+    for (const itemType of [ProjectItemType.texture, ProjectItemType.uiTexture]) {
+      for (const item of project.getItemsByType(itemType)) {
+        if (item.projectPath) {
+          const name = StorageUtilities.getBaseFromName(StorageUtilities.getLeafName(item.projectPath)).toLowerCase();
+          const items = texturesByName.get(name);
+
+          if (items) {
+            items.push(item);
+          } else {
+            texturesByName.set(name, [item]);
+          }
+        }
+      }
+    }
+
+    return texturesByName;
+  }
+
+  /** groupTexturesByFileBaseName, computed once for this relations pass. */
+  getTexturesByFileBaseName(project: Project): Map<string, ProjectItem[]> {
+    if (!this._texturesByFileBaseName) {
+      this._texturesByFileBaseName = RelationsIndex.groupTexturesByFileBaseName(project);
+    }
+
+    return this._texturesByFileBaseName;
+  }
 
   /** Look up items in a map, returning empty array if not found */
   getItemsById(map: Map<string, ProjectItem[]>, id: string): ProjectItem[] {

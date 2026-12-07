@@ -126,6 +126,12 @@ export default class NodeFolder extends FolderBase implements IFolder {
 
     let isSuccess = true;
 
+    if (this.storage.confineWrites) {
+      this.storage.deleteFolderInsideRoot(this.fullPath);
+      this.removeMeFromParent();
+      return true;
+    }
+
     if (fs.existsSync(this.fullPath)) {
       try {
         fs.rmdirSync(this.fullPath, {
@@ -201,23 +207,24 @@ export default class NodeFolder extends FolderBase implements IFolder {
         throw new Error("Could not move folder; folder exists at specified path: " + newStorageRelativePath);
       }
 
-      // Compute new full path from current _path before any in-memory changes.
-      // _path holds the parent directory, so _path + newFolderName = target location.
-      let parentPath = this._path;
-      if (!parentPath.endsWith(NodeStorage.platformFolderDelimiter)) {
-        parentPath += NodeStorage.platformFolderDelimiter;
-      }
-      const newFullPath = parentPath + newFolderName;
+      // Compute the new full path under the new parent before any in-memory changes.
+      const newParentPath = (newParentFolder as NodeFolder).fullPath;
+      const newFullPath = NodeStorage.ensureEndsWithDelimiter(newParentPath) + newFolderName;
 
       // Perform disk rename FIRST. If this throws (e.g., EPERM from OneDrive/antivirus),
       // in-memory state is still clean and callers can fall back to copy+delete.
       Log.verbose("Renaming folder from: " + oldFullPath + " to " + newFullPath);
-      fs.renameSync(oldFullPath, newFullPath);
+      if (this.storage.confineWrites) {
+        this.storage.renameInsideRoot(oldFullPath, newFullPath);
+      } else {
+        fs.renameSync(oldFullPath, newFullPath);
+      }
 
       // Disk rename succeeded — now update in-memory state to match.
       this._parentFolder._removeExistingFolderFromParent(this);
 
       this._parentFolder = newParentFolder as NodeFolder;
+      this._path = newParentPath;
 
       this._name = newFolderName;
       (newParentFolder as NodeFolder)._addExistingFolderToParent(this);
@@ -229,10 +236,30 @@ export default class NodeFolder extends FolderBase implements IFolder {
   }
 
   async exists(): Promise<boolean> {
+    // Guarded storage doesn't follow a link to find out (see NodeStorage.statWithoutFollowingLinks).
+    if (this.storage.skipSymbolicLinks) {
+      const found = this.storage.statWithoutFollowingLinks(this.fullPath);
+
+      return found.state === "ok" && found.stats.isDirectory();
+    }
+
     return fs.existsSync(this.fullPath);
   }
 
   async ensureExists(): Promise<boolean> {
+    if (this.storage.confineWrites) {
+      const readOnlyReason = this.storage.strictReadOnlyReason;
+
+      if (readOnlyReason && !fs.existsSync(this.fullPath)) {
+        throw new Error(`Can't create '${this.fullPath}': ${readOnlyReason}`);
+      }
+
+      // Checks each folder on the way even when this one exists, since existsSync follows links.
+      this.storage.ensureFolderInsideRoot(this.fullPath);
+
+      return true;
+    }
+
     const exists = fs.existsSync(this.fullPath);
 
     if (!exists) {
@@ -489,6 +516,11 @@ export default class NodeFolder extends FolderBase implements IFolder {
       throw new Error(`Can't save '${filePath}': ${readOnlyReason}`);
     }
 
+    if (this.storage.confineWrites) {
+      this.storage.writeFileInsideRoot(filePath, JSON.stringify(obj, null, 2));
+      return;
+    }
+
     fs.writeFileSync(filePath, JSON.stringify(obj, null, 2), {
       encoding: "utf8",
     });
@@ -558,8 +590,31 @@ export default class NodeFolder extends FolderBase implements IFolder {
 
     // Log.debug("Reading details on folder '" + this.fullPath + "'");
 
+    // Guarded storage looks the folder up without following links first, so a handle made for a linked name
+    // (ensureFolder makes one for any name) isn't followed even to see whether it's there.
+    const guardedState = this.storage.skipSymbolicLinks
+      ? this.storage.statWithoutFollowingLinks(this.fullPath).state
+      : undefined;
+    if (guardedState === "link" || guardedState === "missing") {
+      if (guardedState === "link") {
+        this.storage.skipped.links++;
+      }
+      this.updateLastLoadedOrSaved();
+      return this.lastLoadedOrSaved as Date;
+    }
+
     if (fs.existsSync(this.fullPath)) {
+      // ensureFolder makes a handle for any name, including one that's (or goes through) a link, which listings
+      // skip. A folder whose real path is outside the storage's folder isn't listed either.
+      if (this.storage.skipSymbolicLinks && this._parentFolder && !this.storage.isFolderInsideRoot(this.fullPath)) {
+        this.storage.skipped.links++;
+        this.updateLastLoadedOrSaved();
+        return this.lastLoadedOrSaved as Date;
+      }
+
       const results = fs.readdirSync(this.fullPath);
+      const linkedEntryNames: string[] = [];
+      this.linkedEntryNames = linkedEntryNames;
 
       results.forEach((fileOrFolderName: string) => {
         let filePath = this.fullPath;
@@ -575,6 +630,7 @@ export default class NodeFolder extends FolderBase implements IFolder {
           const stat = this.storage.skipSymbolicLinks ? fs.lstatSync(filePath) : fs.statSync(filePath);
           if (stat.isSymbolicLink()) {
             this.storage.skipped.links++;
+            linkedEntryNames.push(fileOrFolderName);
           }
 
           if (stat.isDirectory() && !StorageUtilities.isIgnorableChildFolder(this, fileOrFolderName)) {

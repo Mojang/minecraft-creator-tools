@@ -28,8 +28,10 @@
 import { Command } from "commander";
 import { ICommandMetadata, CommandBase } from "../../core/ICommand";
 import { ICommandContext, ErrorCodes } from "../../core/ICommandContext";
+import { JsonProjectResults } from "../../core/JsonProjectResults";
 import { TaskType } from "../../ClUtils";
 import ProjectExporter from "../../../app/ProjectExporter";
+import { describeExportFailure } from "../../core/ExportFailure";
 import StorageUtilities from "../../../storage/StorageUtilities";
 import NodeStorage from "../../../local/NodeStorage";
 import { ProjectItemType } from "../../../app/IProjectItemData";
@@ -64,7 +66,10 @@ export class ExportAddonCommand extends CommandBase {
         command: "mct export addon -i ./myproj -o ./out --of ./out/myproj.mcpack --json",
       },
     ],
-    learnMore: [`JSON results use schema ${JSON_RECORD.schemaVersion}, with one record per project.`],
+    learnMore: [
+      `With --json, one project prints a record with schema ${JSON_RECORD.schemaVersion}. Several projects print ` +
+        "one document instead, with a record per project in its results.",
+    ],
   };
 
   configure(cmd: Command): void {
@@ -112,100 +117,85 @@ export class ExportAddonCommand extends CommandBase {
       return;
     }
 
-    for (const project of context.projects) {
-      try {
-        await project.inferProjectItemsFromFiles();
+    const results = new JsonProjectResults(context, JSON_RECORD.command);
+    try {
+      for (const project of context.projects) {
+        try {
+          await project.inferProjectItemsFromFiles();
 
-        // Suppress the human "Packaging project:" line when in JSON mode so
-        // that scripts merging stdout+stderr (or capturing only stdout via the
-        // logger's data() channel) get a clean parseable result.
-        if (!context.json) {
-          context.log.info(`Packaging project: ${project.name}`);
-        }
+          // Suppress the human "Packaging project:" line when in JSON mode so
+          // that scripts merging stdout+stderr (or capturing only stdout via the
+          // logger's data() channel) get a clean parseable result.
+          if (!context.json) {
+            context.log.info(`Packaging project: ${project.name}`);
+          }
 
-        if (context.dryRun) {
+          if (context.dryRun) {
+            if (context.json) {
+              results.add({ ...JSON_RECORD, project: project.name, dryRun: true, success: true });
+            } else {
+              context.log.info("Dry run: would export addon for project: " + project.name);
+            }
+            continue;
+          }
+
+          const bytes = await ProjectExporter.generateMCAddonAsZip(context.creatorTools, project, false);
+
+          if (!bytes || !(bytes instanceof Uint8Array) || bytes.length === 0) {
+            const error = describeExportFailure(project, "export");
+
+            if (context.json) {
+              results.add({ ...JSON_RECORD, project: project.name, success: false, error }, { failed: true });
+            } else {
+              context.log.error(error);
+            }
+            context.setExitCode(ErrorCodes.VALIDATION_ERROR);
+            continue;
+          }
+
+          // Determine output path: use --of if specified, otherwise auto-generate in output folder
+          let folderPath: string;
+          let filePath: string;
+          let resolvedFormat: AddonFormat;
+          let resolvedExtension: string;
+
+          if (context.outputFile) {
+            // Honor the user's exact filename and extension. Report whichever extension they used.
+            const resolvedOutputFile = path.isAbsolute(context.outputFile)
+              ? context.outputFile
+              : path.resolve(process.cwd(), context.outputFile);
+            folderPath = path.dirname(resolvedOutputFile);
+            filePath = path.basename(resolvedOutputFile);
+            const ext = path.extname(filePath).toLowerCase();
+            if (ext === ".mcaddon") {
+              resolvedFormat = "mcaddon";
+              resolvedExtension = ".mcaddon";
+            } else if (ext === ".mcpack") {
+              resolvedFormat = "mcpack";
+              resolvedExtension = ".mcpack";
+            } else {
+              // Unknown user-supplied extension — still report what was actually written.
+              resolvedFormat = "mcpack";
+              resolvedExtension = ext || ".mcpack";
+            }
+          } else {
+            folderPath = context.outputFolder || ".";
+            // Pull --format from this command's options (set in configure()).
+            const formatOption = (context.commandOptions?.format as string) || "auto";
+            resolvedFormat = this.resolveFormat(project, formatOption);
+            resolvedExtension = resolvedFormat === "mcaddon" ? ".mcaddon" : ".mcpack";
+            filePath = project.name + resolvedExtension;
+          }
+
+          const ns = new NodeStorage(folderPath, "");
+          await ns.rootFolder.ensureExists();
+          const file = ns.rootFolder.ensureFile(filePath);
+
+          file.setContent(bytes);
+          await ns.rootFolder.saveAll();
+
           if (context.json) {
-            context.log.data(
-              JSON.stringify({
-                ...JSON_RECORD,
-                project: project.name,
-                dryRun: true,
-                success: true,
-              })
-            );
-          } else {
-            context.log.info("Dry run: would export addon for project: " + project.name);
-          }
-          continue;
-        }
-
-        const bytes = await ProjectExporter.generateMCAddonAsZip(context.creatorTools, project, false);
-
-        if (!bytes || !(bytes instanceof Uint8Array) || bytes.length === 0) {
-          if (context.json) {
-            context.log.data(
-              JSON.stringify({
-                ...JSON_RECORD,
-                project: project.name,
-                success: false,
-                error: "Failed to generate addon package — the project may have script build errors.",
-              })
-            );
-          } else {
-            context.log.error(
-              "Failed to generate addon package for project: " +
-                project.name +
-                ". The project may have script build errors — check messages above."
-            );
-          }
-          context.setExitCode(ErrorCodes.VALIDATION_ERROR);
-          continue;
-        }
-
-        // Determine output path: use --of if specified, otherwise auto-generate in output folder
-        let folderPath: string;
-        let filePath: string;
-        let resolvedFormat: AddonFormat;
-        let resolvedExtension: string;
-
-        if (context.outputFile) {
-          // Honor the user's exact filename and extension. Report whichever extension they used.
-          const resolvedOutputFile = path.isAbsolute(context.outputFile)
-            ? context.outputFile
-            : path.resolve(process.cwd(), context.outputFile);
-          folderPath = path.dirname(resolvedOutputFile);
-          filePath = path.basename(resolvedOutputFile);
-          const ext = path.extname(filePath).toLowerCase();
-          if (ext === ".mcaddon") {
-            resolvedFormat = "mcaddon";
-            resolvedExtension = ".mcaddon";
-          } else if (ext === ".mcpack") {
-            resolvedFormat = "mcpack";
-            resolvedExtension = ".mcpack";
-          } else {
-            // Unknown user-supplied extension — still report what was actually written.
-            resolvedFormat = "mcpack";
-            resolvedExtension = ext || ".mcpack";
-          }
-        } else {
-          folderPath = context.outputFolder || ".";
-          // Pull --format from this command's options (set in configure()).
-          const formatOption = (context.commandOptions?.format as string) || "auto";
-          resolvedFormat = this.resolveFormat(project, formatOption);
-          resolvedExtension = resolvedFormat === "mcaddon" ? ".mcaddon" : ".mcpack";
-          filePath = project.name + resolvedExtension;
-        }
-
-        const ns = new NodeStorage(folderPath, "");
-        await ns.rootFolder.ensureExists();
-        const file = ns.rootFolder.ensureFile(filePath);
-
-        file.setContent(bytes);
-        await ns.rootFolder.saveAll();
-
-        if (context.json) {
-          context.log.data(
-            JSON.stringify({
+            results.add({
               ...JSON_RECORD,
               project: project.name,
               success: true,
@@ -213,26 +203,28 @@ export class ExportAddonCommand extends CommandBase {
               format: resolvedFormat,
               extension: resolvedExtension,
               bytes: bytes.length,
-            })
-          );
-        } else {
-          context.log.success(`Exported: ${filePath}`);
-        }
-      } catch (err) {
-        if (context.json) {
-          context.log.data(
-            JSON.stringify({
+            });
+          } else {
+            context.log.success(`Exported: ${filePath}`);
+          }
+        } catch (err) {
+          if (context.json) {
+            // The record a single project prints has no project name; the envelope's names it.
+            const record = {
               ...JSON_RECORD,
               success: false,
               error: err instanceof Error ? err.message : String(err),
-            })
-          );
-        } else {
-          context.log.error("Failed to export addon: " + (err instanceof Error ? err.message : String(err)));
+            };
+            results.add(record, { failed: true, inEnvelope: { ...record, project: project.name } });
+          } else {
+            context.log.error("Failed to export addon: " + (err instanceof Error ? err.message : String(err)));
+          }
+          context.setExitCode(ErrorCodes.VALIDATION_ERROR);
+          continue;
         }
-        context.setExitCode(ErrorCodes.VALIDATION_ERROR);
-        continue;
       }
+    } finally {
+      results.emit();
     }
 
     this.logComplete(context);

@@ -23,6 +23,13 @@ export default interface IFile extends IStorageObject {
   content: string | Uint8Array | null;
   lastLoadedOrSaved: Date | null;
   isContentLoaded: boolean;
+
+  /**
+   * Whether the file is there but its content as loaded couldn't be used: NodeFile couldn't read it (guarded
+   * storage refused it, or the read failed), or Pack.ensureManifest couldn't parse a manifest and replaced it
+   * in memory. Its real content is unknown or unusable, even if content was set in memory since.
+   */
+  loadFailed?: boolean;
   needsSave: boolean;
   fileContainerStorage: IStorage | null;
   extendedPath: string;

@@ -9,6 +9,7 @@ import Log from "../../../core/Log";
 import * as fs from "fs";
 import * as path from "path";
 import * as childProcess from "child_process";
+import { applyPasscodeOptions, describePasscode, isInteractiveTerminal } from "../server/ServerPasscodes";
 
 /**
  * Start a local web server to edit Minecraft content in the browser.
@@ -27,7 +28,7 @@ export class EditCommand extends CommandBase implements ICommand {
     isEditInPlace: true,
     isLongRunning: true,
     category: "Content",
-    globalOptionGroups: ["input", "ssl"],
+    globalOptionGroups: ["input", "passcodes", "ssl"],
     examples: [{ command: "mct edit -i ./my-project" }],
   };
 
@@ -78,7 +79,8 @@ export class EditCommand extends CommandBase implements ICommand {
       return;
     }
 
-    // Generate passcodes for authentication
+    // Use passcodes from flags, and generate the rest
+    applyPasscodeOptions(context);
     await localEnv.setDefaults();
 
     // Set the port AFTER setDefaults() to ensure it's not overwritten
@@ -118,22 +120,15 @@ export class EditCommand extends CommandBase implements ICommand {
     // Enable edit mode
     httpServer.setEditMode(true);
 
-    // Build the URL with auto-login passcode
-    const editUrl = `http://localhost:${editPort}/?mode=project&contentUrl=/api/content/#tempPasscode=${editPasscode}`;
+    // The browser opens with the passcode in the URL's fragment, so it signs in, but the printed URL never
+    // carries it (see ServerPasscodes).
+    const serverUrl = httpServer.clientUrl;
+    const pageUrl = `${serverUrl}/?mode=project&contentUrl=/api/content/`;
 
-    log.info(`\nStarting content editor server on http://localhost:${editPort}`);
-    log.info(`Opening browser to: ${editUrl}`);
-    log.warn(
-      `Authenticated users of http://localhost:${editPort} can edit files at ${path.resolve(contentPath)} in this mode.`
-    );
+    log.info(`\nStarting content editor server on ${serverUrl}`);
+    this.reportPageUrl(context, pageUrl, editPasscode);
+    log.warn(`Authenticated users of ${serverUrl} can edit files at ${path.resolve(contentPath)} in this mode.`);
     log.info(`\nPress Ctrl+C to stop the server.\n`);
-
-    // Open the browser unless MCT_NO_OPEN_BROWSER is set
-    if (!process.env.MCT_NO_OPEN_BROWSER) {
-      this.openBrowser(editUrl);
-    } else {
-      log.info("Browser auto-open disabled (MCT_NO_OPEN_BROWSER is set)");
-    }
 
     // Keep the process alive until the web server is closed or the process is terminated.
     await new Promise<void>((resolve) => {
@@ -146,7 +141,39 @@ export class EditCommand extends CommandBase implements ICommand {
     return;
   }
 
-  private openBrowser(url: string): void {
+  /**
+   * Opens the page signed in, unless MCT_NO_OPEN_BROWSER is set, and prints its URL and how to sign in, without the
+   * passcode in the URL.
+   */
+  private reportPageUrl(context: ICommandContext, pageUrl: string, passcode: string): void {
+    const { log } = context;
+
+    if (!process.env.MCT_NO_OPEN_BROWSER) {
+      log.info(`Opening ${pageUrl} in your browser.`);
+      this.openBrowser(pageUrl + "#tempPasscode=" + passcode, pageUrl);
+    } else {
+      log.info(`Open ${pageUrl} in your browser. (MCT_NO_OPEN_BROWSER is set, so it doesn't open by itself.)`);
+    }
+
+    // The web UI signs in with a #tempPasscode= fragment when the page loads, and then removes it from the
+    // address (AppMain). Browsers don't send fragments to the server. Adding one to a page that's already open
+    // doesn't load the page again, so the address has to be opened in a new tab.
+    log.info("To sign in from another browser, open that address with #tempPasscode=<passcode> added, in a new tab.");
+
+    log.info(
+      describePasscode(
+        {
+          label: "Passcode",
+          passcode,
+          flag: "--adminpc",
+          setByFlag: !!context.server.adminPasscode,
+        },
+        isInteractiveTerminal()
+      )
+    );
+  }
+
+  private openBrowser(url: string, displayUrl: string): void {
     const platform = process.platform;
 
     try {
@@ -160,7 +187,7 @@ export class EditCommand extends CommandBase implements ICommand {
         childProcess.spawn("xdg-open", [url], { detached: true, stdio: "ignore" }).unref();
       }
     } catch {
-      Log.debug("Could not automatically open browser. Please navigate to: " + url);
+      Log.debug("Could not automatically open browser. Please navigate to: " + displayUrl);
     }
   }
 }

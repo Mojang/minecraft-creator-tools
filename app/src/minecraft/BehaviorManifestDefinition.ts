@@ -431,7 +431,7 @@ export default class BehaviorManifestDefinition implements IDefinition {
     for (let i = 0; i < this.definition.modules.length; i++) {
       const mod = this.definition.modules[i];
 
-      if (mod.type && mod.type.toLowerCase() === "script") {
+      if (typeof mod?.type === "string" && mod.type.toLowerCase() === "script") {
         return mod;
       }
     }
@@ -449,7 +449,7 @@ export default class BehaviorManifestDefinition implements IDefinition {
     for (let i = 0; i < this.definition.modules.length; i++) {
       const mod = this.definition.modules[i];
 
-      if (mod.type && mod.type.toLowerCase() === "script") {
+      if (typeof mod?.type === "string" && mod.type.toLowerCase() === "script") {
         return mod;
       }
     }

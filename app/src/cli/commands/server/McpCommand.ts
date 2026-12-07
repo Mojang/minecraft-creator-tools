@@ -95,7 +95,7 @@ export class McpCommand extends CommandBase {
       context.log.verbose("Started from an agent plugin's install folder, so no default working folder is set.");
     }
 
-    await mcpServer.startStdio(context.creatorTools, context.localEnv, workingFolder);
+    await mcpServer.startStdio(context.creatorTools, context.localEnv, workingFolder, context.inputFolderSpecified);
 
     // Keep the process alive - MCP server runs via event handlers on stdin/stdout
     // Without this, the CLI framework would exit after execute() returns

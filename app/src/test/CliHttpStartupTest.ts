@@ -772,7 +772,7 @@ http.Server.prototype.listen = function (port, address) {
         if (
           options.onReady &&
           !didBecomeReady &&
-          /(?:Web UI available at:|Opening browser to:)[^\r\n]+\r?\n/.test(stdout)
+          /(?:Web UI available at:|in your browser)[^\r\n]*\r?\n/.test(stdout)
         ) {
           didBecomeReady = true;
           readyWork = options.onReady(stdout).then(
@@ -808,7 +808,7 @@ http.Server.prototype.listen = function (port, address) {
     assert.equal(run.exitCode, 1, JSON.stringify(run));
     assert.equal(run.signal, null, "A timeout or signal is not an exit-code regression oracle.");
     assert.doesNotMatch(run.stdout + run.stderr, STACK_OR_UNCAUGHT);
-    assert.doesNotMatch(run.stdout + run.stderr, /Web UI available at:|Opening browser to:/);
+    assert.doesNotMatch(run.stdout + run.stderr, /Web UI available at:|in your browser/);
     assert.match(run.stderr, /Cannot start HTTP server at 127\.0\.0\.1:\d+/);
     if (json) {
       assert.equal(run.stdout, "", "A startup failure must not corrupt machine-readable stdout.");
@@ -884,29 +884,31 @@ http.Server.prototype.listen = function (port, address) {
     const probeControl = command === "serve" ? "" : " with controlled IPv4 availability probes";
     it(`announces ${command} only after listening and releases its port after owned-child termination${probeControl}`, async function () {
       await closeListener(occupant);
-      const args = command === "serve" ? [command, "--port", String(port)] : [command];
+      // Passcodes never appear in output that's kept, so set them, and check that neither is printed.
+      const passcodes = ["--adminpc", "startad1", "--fullropc", "startro1"];
+      const args = command === "serve" ? [command, "--port", String(port), ...passcodes] : [command, ...passcodes];
       let servingPort = 0;
       const run = await runCli(args, {
         ipv4Probes: command !== "serve",
         onReady: async (output) => {
-          const match = /http:\/\/localhost:(\d+)(?:\/\S*#tempPasscode=(\S+))?/.exec(output);
+          const match = /http:\/\/(?:localhost|127\.0\.0\.1):(\d+)/.exec(output);
           assert(match, output);
           servingPort = Number(match[1]);
           if (command === "serve") {
             assert.equal(servingPort, port);
-            const response = await request(servingPort, "/api/eulaStatus", match[2]);
+            const response = await request(servingPort, "/api/eulaStatus", "startad1");
             assert.equal(response.status, 200, response.body);
             assert.equal(JSON.parse(response.body).eulaAccepted, false, response.body);
+            assert.equal((await request(servingPort, "/mcp")).status, 401, "serve's /mcp needs a passcode.");
           } else {
-            const passcodeMatch = /Opening browser to: \S*#tempPasscode=(\S+)/.exec(output);
-            assert(passcodeMatch, output);
-            const response = await request(servingPort, "/api/content/example.json", passcodeMatch[1]);
+            const response = await request(servingPort, "/api/content/example.json", "startro1");
             assert.equal(response.status, 200, response.body);
             assert.deepEqual(JSON.parse(response.body), { owned: true });
             assert.equal((await request(servingPort, "/mcp")).status, 404);
           }
         },
       });
+      assert.doesNotMatch(run.stdout + run.stderr, /startad1|startro1|tempPasscode=[a-z0-9]/i);
       // child.kill("SIGTERM") is abrupt on Windows; direct lifecycle tests cover graceful cleanup.
       const expectedTermination =
         process.platform === "win32" ? { exitCode: null, signal: "SIGTERM" } : { exitCode: 0, signal: null };

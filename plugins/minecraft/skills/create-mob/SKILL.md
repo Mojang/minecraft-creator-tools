@@ -58,15 +58,15 @@ A typical definition:
 }
 ```
 
-Every drop must be a real item. If the user names one vanilla Minecraft doesn't have, add it to `itemTypes` in the same call and drop it by its full ID, as above; a drop without a namespace is read as `minecraft:<id>`. Don't quietly swap in a similar vanilla item (a `minecraft:bone` for a troll tusk).
+Every drop must be a real item. If the user names one vanilla Minecraft doesn't have, add it to `itemTypes` in the same call and drop it by its full ID, as above; a drop without a namespace is read as `minecraft:<id>`. Don't quietly swap in a similar vanilla item (a `minecraft:bone` for a troll tusk). The example's `itemTypes` entry is shortened: with only a `color`, the generator draws a placeholder icon. Give every new item an `icon`, a 16x16 pixel-art silhouette of the object on a transparent background, with a dark outline and at least four colors, following the create-item skill's step 6, "Icon" (`getSkill` with `create-item`, or `mct skills create-item`), and preview it with `renderProjectContent`.
 
 Use `components` for anything traits don't cover; they're native Minecraft components and override trait defaults.
 
 ## 4. Check what was generated
 
-The generator doesn't report everything it skipped, so compare the files with the request. Known gaps as of Creator Tools 0.18:
+Read the tool's warnings: they name fields it ignored and values it couldn't apply. Then compare the files with the request. Known gaps as of Creator Tools 0.18:
 
-- **Unknown fields are silently dropped**, so if a value you passed isn't in the output, check its name against the input schema. The summary can also say "0 loot tables / 0 spawn rules" when inline `drops` and `spawning` created them; trust the files.
+- **Unknown fields are ignored**, and the tool's warnings name them, so if a value you passed isn't in the output, check its name against the input schema. The summary can also say "0 loot tables / 0 spawn rules" when inline `drops` and `spawning` created them; trust the files.
 - **`drops[].chance` and `killedByPlayer` aren't applied.** Add conditions to the entry in `loot_tables/entities/<id>.json`: `"conditions": [{ "condition": "random_chance", "chance": 0.3 }]`, plus `{ "condition": "killed_by_player" }` for player-kill-only drops.
 - **`spawning.timeOfDay` isn't applied.** For night or dark-only spawning use `"lightLevel": { "max": 7 }`, which produces a `minecraft:brightness_filter`.
 - **`population_control` is always `animal`.** In `spawn_rules/<id>.json`, use `monster` for hostile mobs or `water_animal` for aquatic ones, so they share the right mob cap.
@@ -74,9 +74,9 @@ The generator doesn't report everything it skipped, so compare the files with th
 - **Trait component groups can override your components.** The `hostile` trait's `hostile_angry` group has its own `minecraft:behavior.nearest_attackable_target` (targeting players), which replaces yours while active. Merge your targets into its `entity_types` instead of defining the component twice.
 - **No animations.** The mob slides around frozen until you add them (step 7).
 
-## 5. Give it a readable name
+## 5. Check its name
 
-Creator Tools doesn't create localization, so the mob shows in game as `entity.<namespace>:<id>.name`. Run the debug-addon skill's names script with the name the user asked for. `<debug-addon-skill-folder>` is the debug-addon skill's folder, next to this skill's folder; if it's missing, install the debug-addon skill too.
+`createMinecraftContent` writes each mob's `displayName` to `resource_packs/<pack>/texts/en_US.lang`, as `entity.<namespace>:<id>.name` and a spawn egg name. Check that the entries are there. If a mob has no entry (Creator Tools 0.22 and earlier didn't write them, and mobs you made by hand won't have one), it shows in game as `entity.<namespace>:<id>.name`: run the debug-addon skill's names script with the name the user asked for. `<debug-addon-skill-folder>` is the debug-addon skill's folder, next to this skill's folder; if it's missing, install the debug-addon skill too.
 
 ```bash
 node "<debug-addon-skill-folder>/scripts/add-missing-names.mjs" "<project-folder>" --name "tundra:frost_troll=Frost Troll"

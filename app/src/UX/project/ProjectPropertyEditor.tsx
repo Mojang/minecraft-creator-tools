@@ -18,9 +18,13 @@ function Input(props: {
   value?: string;
   defaultValue?: string;
   error?: boolean;
+  disabled?: boolean;
   "aria-labelledby"?: string;
   "aria-label"?: string;
+  "aria-describedby"?: string;
   onChange?: (e: React.SyntheticEvent, data: { value: string } | undefined) => void;
+  onBlur?: (e: React.FocusEvent<HTMLInputElement>) => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   [key: string]: any;
 }) {
   const { className, clearable, inline, error, onChange, ...rest } = props;
@@ -29,10 +33,14 @@ function Input(props: {
       className={className || ""}
       placeholder={props.placeholder}
       value={props.value ?? props.defaultValue ?? ""}
+      disabled={props.disabled}
       aria-labelledby={props["aria-labelledby"]}
       aria-label={props["aria-label"]}
+      aria-describedby={props["aria-describedby"]}
       style={error ? { borderColor: "red" } : undefined}
       onChange={(e) => onChange?.(e, { value: e.target.value })}
+      onBlur={props.onBlur}
+      onKeyDown={props.onKeyDown}
     />
   );
 }
@@ -166,6 +174,8 @@ import AppServiceProxy from "../../core/AppServiceProxy";
 import { ProjectEditPreference, ProjectScriptLanguage, ProjectScriptVersion } from "../../app/IProjectData";
 import CreatorToolsHost, { CreatorToolsThemeStyle, HostType } from "../../app/CreatorToolsHost";
 import ProjectUtilities from "../../app/ProjectUtilities";
+import VersionDraft from "./VersionDraft";
+import { registerFieldEditCommitter } from "../../dataformux/FieldEditCommits";
 import StatusList from "../appShell/StatusList";
 import { MinecraftTrack } from "../../app/ICreatorToolsData";
 import { CreatorToolsTargetSettings } from "../../app/CreatorTools";
@@ -187,6 +197,7 @@ interface IProjectPropertyEditorState {
   defaultNamespace?: string;
   shortName?: string;
   creator?: string;
+  versionText: string[];
 }
 
 export enum GitHubPropertyType {
@@ -224,6 +235,8 @@ export function getProjectEditorPreferences(intl: IntlShape): string[] {
 }
 
 class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProjectPropertyEditorState> {
+  private versionDraft: VersionDraft;
+  private _unregisterVersionCommitter?: () => void;
   private tentativeGitHubMode: string = "existing";
   private tentativeGitHubRepoName?: string;
   private tentativeGitHubOwner?: string;
@@ -261,16 +274,15 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
     this._handleTrackChange = this._handleTrackChange.bind(this);
     this._handleEditPreferenceChange = this._handleEditPreferenceChange.bind(this);
     this._handleVersionChange = this._handleVersionChange.bind(this);
+    this._commitVersion = this._commitVersion.bind(this);
+    this._syncVersionOnBlur = this._syncVersionOnBlur.bind(this);
+    this._handleVersionKeyDown = this._handleVersionKeyDown.bind(this);
 
     this._connectToProps();
 
-    this.state = {
-      name: this.props.project.name,
-      title: this.props.project.title,
-      defaultNamespace: this.props.project.defaultNamespace,
-      shortName: this.props.project.shortName,
-      creator: this.props.project.creator,
-    };
+    this.state = this._getProjectState();
+
+    this.versionDraft = new VersionDraft(this.state.versionText);
   }
 
   _githubProjectUpdated(property: GitHubPropertyType, value: string) {
@@ -293,12 +305,36 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
     }
   }
 
+  componentDidMount() {
+    // the editor's commands (save, export, deploy, leaving the editor) first apply a version still being typed, like
+    // other fields' typed input (see FieldEditCommits)
+    this._unregisterVersionCommitter = registerFieldEditCommitter(() => {
+      const applied = this._commitVersion();
+      this._syncProjectProperty(applied);
+
+      return applied;
+    });
+  }
+
   componentDidUpdate(prevProps: IProjectPropertyEditorProps, prevState: IProjectPropertyEditorState) {
     if (prevProps !== undefined && prevProps.project !== undefined) {
       prevProps.project.onPropertyChanged.unsubscribe(this._update);
+
+      // Settings is keyed by project (see ProjectEditor), so this only happens if it's reused without the key: keep
+      // one project's typed version from being applied to another
+      if (prevProps.project !== this.props.project) {
+        this._syncProjectProperty(this._commitVersion(prevProps.project));
+        this.versionDraft = new VersionDraft(this._getVersionText());
+        this.setState(this._getProjectState());
+      }
     }
 
     this._connectToProps();
+  }
+
+  componentWillUnmount() {
+    this._syncProjectProperty(this._commitVersion());
+    this._unregisterVersionCommitter?.();
   }
 
   _connectToProps() {
@@ -366,13 +402,13 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
       title: this.state.title,
     });
 
-    this._syncProjectProperty(ProjectUtilities.applyTitle(this.props.project, data.value));
+    this._syncProjectProperty(ProjectUtilities.applyName(this.props.project, data.value));
   }
 
-  /** Change handlers don't wait for the manifest sync to finish, so log its failures instead of dropping them. */
+  /** Change handlers don't wait for the sync to finish, so log its failures instead of dropping them. */
   _syncProjectProperty(sync: Promise<void>) {
     sync.catch((e: unknown) => {
-      Log.error("Could not update the pack manifests: " + (e instanceof Error ? e.message : String(e)));
+      Log.error("Could not save the project change: " + (e instanceof Error ? e.message : String(e)));
     });
   }
 
@@ -389,7 +425,7 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
       return;
     }
 
-    this.props.project.setDefaultResourcePackUniqueIdAndUpdateDependencies(data.value);
+    this._syncProjectProperty(ProjectUtilities.applyResourcePackUniqueId(this.props.project, data.value));
   }
 
   _handleScriptUuidChanged(e: SyntheticEvent, data: { value: string } | undefined) {
@@ -449,59 +485,115 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
   }
 
   _handleVersionMajorChanged(e: SyntheticEvent, data: { value: string } | undefined) {
-    if (data === undefined || this.props === undefined) {
-      return;
-    }
-
-    const intVal = parseInt(data.value);
-
-    if (isNaN(intVal)) {
-      this.props.project.versionMajor = undefined;
-    } else {
-      this.props.project.versionMajor = intVal;
-    }
+    this._handleVersionPartChanged(0, data);
   }
 
   _handleVersionMinorChanged(e: SyntheticEvent, data: { value: string } | undefined) {
-    if (data === undefined || this.props === undefined) {
-      return;
-    }
-
-    const intVal = parseInt(data.value);
-
-    if (isNaN(intVal)) {
-      this.props.project.versionMinor = undefined;
-    } else {
-      this.props.project.versionMinor = intVal;
-    }
+    this._handleVersionPartChanged(1, data);
   }
 
   _handleVersionPatchChanged(e: SyntheticEvent, data: { value: string } | undefined) {
+    this._handleVersionPartChanged(2, data);
+  }
+
+  /** Keeps what the creator typed in a version field; it's applied later (see _commitVersion). */
+  _handleVersionPartChanged(part: number, data: { value: string } | undefined) {
     if (data === undefined || this.props === undefined) {
       return;
     }
 
-    const intVal = parseInt(data.value);
+    this.versionDraft.edit(part, data.value);
+    this.setState({ versionText: this.versionDraft.text });
+  }
 
-    if (isNaN(intVal)) {
-      this.props.project.versionPatch = undefined;
-    } else {
-      this.props.project.versionPatch = intVal;
+  _syncVersionOnBlur(e: React.FocusEvent<HTMLInputElement>) {
+    // moving between the three fields isn't leaving the version, so a half-typed version isn't applied
+    if (e.relatedTarget instanceof Node && e.currentTarget.parentElement?.contains(e.relatedTarget)) {
+      return;
+    }
+
+    this._syncProjectProperty(this._commitVersion());
+  }
+
+  _handleVersionKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "Enter") {
+      this._syncProjectProperty(this._commitVersion());
     }
   }
 
-  _update() {
+  /**
+   * Applies the version the creator typed. It's applied when focus leaves the version fields, on Enter, when one of the
+   * editor's commands starts (see FieldEditCommits), and when Settings closes, not on every keystroke: applyVersion moves references that match the pack's old
+   * version, so a version passed through while typing (the "1" on the way to "10", or 1.1.0 between 1.2.0 and 1.1.5)
+   * could pick up an unrelated reference to that version.
+   */
+  _commitVersion(project: Project = this.props.project): Promise<void> {
+    const change = this.versionDraft.takeVersionToApply();
+
+    if (!change) {
+      return Promise.resolve();
+    }
+
+    const [major, minor, patch] = change.version;
+    const draft = this.versionDraft;
+    const applied = ProjectUtilities.applyVersion(project, major, minor, patch);
+
+    // show the version the project kept, unless the creator has typed a newer one since, or the fields now show
+    // another project (Settings starts afresh for each project; see ProjectEditor)
+    applied.catch(() => {
+      if (
+        this.props.project === project &&
+        this.versionDraft === draft &&
+        draft.refused(change.edit, this._getVersionText())
+      ) {
+        this.setState({ versionText: draft.text });
+      }
+    });
+
+    return applied;
+  }
+
+  /** The fields' state for the project as it is. */
+  _getProjectState(): IProjectPropertyEditorState {
+    return {
+      name: this.props.project.name,
+      title: this.props.project.title,
+      defaultNamespace: this.props.project.defaultNamespace,
+      shortName: this.props.project.shortName,
+      creator: this.props.project.creator,
+      versionText: this._getVersionText(),
+    };
+  }
+
+  /** The text the version fields show for the project's current version. */
+  _getVersionText() {
+    return [
+      String(this.props.project.versionMajor ?? 0),
+      String(this.props.project.versionMinor ?? 0),
+      String(this.props.project.versionPatch ?? 1),
+    ];
+  }
+
+  _update(sender?: Project, propertyName?: string) {
+    // the version can also change underneath the fields, such as when a rescan reads it from the manifests
+    if (
+      (propertyName === "versionMajor" || propertyName === "versionMinor" || propertyName === "versionPatch") &&
+      this.versionDraft.projectChanged(this._getVersionText())
+    ) {
+      this.setState({ versionText: this.versionDraft.text });
+    }
+
     this.forceUpdate();
   }
 
   _convertJavaToBedrock() {}
 
   _createNewResourcePackUniqueId() {
-    this.props.project.setDefaultResourcePackUniqueIdAndUpdateDependencies(Utilities.createUuid());
+    this._syncProjectProperty(ProjectUtilities.applyResourcePackUniqueId(this.props.project, Utilities.createUuid()));
   }
 
   _createNewBehaviorPackUniqueId() {
-    this.props.project.setDefaultBehaviorPackUniqueIdAndUpdateDependencies(Utilities.createUuid());
+    this._syncProjectProperty(ProjectUtilities.applyBehaviorPackUniqueId(this.props.project, Utilities.createUuid()));
   }
 
   _createNewDataUniqueId() {
@@ -847,22 +939,19 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
       );
     }
 
-    let versionMajor = this.props.project.versionMajor;
+    // a new name needs a settings file that reopening the project reads. There's none for a project opened from a
+    // folder, and the one a project keeps in its own folder (.mct/prefs.mctp.json) isn't read when the folder is
+    // opened again, so those projects keep their folder's name.
+    let canRename = this.props.project.preferencesFile !== null;
 
-    if (versionMajor === undefined) {
-      versionMajor = 0;
-    }
+    let folder = this.props.project.preferencesFile?.parentFolder ?? null;
 
-    let versionMinor = this.props.project.versionMinor;
+    while (folder) {
+      if (folder === this.props.project.projectFolder) {
+        canRename = false;
+      }
 
-    if (versionMinor === undefined) {
-      versionMinor = 0;
-    }
-
-    let versionPatch = this.props.project.versionPatch;
-
-    if (versionPatch === undefined) {
-      versionPatch = 1;
+      folder = folder.parentFolder;
     }
 
     const height = "calc(100vh - " + (this.props.heightOffset + 62) + "px)";
@@ -948,12 +1037,19 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
                 </label>
                 <Input
                   aria-labelledby="ppe-namelabel"
+                  aria-describedby={canRename ? undefined : "ppe-nameNote"}
                   className="ppe-fieldInput"
                   clearable
+                  disabled={!canRename}
                   placeholder={this.props.intl.formatMessage({ id: "project_editor.props.name_placeholder" })}
                   value={this.state.name}
                   onChange={this._handleNameChanged}
                 />
+                {!canRename && (
+                  <div className="ppe-fieldNote" id="ppe-nameNote">
+                    {this.props.intl.formatMessage({ id: "project_editor.props.name_from_folder" })}
+                  </div>
+                )}
               </div>
               <div className="ppe-field">
                 <label className="ppe-fieldLabel" style={labelStyle} id="ppe-shortNamelabel">
@@ -963,11 +1059,7 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
                   aria-labelledby="ppe-shortNamelabel"
                   className="ppe-fieldInput"
                   clearable
-                  placeholder={
-                    this.state.creator && this.state.creator.length > 0 && this.state.name && this.state.name.length > 0
-                      ? ProjectUtilities.getSuggestedProjectShortName(this.state.creator, this.state.name)
-                      : this.props.project.effectiveShortName
-                  }
+                  placeholder={this.props.project.effectiveShortName}
                   value={this.state.shortName !== "" ? this.state.shortName : undefined}
                   onChange={this._handleShortNameChanged}
                 />
@@ -1021,8 +1113,10 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
                     clearable
                     aria-label={this.props.intl.formatMessage({ id: "project_editor.props.aria_major_version" })}
                     placeholder={this.props.intl.formatMessage({ id: "project_editor.props.major_placeholder" })}
-                    value={versionMajor + ""}
+                    value={this.state.versionText[0]}
                     onChange={this._handleVersionMajorChanged}
+                    onBlur={this._syncVersionOnBlur}
+                    onKeyDown={this._handleVersionKeyDown}
                   />
                   <span className="ppe-versionDot">.</span>
                   <Input
@@ -1030,8 +1124,10 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
                     clearable
                     aria-label={this.props.intl.formatMessage({ id: "project_editor.props.aria_minor_version" })}
                     placeholder={this.props.intl.formatMessage({ id: "project_editor.props.minor_placeholder" })}
-                    value={versionMinor + ""}
+                    value={this.state.versionText[1]}
                     onChange={this._handleVersionMinorChanged}
+                    onBlur={this._syncVersionOnBlur}
+                    onKeyDown={this._handleVersionKeyDown}
                   />
                   <span className="ppe-versionDot">.</span>
                   <Input
@@ -1039,8 +1135,10 @@ class ProjectPropertyEditor extends Component<IProjectPropertyEditorProps, IProj
                     clearable
                     aria-label={this.props.intl.formatMessage({ id: "project_editor.props.aria_patch_version" })}
                     placeholder={this.props.intl.formatMessage({ id: "project_editor.props.patch_placeholder" })}
-                    value={versionPatch + ""}
+                    value={this.state.versionText[2]}
                     onChange={this._handleVersionPatchChanged}
+                    onBlur={this._syncVersionOnBlur}
+                    onKeyDown={this._handleVersionKeyDown}
                   />
                 </div>
               </div>

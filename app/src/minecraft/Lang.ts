@@ -47,6 +47,26 @@ export default class Lang {
     return Object.keys(this.tokens);
   }
 
+  /**
+   * The key a .lang file line defines, or undefined for a blank line, a ## comment, or a line without a key.
+   * Like load, only the line is trimmed: "key =value" defines "key ", not "key".
+   */
+  static getLineKey(line: string): string | undefined {
+    const trimmed = line.trim();
+
+    if (trimmed.length === 0 || trimmed.startsWith("##")) {
+      return undefined;
+    }
+
+    const equalsIndex = trimmed.indexOf("=");
+
+    if (equalsIndex <= 0) {
+      return undefined;
+    }
+
+    return trimmed.substring(0, equalsIndex);
+  }
+
   static async ensureOnFile(file: IFile, loadHandler?: IEventHandler<Lang, Lang>) {
     let lang: Lang | undefined;
 

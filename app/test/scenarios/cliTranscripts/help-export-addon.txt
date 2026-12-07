@@ -66,7 +66,8 @@ EXAMPLES
   $ mct export addon -i ./myproj -o ./out --of ./out/myproj.mcpack --json
 
 LEARN MORE
-  JSON results use schema 2.0.0, with one record per project.
+  With --json, one project prints a record with schema 2.0.0. Several projects
+  print one document instead, with a record per project in its results.
   Use `mct help` to see all commands.
   Read the documentation at
   https://learn.microsoft.com/minecraft/creator/documents/mctoolsoverview

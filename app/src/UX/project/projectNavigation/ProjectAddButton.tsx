@@ -521,8 +521,22 @@ class ProjectAddButton extends Component<IProjectAddButtonProps, IProjectAddButt
       const generator = new ContentGenerator(definition);
       const content = await generator.generate();
 
+      if (content.summary.errors.length > 0) {
+        for (const error of content.summary.errors) {
+          await this.props.creatorTools.notifyStatusUpdate(error);
+        }
+        return;
+      }
+
       // Write generated files to the project using shared utility
       await ContentWriter.writeGeneratedContent(this.props.project, content);
+      for (const message of [...content.summary.warnings, ...content.summary.errors]) {
+        await this.props.creatorTools.notifyStatusUpdate(message);
+      }
+      if (content.summary.errors.length > 0) {
+        await this.props.project.inferProjectItemsFromFiles(true);
+        return;
+      }
 
       // Re-infer project items from the newly created files
       await this.props.project.inferProjectItemsFromFiles(true);

@@ -27,6 +27,32 @@ import { ITextureEffects } from "./TextureEffects";
 // ============================================================================
 
 /**
+ * A namespace goes into pack folder names, identifiers, Molang, and generated scripts, so it's one segment of
+ * letters, digits, underscores, dots, and hyphens, without "..", and not one Minecraft reserves.
+ */
+export const CONTENT_NAMESPACE_PATTERN = /^(?!(?:minecraft|minecon)$)(?!.*\.\.)[a-z0-9_][a-z0-9_.-]*$/i;
+
+/** What CONTENT_NAMESPACE_PATTERN allows, for error messages. */
+export const CONTENT_NAMESPACE_RULE =
+  'use letters, digits, underscores, dots, and hyphens, without "..", and not "minecraft" or "minecon"';
+
+/**
+ * Turns text such as a creator's name into a namespace CONTENT_NAMESPACE_PATTERN accepts: lowercase, with runs
+ * of other characters (accented letters, spaces, punctuation) replaced by "_". Returns `fallback` when nothing
+ * usable is left.
+ */
+export function toContentNamespace(text: string | undefined, fallback = "custom"): string {
+  const namespace = (text ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/g, "_")
+    .replace(/\.{2,}/g, ".")
+    .replace(/^[._-]+|[._-]+$/g, "");
+  return CONTENT_NAMESPACE_PATTERN.test(namespace) ? namespace : fallback;
+}
+
+/**
  * Root schema for defining Minecraft content.
  * A single definition can create entities, blocks, items, structures, and more.
  */

@@ -228,7 +228,8 @@ class FeatureEditor extends Component<IFeatureEditorProps, IFeatureEditorState> 
     }
 
     // Get the project's short name/namespace
-    const projectName = project.name?.toLowerCase().replace(/[^a-z0-9_]/g, "_") || "mypack";
+    // the storage name, so renaming the project doesn't change the namespace of new features
+    const projectName = project.storageName?.toLowerCase().replace(/[^a-z0-9_]/g, "_") || "mypack";
 
     // Clean the feature name
     let cleanName = featureName.toLowerCase().replace(/[^a-z0-9_]/g, "_");
@@ -409,7 +410,10 @@ class FeatureEditor extends Component<IFeatureEditorProps, IFeatureEditorState> 
             }}
           >
             <Stack direction="row" spacing={1} aria-label="Feature editor actions">
-              <Button onClick={this._setTreeMode} title={this.props.intl.formatMessage({ id: "project_editor.feature.tooltip_tree" })}>
+              <Button
+                onClick={this._setTreeMode}
+                title={this.props.intl.formatMessage({ id: "project_editor.feature.tooltip_tree" })}
+              >
                 <CustomTabLabel
                   icon={<FontAwesomeIcon icon={faList} className="fa-lg" />}
                   text={this.props.intl.formatMessage({ id: "project_editor.feature.tab_tree" })}
@@ -418,7 +422,10 @@ class FeatureEditor extends Component<IFeatureEditorProps, IFeatureEditorState> 
                   theme={this.props.theme}
                 />
               </Button>
-              <Button onClick={this._setDiagramMode} title={this.props.intl.formatMessage({ id: "project_editor.feature.tooltip_diagram" })}>
+              <Button
+                onClick={this._setDiagramMode}
+                title={this.props.intl.formatMessage({ id: "project_editor.feature.tooltip_diagram" })}
+              >
                 <CustomTabLabel
                   icon={<FontAwesomeIcon icon={faDiagramProject} className="fa-lg" />}
                   text={this.props.intl.formatMessage({ id: "project_editor.feature.tab_diagram" })}
@@ -427,7 +434,10 @@ class FeatureEditor extends Component<IFeatureEditorProps, IFeatureEditorState> 
                   theme={this.props.theme}
                 />
               </Button>
-              <Button onClick={this._handleAddFeatureClick} title={this.props.intl.formatMessage({ id: "project_editor.feature.tooltip_add" })}>
+              <Button
+                onClick={this._handleAddFeatureClick}
+                title={this.props.intl.formatMessage({ id: "project_editor.feature.tooltip_add" })}
+              >
                 <CustomTabLabel
                   icon={<FontAwesomeIcon icon={faPlus} className="fa-lg" />}
                   text={this.props.intl.formatMessage({ id: "project_editor.feature.add_feature" })}

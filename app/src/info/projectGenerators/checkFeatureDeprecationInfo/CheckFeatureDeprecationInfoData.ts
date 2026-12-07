@@ -10,6 +10,7 @@ export enum CheckFeatureDeprecationInfoGeneratorTest {
   deprecatedTerrainTexture = 102,
   deprecatedTexture = 103,
   jsonParseError = 104,
+  deprecatedComponent = 105,
 }
 
 const rule = (spec: { ruleIndex: number; name: string; title: string }) =>
@@ -47,6 +48,11 @@ export const CheckFeatureDeprecationValidationRules: readonly ValidationRuleDefi
     ruleIndex: CheckFeatureDeprecationInfoGeneratorTest.jsonParseError,
     name: "jsonParseError",
     title: "Feature Deprecation Content Could Not Be Processed",
+  }),
+  rule({
+    ruleIndex: CheckFeatureDeprecationInfoGeneratorTest.deprecatedComponent,
+    name: "deprecatedComponent",
+    title: "Deprecated Component",
   }),
 ];
 

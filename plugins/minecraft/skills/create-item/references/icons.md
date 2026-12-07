@@ -48,12 +48,51 @@ For a new item, `createMinecraftContent` draws the icon from pixel art and regis
 - Write exactly 16 strings of exactly 16 characters. A space is transparent, and so is a key mapped to `#00000000`, which keeps the rows easy to count.
 - Running the tool again won't replace an icon that already exists. To change one, follow "Redrawing an icon" below.
 
+Swords and tools run diagonally, with the tip at the top right and the handle at the bottom left. This flame sword has a three-shade blade (light on the lit edge, dark on the shadow edge), a crossguard, a grip, and a pommel, all inside a dark outline. Keep the outline and the shapes, and change the palette or blade shape for other swords and tools:
+
+```json
+"pixelArt": [
+  {
+    "scaleMode": "exact",
+    "lines": [
+      "                ",
+      "            oo  ",
+      "           ollo ",
+      "          olmdo ",
+      "         olmdo  ",
+      "        olmdo   ",
+      "   o   olmdo    ",
+      "  oGo olmdo     ",
+      "   oGolmdo      ",
+      "    ogodo       ",
+      "   ohogo        ",
+      "  oho ogo       ",
+      " oppo  o        ",
+      " opo            ",
+      "  o             ",
+      "                "
+    ],
+    "palette": {
+      "o": { "hex": "#2B1D1D" },
+      "l": { "hex": "#FFE07A" },
+      "m": { "hex": "#FF8C1A" },
+      "d": { "hex": "#C83214" },
+      "G": { "hex": "#8F673C" },
+      "g": { "hex": "#5C4026" },
+      "h": { "hex": "#6E482A" },
+      "p": { "hex": "#FFC83D" }
+    }
+  }
+]
+```
+
 ## What makes a good icon
 
-- A transparent background, with the item filling most of the 16x16 frame.
-- A dark outline and three or four shades of each material, lit from the top left. Vanilla icons use about 7 to 11 colors; one or two flat colors look like a placeholder.
-- Tools and weapons usually run diagonally with the handle at the bottom left.
-- A silhouette that says what the item is. Draw the parts that set it apart from similar items, such as a shovel's flat blade against a hoe's bent one.
+Follow the rules in step 6 of this skill's SKILL.md. Beyond them:
+
+- Vanilla icons use about 7 to 11 colors; one or two flat colors look like a placeholder.
+- Draw the parts that set the item apart from similar ones, such as a shovel's flat blade against a hoe's bent one.
+- 32x32 also works for a redrawn file, with the same proportions.
 
 ## Redrawing an icon
 
@@ -68,4 +107,9 @@ If a tool refuses because image writes aren't enabled, don't draw the PNG some o
 
 ## Check the result
 
-Look at the icon before you finish. Check that the silhouette reads as the item at a glance, the colors match the request, and the background is transparent. If it doesn't, draw another revision under a new name and point the atlas at that one.
+Preview every new or redrawn icon before you finish. Call `renderProjectContent` with the project folder as `projectPath`, `contentType` `"item"`, and the item's identifier as `name`; it draws the icon the way the game finds it, through the item's `minecraft:icon` and `textures/item_texture.json`. Without that tool, open the PNG the atlas names. Then check:
+
+- **The icon is wired.** The response names the file it drew and anything missing, and it should be your new PNG. If it isn't, fix the reference, not the art: the item's `minecraft:icon` names a key in `texture_data`, and that key's `textures` is the PNG's path from the resource pack root, without `.png`.
+- **It reads as the item at a glance**, with the colors the user asked for and the rules in step 6. The preview draws the icon on an inventory slot, so open the PNG itself to check that its background is transparent.
+
+If the art fails, draw another revision under a new name (see "Redrawing an icon") and point the atlas at that one.

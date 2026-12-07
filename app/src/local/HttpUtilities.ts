@@ -24,10 +24,47 @@ export default class HttpUtilities {
       } else {
         userPart = tokenThumb ? `[usr:${ipThumb}-${tokenThumb}]` : `[usr:${ipThumb}]`;
       }
-      return `[${time}] ${userPart} ${req.method} ${req.url}: `;
+      return `[${time}] ${userPart} ${req.method} ${this.redactUrl(req.url)}: `;
     }
 
-    return `[${time}] ${req.method} ${req.url}: `;
+    return `[${time}] ${req.method} ${this.redactUrl(req.url)}: `;
+  }
+
+  /**
+   * A request URL for logs, with the value of a ?pc= passcode parameter (the page sign-in HttpServer accepts
+   * from localhost) replaced, so the passcode doesn't end up in a log. Keys are compared decoded and in any
+   * case, because the sign-in reads them with URLSearchParams, which decodes p%63 to pc.
+   */
+  static redactUrl(url: string | undefined): string | undefined {
+    const queryStart = url?.indexOf("?") ?? -1;
+    if (!url || queryStart < 0) {
+      return url;
+    }
+
+    const hashStart = url.indexOf("#", queryStart);
+    const queryEnd = hashStart < 0 ? url.length : hashStart;
+    const query = url
+      .substring(queryStart + 1, queryEnd)
+      .split("&")
+      .map((pair) => {
+        const equals = pair.indexOf("=");
+        if (equals < 0) {
+          return pair;
+        }
+
+        const key = pair.substring(0, equals);
+        let decodedKey = key;
+        try {
+          decodedKey = decodeURIComponent(key.replace(/\+/g, " "));
+        } catch {
+          // A malformed escape isn't a key the sign-in reads.
+        }
+
+        return decodedKey.toLowerCase() === "pc" ? key + "=[redacted]" : pair;
+      })
+      .join("&");
+
+    return url.substring(0, queryStart + 1) + query + url.substring(queryEnd);
   }
 
   /**

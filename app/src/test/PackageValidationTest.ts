@@ -10,14 +10,19 @@
  *   6. Validates that the agent skills ship next to the CLI, that the installed MCP server
  *      serves them through getSkill, and that `mct skills` prints them (see
  *      src/local/McpSkillLibrary.ts)
+ *   7. Validates that the "files" list leaves out source maps and electron/
+ *   8. Validates that the installed MCP server registers the tools that need forms, and that
+ *      `serve basicwebservices --once` validates a posted add-on the way Marketplace ingestion does
  *
  * Run with: npm run test-package (from app/)
  * Requires: npm run jsnbuild to have completed first
  */
 
 import { assert } from "chai";
-import { execSync } from "child_process";
+import { ChildProcess, execSync, spawn } from "child_process";
 import * as fs from "fs";
+import JSZip from "jszip";
+import { AddressInfo, createServer } from "net";
 import * as path from "path";
 import TestPaths from "./TestPaths";
 import { DATA_DIR_ENV, applyTestDataDir } from "./TestDataDir";
@@ -48,6 +53,17 @@ function listFiles(root: string, relative = ""): string[] {
     }
   }
   return files.sort();
+}
+
+/** The child's exit code, or "timeout" if it hasn't exited within `ms`. */
+function waitForExit(child: ChildProcess, ms: number): Promise<number | null | "timeout"> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve("timeout"), ms);
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
 }
 
 function cleanDir(dir: string) {
@@ -108,7 +124,7 @@ describe("PackageValidation", function () {
   describe("npm pack", function () {
     it("should create a .tgz package", function () {
       // npm pack outputs the filename of the created tarball to stdout
-      const packOutput = execWithRetry("npm pack --pack-destination " + JSON.stringify(packagesDir), {
+      const packOutput = execWithRetry("npm pack --ignore-scripts --pack-destination " + JSON.stringify(packagesDir), {
         cwd: jsnDir,
         encoding: "utf-8",
         timeout: 120000,
@@ -185,10 +201,50 @@ describe("PackageValidation", function () {
       );
       assert(!fs.existsSync(path.join(unpackedDir, "package", "evals")), "evals should not be shipped");
     });
+
+    it("should leave out source maps and the Electron bundle", function () {
+      assert.deepEqual(
+        listFiles(path.join(unpackedDir, "package")).filter(
+          (file) => file.endsWith(".map") || file.startsWith("electron/")
+        ),
+        [],
+        'check the "files" list in jsnode/package.json'
+      );
+    });
+
+    it("should contain the form and schema overrides that fix @minecraft/bedrock-schemas", function () {
+      const supplemental = path.join(TestPaths.appRoot, "public_supplemental");
+      const packagedData = path.join(unpackedDir, "package", "data");
+      // gulp.src and npm pack skip dot files such as .DS_Store, so the source list does too.
+      const sourceFiles = (root: string) =>
+        listFiles(root).filter((file) => !file.split("/").some((segment) => segment.startsWith(".")));
+
+      assert.deepEqual(
+        listFiles(path.join(packagedData, "local_forms")),
+        sourceFiles(path.join(supplemental, "data", "local_forms")),
+        "packaged form overrides differ; check copyJsNodeLocalForms in gulpfile.js"
+      );
+      assert.deepEqual(
+        listFiles(path.join(packagedData, "local_schemas")),
+        sourceFiles(path.join(supplemental, "schemas")),
+        "packaged schema overrides differ; check copyJsNodeLocalSchemas in gulpfile.js"
+      );
+    });
   });
 
   describe("install and run", function () {
     const packageDir = path.join(unpackedDir, "package");
+    // Mocha runs afterEach even when a test times out, which skips the rest of the test's body.
+    const startedServers: ChildProcess[] = [];
+
+    afterEach(async function () {
+      for (const server of startedServers.splice(0)) {
+        if (server.exitCode === null && server.signalCode === null) {
+          server.kill();
+          await waitForExit(server, 10000);
+        }
+      }
+    });
 
     before(function () {
       if (!fs.existsSync(path.join(packageDir, "package.json"))) {
@@ -258,6 +314,11 @@ describe("PackageValidation", function () {
           tools.some((tool) => tool.name === "getSkill"),
           "installed MCP server should register getSkill"
         );
+        // createProject and most other tools register only when the packaged forms load.
+        assert(
+          tools.some((tool) => tool.name === "createProject"),
+          "installed MCP server should register createProject; check that its forms ship"
+        );
 
         const result = await client.callTool({ name: "getSkill", arguments: { name: "debug-addon" } });
         const text = ((result as { content: { text?: string }[] }).content[0].text ?? "").toString();
@@ -303,6 +364,57 @@ describe("PackageValidation", function () {
       const scriptPath = /node "([^"]+validate-summary\.mjs)"/.exec(text)?.[1];
       assert(scriptPath, "mct skills debug-addon should give a quoted validate-summary command");
       assert(fs.existsSync(scriptPath!), `validate-summary.mjs not found at ${scriptPath}`);
+    });
+
+    it("serve basicwebservices should validate a posted add-on", async function () {
+      // Longer than the 60 s startup wait and the 60 s request below, and the 135 s exit wait.
+      this.timeout(150000);
+      const pkg = JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf-8"));
+      const cliPath = path.join(packageDir, (Object.values(pkg.bin) as string[])[0]);
+      const sample = TestPaths.sampleContentPath("simple");
+      const zip = new JSZip();
+      for (const file of listFiles(sample)) {
+        zip.file(file, fs.readFileSync(path.join(sample, file)));
+      }
+      const body = await zip.generateAsync({ type: "nodebuffer" });
+
+      const probe = createServer();
+      await new Promise<void>((resolve) => probe.listen(0, "localhost", () => resolve()));
+      const port = (probe.address() as AddressInfo).port;
+      await new Promise<void>((resolve) => probe.close(() => resolve()));
+
+      const passcode = "pkgcheck";
+      const server = spawn(
+        process.execPath,
+        [cliPath, "serve", "basicwebservices", "--port", String(port), "--once", "--updatepc", passcode],
+        { cwd: packageDir, env: { ...process.env, [DATA_DIR_ENV]: testDataDir } }
+      );
+      startedServers.push(server);
+      let output = "";
+      server.stdout.on("data", (chunk) => (output += chunk));
+      server.stderr.on("data", (chunk) => (output += chunk));
+      const exited = waitForExit(server, 135000);
+
+      // Marketplace ingestion waits for this line, then posts the submission.
+      const start = Date.now();
+      while (!/server (is )?running/i.test(output)) {
+        assert(server.exitCode === null && Date.now() - start < 60000, `serve didn't start:\n${output}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+
+      const response = await fetch(`http://localhost:${port}/api/validate`, {
+        method: "POST",
+        headers: { "content-type": "application/zip", mctpc: passcode, mctsuite: "default" },
+        body,
+        signal: AbortSignal.timeout(60000),
+      });
+      assert.equal(response.status, 200, output);
+      const result = await response.json();
+      assert.equal(result.generatorName, "Minecraft Creator Tools");
+      assert(Array.isArray(result.items), "the validation result should list its items");
+
+      // With --once, the server exits by itself after answering.
+      assert.equal(await exited, 0, `serve --once should exit with 0 after one request:\n${output}`);
     });
   });
 });

@@ -50,6 +50,11 @@
 import UpgradeContext from "../UpgradeContext";
 import { parseJsonWithComments } from "../../core/JsonUtilities";
 import { compareBedrockVersions } from "../../knowledge/BedrockKnowledgeBuilder";
+import {
+  EVENT_TRIGGER_COMPONENTS,
+  getComponentStoppedAt,
+  REMOVED_COMPONENTS,
+} from "../../minecraft/ComponentFormatHistory";
 
 export type DefinitionKind = "item" | "block";
 
@@ -100,122 +105,9 @@ function issue(m: IMigration, kind: IMigrationIssue["kind"], location: string, m
   m.issueLocations.add(location);
 }
 
-/**
- * Holiday Creator Features components that fire events: the custom component hook that replaces each (if
- * any), the version its trigger stopped working, and whether the component itself is the trigger or only
- * an `event` inside it is.
- */
-const EVENT_TRIGGERS: {
-  [kind in DefinitionKind]: { [name: string]: { hook?: string; version: string; always?: boolean } };
-} = {
-  item: {
-    "minecraft:on_use": { hook: "onUse", version: "1.20.40", always: true },
-    "minecraft:on_use_on": { hook: "onUseOn", version: "1.20.40", always: true },
-    "minecraft:weapon": { hook: "onHitEntity", version: "1.20.40", always: true },
-    "minecraft:chargeable": { hook: "onCompleteUse", version: "1.20.50", always: true },
-    "minecraft:digger": { hook: "onMineBlock", version: "1.20.50" },
-    "minecraft:food": { hook: "onConsume", version: "1.20.30" },
-    "minecraft:repairable": { version: "1.20.0" },
-  },
-  block: {
-    "minecraft:on_interact": { hook: "onPlayerInteract", version: "1.20.80", always: true },
-    "minecraft:on_step_on": { hook: "onStepOn", version: "1.20.80", always: true },
-    "minecraft:on_step_off": { hook: "onStepOff", version: "1.20.80", always: true },
-    "minecraft:on_placed": { hook: "onPlace", version: "1.20.80", always: true },
-    "minecraft:on_player_destroyed": { hook: "onPlayerBreak", version: "1.20.80", always: true },
-    "minecraft:on_player_placing": { hook: "beforeOnPlayerPlace", version: "1.20.80", always: true },
-    "minecraft:on_fall_on": { hook: "onEntityFallOn", version: "1.20.80", always: true },
-    "minecraft:queued_ticking": { hook: "onTick", version: "1.20.80", always: true },
-    "minecraft:random_ticking": { hook: "onRandomTick", version: "1.20.80", always: true },
-    "minecraft:ticking": { hook: "onTick", version: "1.19.10", always: true },
-  },
-};
-
-/** Components that stopped working at `version` with no automatic replacement. */
-const REMOVED: {
-  kind: DefinitionKind;
-  name: string;
-  version: string;
-  advice: string;
-  /** Only these values are affected; by default, any value. */
-  affects?: (value: any) => boolean;
-}[] = [
-  {
-    kind: "item",
-    name: "minecraft:render_offsets",
-    version: "1.20.10",
-    advice: "render offsets moved to the attachable's geometry and animations; recreate the held position there.",
-  },
-  {
-    kind: "item",
-    name: "minecraft:mining_speed",
-    version: "1.20.30",
-    advice: "set mining speeds with minecraft:digger's destroy_speeds instead.",
-  },
-  {
-    kind: "item",
-    name: "minecraft:use_duration",
-    version: "1.20.50",
-    advice:
-      "minecraft:use_modifiers measures use_duration in seconds; pick the value that matches how long using this item should take.",
-  },
-  {
-    kind: "item",
-    name: "minecraft:storage_item",
-    version: "1.21.60",
-    affects: (v) => v && typeof v === "object" && ("max_weight_limit" in v || "weight_in_storage_item" in v),
-    advice:
-      "move max_weight_limit and weight_in_storage_item to minecraft:storage_weight_limit and minecraft:storage_weight_modifier.",
-  },
-  { kind: "item", name: "minecraft:dye_powder", version: "1.20.0", advice: "it was removed with no replacement." },
-  ...["minecraft:breakonpush", "minecraft:immovable", "minecraft:onlypistonpush", "minecraft:preventsjumping"].map(
-    (name) => ({
-      kind: "block" as const,
-      name,
-      version: "1.18.30",
-      advice: "it was removed; use minecraft:movable (from 1.21.100) or a script to get similar behavior.",
-    })
-  ),
-  {
-    kind: "block",
-    name: "minecraft:unwalkable",
-    version: "1.19.20",
-    advice: "it was removed; use a taller collision box or a script to get similar behavior.",
-  },
-  {
-    kind: "block",
-    name: "minecraft:friction",
-    version: "1.19.20",
-    advice:
-      "its value now means movement resistance instead of movement; set it from how slippery the block should feel.",
-  },
-  {
-    kind: "block",
-    name: "minecraft:explosion_resistance",
-    version: "1.19.20",
-    advice:
-      "replace it with minecraft:destructible_by_explosion, set its explosion_resistance, and check in game that explosions break the block as before.",
-  },
-  {
-    kind: "block",
-    name: "minecraft:breathability",
-    version: "1.19.50",
-    advice: "it was removed; decide whether the block should be solid (minecraft:collision_box) instead.",
-  },
-  {
-    kind: "block",
-    name: "minecraft:part_visibility",
-    version: "1.19.80",
-    advice: "per-bone visibility moved to minecraft:geometry's bone_visibility with Molang conditions.",
-  },
-  {
-    kind: "block",
-    name: "minecraft:unit_cube",
-    version: "1.20.60",
-    advice:
-      'replace it with "minecraft:geometry": "minecraft:geometry.full_block" and check the textures still line up.',
-  },
-];
+/** Holiday Creator Features components that fire events, and components removed without a replacement. */
+const EVENT_TRIGGERS = EVENT_TRIGGER_COMPONENTS;
+const REMOVED = REMOVED_COMPONENTS;
 
 /**
  * Block components renamed or reshaped. `since` is when the old name stopped working: older files are
@@ -718,10 +610,7 @@ const ROOT_ONLY_FROM_1_26_20 = [
 
 /** The format a block component stopped working at, from EVENT_TRIGGERS and REMOVED. */
 function blockComponentStoppedAt(name: string): string | undefined {
-  const trigger = Object.prototype.hasOwnProperty.call(EVENT_TRIGGERS.block, name)
-    ? EVENT_TRIGGERS.block[name]
-    : undefined;
-  return trigger?.version ?? REMOVED.find((r) => r.kind === "block" && r.name === name)?.version;
+  return getComponentStoppedAt("block", name);
 }
 
 /** The culling_shape identifiers format 1.26.20 accepts (Mojang's 1.26.20 Detailed Geometry schema). */

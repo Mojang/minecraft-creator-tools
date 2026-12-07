@@ -320,14 +320,17 @@ async function runInParallel<T>(tasks: (() => Promise<T>)[], limit: number): Pro
   return results;
 }
 
-/** Where a content server that view or edit started listens, and the passcode it gives the browser. */
+/** Where a content server that view or edit started listens, and a passcode that can read its content. */
 interface IContentServer {
   origin: string;
   passcode: string;
 }
 
-/** Matches the URL view and edit print for the browser: `http://localhost:<port>/…#tempPasscode=<passcode>`. */
-const BROWSER_URL = /Opening browser to: (http:\/\/localhost:\d+)\/\S*#tempPasscode=(\S+)/;
+/** The full read-only passcode the serving runs set, since view and edit don't print passcodes. */
+const CONTENT_PASSCODE = "outfold2";
+
+/** Matches the page URL view and edit print for the browser: `Open http://127.0.0.1:<port>/… in your browser`. */
+const BROWSER_URL = /Open(?:ing)? (http:\/\/127\.0\.0\.1:\d+)\/\S* in your browser/;
 
 /**
  * Runs a command that serves until it's stopped, such as `mct view`. Once it prints the URL it would open in a
@@ -339,7 +342,11 @@ async function runServingCli(
   args: string[],
   whileServing: (server: IContentServer) => Promise<void>
 ): Promise<IRunResult> {
-  const resolvedArgs = args.map((arg) => (arg === PROJECT ? sandbox.project : arg));
+  const resolvedArgs = [
+    ...args.map((arg) => (arg === PROJECT ? sandbox.project : arg)),
+    "--fullropc",
+    CONTENT_PASSCODE,
+  ];
   const cwdBefore = snapshot(sandbox.cwd);
   const projectBefore = snapshot(sandbox.project);
 
@@ -367,7 +374,7 @@ async function runServingCli(
 
       if (match && !served) {
         served = true;
-        whileServing({ origin: match[1], passcode: match[2] })
+        whileServing({ origin: match[1], passcode: CONTENT_PASSCODE })
           .catch((error) => (failure = error))
           .finally(stop);
       }

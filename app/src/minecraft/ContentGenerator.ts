@@ -13,6 +13,14 @@
  * 3. Create proper file structure with format_version
  * 4. Handle cross-references between files
  * 5. Generate loot tables from drops definitions
+ * 6. Name content: each displayName becomes a texts/en_US.lang entry (langFile, with languagesFile), and items
+ *    and blocks get a minecraft:display_name that names that key
+ * 7. Collect scripts that traits need (scripts), such as one that registers the lever's custom component;
+ *    writers wire them into the pack (see GeneratedContentMerge)
+ * 8. Warn about input it can't generate yet (summary.warnings), rather than dropping it without a word
+ *
+ * Block format_version: DEFAULT_BLOCK_FORMAT_VERSION, raised to the highest minFormatVersion a block's traits
+ * need (the lever's custom component and redstone output) and to 1.26.0 for the connection trait.
  *
  * @see IContentMetaSchema.ts for type definitions
  * @see ContentMetaSchemaZod.ts for validation schemas
@@ -37,6 +45,8 @@ import {
   IGenerationOptions,
   ITextureSpec,
   IBlockTexture,
+  CONTENT_NAMESPACE_PATTERN,
+  CONTENT_NAMESPACE_RULE,
 } from "./IContentMetaSchema";
 import CreatorToolsHost from "../app/CreatorToolsHost";
 import ImageCodec from "../core/ImageCodec";
@@ -45,6 +55,8 @@ import { getDefaultMinEngineVersion } from "./MinecraftVersionDefaults";
 import { generateItemTextureFromTemplate } from "./ItemTextureTemplates";
 import { TraitRegistry, registerAllEntityTraits, registerAllBlockTraits, registerAllItemTraits } from "./traits";
 import ModelDesignUtilities from "./ModelDesignUtilities";
+import { FOOD_DEFAULT_SATURATION, FOOD_USE_DURATION } from "./traits/FoodItemTrait";
+import { ScriptModuleInfoProvider } from "../langcore/javascript/ScriptModuleInfo";
 import TexturedRectangleGenerator from "./TexturedRectangleGenerator";
 import { applyTextureEffects } from "./TextureEffects";
 import { getModelTemplateAsync, ModelTemplateType } from "./ModelDesignTemplates";
@@ -74,6 +86,9 @@ interface ILootCondition {
   condition: string;
   chance?: number;
 }
+
+/** Block format_version for generated blocks unless a trait needs a newer one. */
+const DEFAULT_BLOCK_FORMAT_VERSION = "1.21.40";
 
 /**
  * Result of content generation - all files to be created.
@@ -147,6 +162,21 @@ export interface IGeneratedContent {
 
   /** music_definitions.json (singleton, should be merged across calls) */
   musicDefinitions?: IGeneratedFile;
+
+  /**
+   * texts/en_US.lang with the display names of the generated items, blocks, and entities. Writers add the
+   * keys an existing file doesn't have (see GeneratedContentMerge.mergeLangText).
+   */
+  langFile?: IGeneratedFile;
+
+  /** texts/languages.json listing en_US; writers merge it with an existing list. */
+  languagesFile?: IGeneratedFile;
+
+  /**
+   * Behavior pack scripts that register the custom components generated blocks use. Writers import each one
+   * from the pack's script entry and add the script module (see GeneratedContentMerge.wireGeneratedScripts).
+   */
+  scripts?: IGeneratedFile[];
 
   /** Summary of what was generated */
   summary: IGenerationSummary;
@@ -515,7 +545,7 @@ const ITEM_TRAIT_COMPONENTS: Record<ItemTraitId, Record<string, any>> = {
   food: {
     "minecraft:food": {
       nutrition: 4,
-      saturation_modifier: "normal",
+      saturation_modifier: FOOD_DEFAULT_SATURATION,
       can_always_eat: false,
     },
     "minecraft:use_duration": 32,
@@ -705,7 +735,11 @@ export class ContentGenerator {
   private _options: IGenerationOptions;
   private _namespace: string;
   private _warnings: string[] = [];
+  /** Full IDs of blocks that weren't generated, so recipes that make them can say so. */
+  private _refusedBlocks = new Set<string>();
   private _errors: string[] = [];
+  private _langEntries: { key: string; value: string }[] = [];
+  private _scripts = new Map<string, IGeneratedFile>();
 
   /**
    * Sanitizes an ID for safe use in file paths.
@@ -958,6 +992,12 @@ export class ContentGenerator {
     // Ensure trait registry is initialized
     ensureTraitsInitialized();
 
+    this._warnings = [];
+    this._errors = [];
+    this._langEntries = [];
+    this._scripts.clear();
+    this._refusedBlocks.clear();
+
     // Validate trait combinations before generation
     this._validateTraitCombinations();
 
@@ -994,6 +1034,28 @@ export class ContentGenerator {
       },
     };
 
+    if (!CONTENT_NAMESPACE_PATTERN.test(this._namespace)) {
+      result.summary.errors.push(
+        `Namespace '${this._namespace}' can't be used (a namespace must ${CONTENT_NAMESPACE_RULE}), so nothing was generated.`
+      );
+      return result;
+    }
+
+    // Entity models are named geometry.<namespace>.<id>, and block traits' models geometry.<namespace>.block.<name>,
+    // so an entity ID that starts with "block." could share a model's identifier with a block, in this call or a
+    // later one.
+    const reserved = (this._definition.entityTypes ?? []).filter((entity) => /^block\./i.test(entity.id ?? ""));
+    if (reserved.length > 0) {
+      result.summary.errors.push(
+        ...reserved.map(
+          (entity) =>
+            `Entity '${entity.id}' can't be generated: IDs that start with 'block.' are kept for block models. ` +
+            `Rename it and run again; nothing was generated.`
+        )
+      );
+      return result;
+    }
+
     // Generate manifests. Resource pack first so the behavior pack can declare
     // a dependency on it — without this link, Bedrock will not load the RP at
     // runtime and entities/blocks/items render invisible.
@@ -1009,12 +1071,17 @@ export class ContentGenerator {
       result.summary.entityCount = this._definition.entityTypes.length;
     }
 
-    // Generate blocks
+    // Blocks that were refused get no catalog entries and aren't counted.
+    const generatedBlocks: IBlockTypeDefinition[] = [];
     if (this._definition.blockTypes) {
       for (const block of this._definition.blockTypes) {
+        const before = result.blockBehaviors.length;
         await this._generateBlock(block, result);
+        if (result.blockBehaviors.length > before) {
+          generatedBlocks.push(block);
+        }
       }
-      result.summary.blockCount = this._definition.blockTypes.length;
+      result.summary.blockCount = generatedBlocks.length;
     }
 
     // Generate items
@@ -1038,7 +1105,7 @@ export class ContentGenerator {
       for (const recipe of this._definition.recipes) {
         this._generateRecipe(recipe, result);
       }
-      result.summary.recipeCount = this._definition.recipes.length;
+      result.summary.recipeCount = result.recipes.length;
     }
 
     // Generate spawn rules
@@ -1066,9 +1133,9 @@ export class ContentGenerator {
     }
 
     // Generate terrain_texture.json for blocks
-    if (this._definition.blockTypes && this._definition.blockTypes.length > 0) {
-      result.terrainTextures = this._generateTerrainTextures(this._definition.blockTypes);
-      result.blocksCatalog = this._generateBlocksCatalog(this._definition.blockTypes);
+    if (generatedBlocks.length > 0) {
+      result.terrainTextures = this._generateTerrainTextures(generatedBlocks);
+      result.blocksCatalog = this._generateBlocksCatalog(generatedBlocks);
     }
 
     // Generate item_texture.json for items
@@ -1076,9 +1143,26 @@ export class ContentGenerator {
       result.itemTextures = this._generateItemTextures(this._definition.itemTypes);
     }
 
+    // Display names reach the game through these keys (items and blocks also name them in minecraft:display_name)
+    if (this._langEntries.length > 0) {
+      result.langFile = {
+        path: "texts/en_US.lang",
+        pack: "resource",
+        type: "text",
+        content: this._langEntries.map((e) => `${e.key}=${e.value}`).join("\n") + "\n",
+      };
+      result.languagesFile = { path: "texts/languages.json", pack: "resource", type: "json", content: ["en_US"] };
+    }
+
+    if (this._scripts.size > 0) {
+      result.scripts = Array.from(this._scripts.values());
+    }
+
+    this._checkGeometryIdentifiers(result.geometries);
+
     result.summary.textureCount = result.textures.length;
-    result.summary.warnings = this._warnings;
-    result.summary.errors = this._errors;
+    result.summary.warnings = [...this._warnings];
+    result.summary.errors = [...this._errors];
 
     return result;
   }
@@ -1164,6 +1248,54 @@ export class ContentGenerator {
   private async _generateEntity(entity: IEntityTypeDefinition, result: IGeneratedContent): Promise<void> {
     const safeId = ContentGenerator._sanitizeIdForPath(entity.id);
     const fullId = `${this._namespace}:${entity.id}`;
+
+    if (this._addDisplayName("Entity", entity.id, `entity.${fullId}.name`, entity.displayName)) {
+      this._addDisplayName(
+        "Entity",
+        entity.id,
+        `item.spawn_egg.entity.${fullId}.name`,
+        entity.displayName,
+        " Spawn Egg"
+      );
+    }
+
+    this._warnIgnored(
+      "Entity",
+      entity.id,
+      entity.geometry,
+      "geometry",
+      "pick a body with appearance.bodyType, or make a model with designModel afterwards"
+    );
+    this._warnIgnored(
+      "Entity",
+      entity.id,
+      entity.texture,
+      "texture",
+      "color it with appearance.primaryColor, secondaryColor, and textureStyle, or redraw the texture afterwards"
+    );
+    this._warnIgnored("Entity", entity.id, entity.sounds, "sounds", "add the sounds to the resource pack yourself");
+    this._warnIgnored(
+      "Entity",
+      entity.id,
+      entity.spawning?.timeOfDay !== "any" ? entity.spawning?.timeOfDay : undefined,
+      "spawning.timeOfDay",
+      "for night-only spawning use spawning.lightLevel with max 7"
+    );
+    this._warnDropConditions("Entity", entity.id, entity.drops);
+    for (const flag of ["hostile", "tameable", "rideable", "breedable"] as const) {
+      const value = entity[flag];
+      if (!entity.traits?.includes(flag as EntityTraitId)) {
+        this._warnIgnored("Entity", entity.id, value, flag, `add "${flag}" to traits instead`);
+      } else if (value && typeof value === "object") {
+        this._warnIgnored(
+          "Entity",
+          entity.id,
+          value,
+          flag,
+          `the "${flag}" trait uses its defaults; edit its components in the generated file`
+        );
+      }
+    }
 
     // Build components from traits first
     let components: Record<string, any> = {
@@ -2206,11 +2338,52 @@ export class ContentGenerator {
     const safeId = ContentGenerator._sanitizeIdForPath(block.id);
     const fullId = `${this._namespace}:${block.id}`;
 
+    // The lever's script flips <namespace>:lever_on, and its permutation powers redstone only while that's true.
+    // Traits that change its shape, interaction, or power, or a state that replaces lever_on's values, break it.
+    if (block.traits?.includes("lever" as BlockTraitId)) {
+      const breaksLever = block.traits.filter((t) =>
+        ["redstone_signal", "slab", "stairs", "fence", "wall", "door", "trapdoor", "button", "pressure_plate"].includes(
+          t
+        )
+      );
+      const leverState = `${this._namespace}:lever_on`;
+      const stateValues = block.states?.[leverState];
+      const replacesState = stateValues !== undefined && JSON.stringify(stateValues) !== "[false,true]";
+      if (breaksLever.length > 0 || replacesState) {
+        this._warnings.push(
+          `Block '${block.id}' wasn't generated: the 'lever' trait can't be combined with ` +
+            (breaksLever.length > 0
+              ? `the ${breaksLever.join(", ")} trait${breaksLever.length === 1 ? "" : "s"}`
+              : `states['${leverState}']`) +
+            `, because the lever would no longer switch on and off. Remove ${breaksLever.length > 0 ? "them" : "it"} and run again.`
+        );
+        this._refusedBlocks.add(fullId);
+        return;
+      }
+    }
+
     let components: Record<string, any> = {};
     let properties: Record<string, any[]> = {};
     let permutations: any[] = [];
     let blockEvents: Record<string, any> = {};
     let minecraftTraits: Record<string, any> = {};
+    let blockFormatVersion = DEFAULT_BLOCK_FORMAT_VERSION;
+
+    this._warnIgnored(
+      "Block",
+      block.id,
+      block.geometry,
+      "geometry",
+      'put a model in the resource pack and name its identifier in components["minecraft:geometry"]'
+    );
+    this._warnIgnored("Block", block.id, block.shape, "shape", "use a shape trait such as slab or stairs");
+    this._warnIgnored(
+      "Block",
+      block.id,
+      block.events,
+      "events",
+      "block events no longer run; use a custom component with a script"
+    );
 
     // Apply traits using the new trait system
     if (block.traits) {
@@ -2221,6 +2394,7 @@ export class ContentGenerator {
           const traitData = trait.getData({
             hardness: block.destroyTime,
             lightLevel: block.lightEmission,
+            namespace: this._namespace,
           });
 
           // Merge components
@@ -2248,9 +2422,12 @@ export class ContentGenerator {
             minecraftTraits = { ...minecraftTraits, ...traitData.minecraftTraits };
           }
 
-          // Add geometry files to resource pack
+          // Add geometry files to resource pack (once each, though several blocks may use the trait)
           if (traitData.geometryFiles) {
             for (const geoFile of traitData.geometryFiles) {
+              if (result.geometries.some((g) => g.path === geoFile.path)) {
+                continue;
+              }
               result.geometries.push({
                 path: geoFile.path,
                 pack: "resource",
@@ -2258,6 +2435,22 @@ export class ContentGenerator {
                 content: geoFile.content,
               });
             }
+          }
+
+          for (const scriptFile of traitData.scriptFiles ?? []) {
+            this._scripts.set(scriptFile.path, {
+              path: scriptFile.path,
+              pack: "behavior",
+              type: "text",
+              content: scriptFile.content,
+            });
+          }
+
+          if (
+            traitData.minFormatVersion &&
+            ScriptModuleInfoProvider.compareVersions(traitData.minFormatVersion, blockFormatVersion) > 0
+          ) {
+            blockFormatVersion = traitData.minFormatVersion;
           }
         } else {
           // Fall back to legacy BLOCK_TRAIT_COMPONENTS lookup
@@ -2317,13 +2510,23 @@ export class ContentGenerator {
       };
     }
 
+    const nameKey = `tile.${fullId}.name`;
+    if (this._addDisplayName("Block", block.id, nameKey, block.displayName)) {
+      components["minecraft:display_name"] = nameKey;
+    }
+
     // Apply native components
     if (block.components) {
       components = { ...components, ...block.components };
     }
 
-    // Use 1.26.0 if connection trait is used (requires that version), otherwise 1.21.40
-    const blockFormatVersion = minecraftTraits["minecraft:connection"] ? "1.26.0" : "1.21.40";
+    // The connection trait needs 1.26.0
+    if (
+      minecraftTraits["minecraft:connection"] &&
+      ScriptModuleInfoProvider.compareVersions("1.26.0", blockFormatVersion) > 0
+    ) {
+      blockFormatVersion = "1.26.0";
+    }
 
     const behaviorBlock: any = {
       format_version: blockFormatVersion,
@@ -2342,6 +2545,12 @@ export class ContentGenerator {
     const mergedProperties = { ...properties };
     if (block.states) {
       for (const [key, value] of Object.entries(block.states)) {
+        if (properties[key] && JSON.stringify(properties[key]) !== JSON.stringify(value)) {
+          this._warnings.push(
+            `Block '${block.id}': states['${key}'] replaces the values a trait needs (${JSON.stringify(properties[key])}), ` +
+              `so that trait may not work. Use another state name.`
+          );
+        }
         mergedProperties[key] = value;
       }
     }
@@ -2385,6 +2594,8 @@ export class ContentGenerator {
         content: texture,
       });
     }
+
+    this._warnDropConditions("Block", block.id, block.drops);
 
     // Generate loot table from drops
     if (block.drops && block.drops.length > 0) {
@@ -2510,9 +2721,15 @@ export class ContentGenerator {
     if (item.food) {
       components["minecraft:food"] = {
         nutrition: item.food.nutrition,
-        saturation_modifier: item.food.saturation !== undefined ? "custom" : "normal",
+        saturation_modifier: item.food.saturation ?? FOOD_DEFAULT_SATURATION,
         can_always_eat: item.food.canAlwaysEat || false,
       };
+      if (!components["minecraft:use_modifiers"]) {
+        components["minecraft:use_modifiers"] = { use_duration: FOOD_USE_DURATION };
+      }
+      if (!components["minecraft:use_animation"]) {
+        components["minecraft:use_animation"] = "eat";
+      }
       if (item.food.effects) {
         components["minecraft:food"].effects = item.food.effects.map((e) => ({
           name: e.name,
@@ -2591,6 +2808,55 @@ export class ContentGenerator {
     if (!components["minecraft:icon"]) {
       components["minecraft:icon"] = textureKey;
     }
+
+    const nameKey = `item.${fullId}.name`;
+    if (this._addDisplayName("Item", item.id, nameKey, item.displayName)) {
+      components["minecraft:display_name"] = { value: nameKey };
+    }
+
+    this._warnIgnored("Item", item.id, item.geometry, "geometry", "add an attachable to the resource pack yourself");
+    this._warnIgnored(
+      "Item",
+      item.id,
+      item.tool?.miningSpeed,
+      "tool.miningSpeed",
+      "set minecraft:digger in components"
+    );
+    this._warnIgnored(
+      "Item",
+      item.id,
+      item.tool?.miningLevel,
+      "tool.miningLevel",
+      "add a tier tag such as minecraft:iron_tier in components"
+    );
+    this._warnIgnored(
+      "Item",
+      item.id,
+      item.weapon?.attackSpeed,
+      "weapon.attackSpeed",
+      "Bedrock items have no attack speed"
+    );
+    this._warnIgnored(
+      "Item",
+      item.id,
+      item.weapon?.knockback,
+      "weapon.knockback",
+      "Bedrock items have no knockback setting"
+    );
+    this._warnIgnored("Item", item.id, item.armor?.toughness, "armor.toughness", "Bedrock armor has no toughness");
+    if (item.food?.effects && item.food.effects.length > 0) {
+      this._warnings.push(
+        `Item '${item.id}': 'food.effects' is written to minecraft:food, but current item formats don't apply it there; ` +
+          "apply the effects from a script with an onConsume custom component."
+      );
+    }
+    this._warnIgnored(
+      "Item",
+      item.id,
+      item.events,
+      "events",
+      "item events no longer run; use a custom component with a script"
+    );
 
     // Apply native components
     if (item.components) {
@@ -2754,6 +3020,9 @@ export class ContentGenerator {
 
   private _generateLootTable(lootTable: ILootTableDefinition, result: IGeneratedContent): void {
     const safeId = ContentGenerator._sanitizeIdForPath(lootTable.id);
+    lootTable.pools.forEach((pool, index) =>
+      this._warnDropConditions("Loot table", lootTable.id, pool.entries, `pools[${index}].entries`)
+    );
     const nativeLootTable: any = {
       pools: lootTable.pools.map((pool) => ({
         rolls: pool.rolls,
@@ -2894,6 +3163,12 @@ export class ContentGenerator {
         break;
 
       case "furnace":
+        if (!recipe.input) {
+          this._warnings.push(`Recipe '${recipe.id}' wasn't generated: a furnace recipe needs 'input'.`);
+          return;
+        }
+        this._warnIgnored("Recipe", recipe.id, recipe.experience, "experience", "furnace recipes don't set experience");
+        this._warnIgnored("Recipe", recipe.id, recipe.cookTime, "cookTime", "furnace recipes don't set a cook time");
         nativeRecipe = {
           format_version: "1.21.0",
           "minecraft:recipe_furnace": {
@@ -2908,6 +3183,20 @@ export class ContentGenerator {
       default:
         this._warnings.push(`Unsupported recipe type: ${recipe.type}`);
         return;
+    }
+
+    if (recipe.unlocksWith && recipe.unlocksWith.length > 0) {
+      const recipeBody = nativeRecipe["minecraft:recipe_shaped"] ?? nativeRecipe["minecraft:recipe_shapeless"];
+      if (recipeBody) {
+        recipeBody.unlock = recipe.unlocksWith.map((i) => ({ item: i.includes(":") ? i : `minecraft:${i}` }));
+      } else {
+        this._warnIgnored("Recipe", recipe.id, recipe.unlocksWith, "unlocksWith", "only crafting recipes unlock");
+      }
+    }
+
+    const resultId = resultItem.item.includes(":") ? resultItem.item : `${this._namespace}:${resultItem.item}`;
+    if (this._refusedBlocks.has(resultId)) {
+      this._warnings.push(`Recipe '${recipe.id}' makes '${resultId}', which wasn't generated in this call.`);
     }
 
     result.recipes.push({
@@ -3156,6 +3445,96 @@ export class ContentGenerator {
 
   private _generateUuid(): string {
     return CreatorToolsHost.generateUuid();
+  }
+
+  /**
+   * Queues an en_US.lang entry and returns whether it did. A .lang value is one line, so line breaks become
+   * spaces, and "##" (which starts a comment) becomes "#". A blank name, or an id that can't be part of a key
+   * (whitespace, "=", or "#"), gets no entry, so the game keeps its own fallback name.
+   */
+  private _addDisplayName(
+    kind: string,
+    id: string,
+    key: string,
+    displayName: string | undefined,
+    suffix = ""
+  ): boolean {
+    const value = (displayName ?? "")
+      .replace(/[\r\n]+/g, " ")
+      .replace(/#{2,}/g, "#")
+      .trim();
+    if (value.length === 0) {
+      return false;
+    }
+    if (/[\s=#]/.test(key)) {
+      this._warnings.push(`${kind} '${id}': its id can't be part of a .lang key, so its display name wasn't added.`);
+      return false;
+    }
+    this._langEntries.push({ key, value: value + suffix });
+    return true;
+  }
+
+  /** Warns about drop conditions the generated loot table doesn't apply. */
+  private _warnDropConditions(
+    kind: string,
+    id: string,
+    drops: { chance?: number; killedByPlayer?: boolean }[] | undefined,
+    property = "drops"
+  ): void {
+    for (const [index, drop] of (drops ?? []).entries()) {
+      if (drop.chance !== undefined && drop.chance < 1) {
+        this._warnIgnored(
+          kind,
+          id,
+          drop.chance,
+          `${property}[${index}].chance`,
+          "add a random_chance condition to its loot table entry"
+        );
+      }
+      this._warnIgnored(
+        kind,
+        id,
+        drop.killedByPlayer,
+        `${property}[${index}].killedByPlayer`,
+        "add a killed_by_player condition to its loot table entry"
+      );
+    }
+  }
+
+  /** Warns that a property was given but isn't generated, so it isn't dropped without a word. */
+  /**
+   * Geometry identifiers are shared across a resource pack, so two generated models with the same one (such as
+   * an entity whose ID makes the identifier a block trait's model uses) would replace each other in the game.
+   */
+  private _checkGeometryIdentifiers(geometries: IGeneratedFile[]): void {
+    const owners = new Map<string, string>();
+    for (const file of geometries) {
+      const content = file.content as { "minecraft:geometry"?: { description?: { identifier?: unknown } }[] };
+      for (const geometry of content?.["minecraft:geometry"] ?? []) {
+        const identifier = geometry?.description?.identifier;
+        if (typeof identifier !== "string") {
+          continue;
+        }
+        const owner = owners.get(identifier);
+        if (owner !== undefined && owner !== file.path) {
+          this._errors.push(
+            `${owner} and ${file.path} both define '${identifier}', so one model would replace the other. ` +
+              `Rename the content that uses one of them and run again.`
+          );
+        }
+        owners.set(identifier, file.path);
+      }
+    }
+  }
+
+  private _warnIgnored(kind: string, id: string, value: unknown, property: string, advice: string): void {
+    if (value === undefined || value === null || value === false) {
+      return;
+    }
+    if (typeof value === "object" && Object.keys(value as object).length === 0) {
+      return;
+    }
+    this._warnings.push(`${kind} '${id}': '${property}' isn't generated yet, so it was ignored; ${advice}.`);
   }
 }
 

@@ -17,8 +17,10 @@
 import { Command } from "commander";
 import { ICommandMetadata, CommandBase } from "../../core/ICommand";
 import { ICommandContext, ErrorCodes } from "../../core/ICommandContext";
+import { JsonProjectResults } from "../../core/JsonProjectResults";
 import { TaskType } from "../../ClUtils";
 import LocalTools from "../../../local/LocalTools";
+import { describeExportFailure } from "../../core/ExportFailure";
 import * as path from "path";
 
 /**
@@ -43,7 +45,10 @@ export class ExportWorldCommand extends CommandBase {
       { command: 'mct export world -i "./My Addon" -o ./packages' },
       { command: 'mct export world -i "./My Addon" -o ./packages --of ./packages/demo.mcworld --json' },
     ],
-    learnMore: [`JSON results use schema ${JSON_RECORD.schemaVersion}, with one record per project.`],
+    learnMore: [
+      `With --json, one project prints a record with schema ${JSON_RECORD.schemaVersion}. Several projects print ` +
+        "one document instead, with a record per project in its results.",
+    ],
   };
 
   configure(cmd: Command): void {
@@ -59,59 +64,59 @@ export class ExportWorldCommand extends CommandBase {
       return;
     }
 
-    for (const project of context.projects) {
-      try {
-        await project.inferProjectItemsFromFiles();
+    const results = new JsonProjectResults(context, JSON_RECORD.command);
+    try {
+      for (const project of context.projects) {
+        try {
+          await project.inferProjectItemsFromFiles();
 
-        const outputPath = context.outputFile
-          ? path.isAbsolute(context.outputFile)
-            ? context.outputFile
-            : path.resolve(process.cwd(), context.outputFile)
-          : this.getFilePath(context, project.name + ".mcworld");
+          const outputPath = context.outputFile
+            ? path.isAbsolute(context.outputFile)
+              ? context.outputFile
+              : path.resolve(process.cwd(), context.outputFile)
+            : this.getFilePath(context, project.name + ".mcworld");
 
-        if (!context.json) {
-          context.log.info(`Exporting flat pack world to '${outputPath}'`);
-        }
+          if (!context.json) {
+            context.log.info(`Exporting flat pack world to '${outputPath}'`);
+          }
 
-        const success = await LocalTools.exportWorld(context.creatorTools, project, outputPath);
+          const success = await LocalTools.exportWorld(context.creatorTools, project, outputPath);
 
-        if (!success) {
-          context.log.error(
-            "Failed to generate world for project: " +
-              project.name +
-              ". The project may have script build errors — check messages above."
-          );
-          context.setExitCode(ErrorCodes.VALIDATION_ERROR);
-          continue;
-        }
+          if (!success) {
+            const error = describeExportFailure(project, "export the world for");
 
-        if (context.json) {
-          context.log.data(
-            JSON.stringify({
-              ...JSON_RECORD,
-              project: project.name,
-              success: true,
-              outputPath: outputPath,
-            })
-          );
-        } else {
-          context.log.success(`Exported: ${outputPath}`);
-        }
-      } catch (err) {
-        if (context.json) {
-          context.log.data(
-            JSON.stringify({
+            if (context.json) {
+              results.add({ ...JSON_RECORD, project: project.name, success: false, error }, { failed: true });
+            } else {
+              context.log.error(error);
+            }
+            context.setExitCode(ErrorCodes.VALIDATION_ERROR);
+            continue;
+          }
+
+          if (context.json) {
+            results.add({ ...JSON_RECORD, project: project.name, success: true, outputPath: outputPath });
+          } else {
+            context.log.success(`Exported: ${outputPath}`);
+          }
+        } catch (err) {
+          if (context.json) {
+            // The record a single project prints has no project name; the envelope's names it.
+            const record = {
               ...JSON_RECORD,
               success: false,
               error: err instanceof Error ? err.message : String(err),
-            })
-          );
-        } else {
-          context.log.error("Failed to export world: " + (err instanceof Error ? err.message : String(err)));
+            };
+            results.add(record, { failed: true, inEnvelope: { ...record, project: project.name } });
+          } else {
+            context.log.error("Failed to export world: " + (err instanceof Error ? err.message : String(err)));
+          }
+          context.setExitCode(ErrorCodes.INIT_ERROR);
+          return;
         }
-        context.setExitCode(ErrorCodes.INIT_ERROR);
-        return;
       }
+    } finally {
+      results.emit();
     }
 
     this.logComplete(context);

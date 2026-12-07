@@ -38463,5 +38463,60 @@
    "ThrownLingering",
    "ThrownSplash"
   ]
+ },
+ "deprecatedComponents": {
+  "block": [
+   {
+    "name": "minecraft:breathability",
+    "sinceFormatVersion": "1.26.20"
+   },
+   {
+    "name": "minecraft:on_fall_on",
+    "sinceFormatVersion": "1.26.20"
+   },
+   {
+    "name": "minecraft:on_interact",
+    "sinceFormatVersion": "1.26.20"
+   },
+   {
+    "name": "minecraft:on_placed",
+    "sinceFormatVersion": "1.26.20"
+   },
+   {
+    "name": "minecraft:on_player_destroyed",
+    "sinceFormatVersion": "1.26.20"
+   },
+   {
+    "name": "minecraft:on_player_placing",
+    "sinceFormatVersion": "1.26.20"
+   },
+   {
+    "name": "minecraft:on_step_off",
+    "sinceFormatVersion": "1.26.20"
+   },
+   {
+    "name": "minecraft:on_step_on",
+    "sinceFormatVersion": "1.26.20"
+   },
+   {
+    "name": "minecraft:queued_ticking",
+    "sinceFormatVersion": "1.26.20"
+   },
+   {
+    "name": "minecraft:random_ticking",
+    "sinceFormatVersion": "1.26.20"
+   },
+   {
+    "name": "minecraft:unit_cube",
+    "sinceFormatVersion": "1.26.20"
+   }
+  ],
+  "entity": [
+   {
+    "name": "minecraft:uses_legacy_ambient_sounds",
+    "sinceFormatVersion": "1.26.50"
+   }
+  ],
+  "item": []
  }
 }

@@ -14,6 +14,9 @@ export default class MessageProxyStorage extends StorageBase implements IStorage
   isEnabled: boolean = true;
   rootFolder: MessageProxyFolder;
 
+  /** MessageProxyFolder.load leaves out folders such as test/; see IStorage.listingHidesIgnorableFolders. */
+  readonly listingHidesIgnorableFolders = true;
+
   // Use forward slash for URI-based paths (VS Code web uses URIs like vscode-test-web://mount/)
   static messageFolderDelimiter = "/";
 

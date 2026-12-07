@@ -6,6 +6,7 @@ import IStorage from "../storage/IStorage";
 import IFolder from "../storage/IFolder";
 import Log from "../core/Log";
 import Utilities from "../core/Utilities";
+import SecurityUtilities from "../core/SecurityUtilities";
 import Project from "../app/Project";
 import ProjectExporter from "../app/ProjectExporter";
 import MinecraftPush from "../app/MinecraftPush";
@@ -337,7 +338,10 @@ export default class ServerMinecraft implements IMinecraft {
     }
 
     const name = project.name + "_mct";
-    const worldFolder = this.dedicatedServerStorage.rootFolder.ensureFolder("worlds").ensureFolder(name);
+    // the folder is named after the storage name: a project's name can have characters a folder name can't
+    const worldFolder = this.dedicatedServerStorage.rootFolder
+      .ensureFolder("worlds")
+      .ensureFolder(SecurityUtilities.toDistinctSafePathSegment(project.storageName + "_mct", "project_mct"));
 
     await worldFolder.ensureExists();
 

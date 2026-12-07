@@ -605,15 +605,37 @@ export default class LocalUtilities implements ILocalUtilities {
    * form without an override goes missing (JSONF402 in `mct serve`).
    */
   getLocalFormOverridePath(subPath: string): string | undefined {
+    return this.#getLocalOverridePath("local_forms", subPath);
+  }
+
+  /**
+   * A checked-in override for an official JSON schema, shipped with this
+   * package under data/local_schemas/ (see gulpfile.js copyJsNodeLocalSchemas).
+   * Overrides fix known bugs in @minecraft/bedrock-schemas schemas, such as
+   * resource pack subpacks typed as strings, so `mct validate`, MCP, and
+   * `mct serve` check content against the same schema as the web app and the
+   * VS Code extension. Same rules as getLocalFormOverridePath: only a file
+   * counts. Returns undefined when there is none.
+   */
+  getLocalSchemaOverridePath(subPath: string): string | undefined {
+    return this.#getLocalOverridePath("local_schemas", subPath);
+  }
+
+  #getLocalOverridePath(overrideFolder: string, subPath: string): string | undefined {
     const fs = require("fs");
 
     if (!subPath || subPath.includes("..")) {
       return undefined;
     }
 
-    const candidate = path.join(this.getContentRootPath(), "data", "local_forms", subPath);
+    const candidate = path.join(this.getContentRootPath(), "data", overrideFolder, subPath);
 
-    return fs.existsSync(candidate) && fs.statSync(candidate).isFile() ? candidate : undefined;
+    try {
+      return fs.statSync(candidate).isFile() ? candidate : undefined;
+    } catch {
+      // Missing, or removed mid-check by a rebuild: no override.
+      return undefined;
+    }
   }
 
   /**
@@ -665,6 +687,10 @@ export default class LocalUtilities implements ILocalUtilities {
             : undefined;
       if (schemasPrefix) {
         const subPath = relativePath.substring(schemasPrefix.length);
+        const override = this.getLocalSchemaOverridePath(subPath);
+        if (override) {
+          return override;
+        }
         return path.join(pkgRoot, "schemas", subPath);
       }
     }

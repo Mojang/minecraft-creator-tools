@@ -30,12 +30,16 @@ interface IRun {
   context: ICommandContext;
   log: MockLogger;
   pool: MockWorkerPool;
+  /** What the command threw, if anything. */
+  error?: unknown;
 }
 
 interface IRunOptions {
   threads: number;
   json: boolean;
   warnOnly?: boolean;
+  projects?: Project[];
+  aggregateReports?: boolean;
 }
 
 /** Runs `command` on one project, with its worker pool answering every task with `respond`. */
@@ -45,17 +49,25 @@ async function run(command: CommandName, options: IRunOptions, respond: MockWork
   const context = createMockContext({
     log,
     workerPool: pool,
-    projects: [project],
-    projectCount: 1,
+    projects: options.projects ?? [project],
+    projectCount: options.projects?.length ?? 1,
     threads: options.threads,
     json: options.json,
     // cli/index.ts sets logToStdError exactly when --json (or mcp) is on.
     localEnv: { displayInfo: false, logToStdError: options.json } as unknown as LocalEnvironment,
-    validation: { outputMci: false, aggregateReports: false, warnOnly: options.warnOnly ?? false },
+    validation: {
+      outputMci: false,
+      aggregateReports: options.aggregateReports ?? false,
+      warnOnly: options.warnOnly ?? false,
+    },
     commandOptions: command === "profileValidation" ? { profileMode: "cpu" } : {},
   });
 
-  await commands[command].execute(context);
+  try {
+    await commands[command].execute(context);
+  } catch (error) {
+    return { context, log, pool, error };
+  }
   return { context, log, pool };
 }
 
@@ -172,6 +184,76 @@ describe("validation worker result reporting", () => {
       }
     }
   });
+
+  const twoProjects = ["alpha", "beta"].map(
+    (name) => ({ name, localFolderPath: "/mock/" + name, containerName: name }) as unknown as Project
+  );
+  const isAlpha = (task: { args: unknown }) =>
+    (task.args as { project: { ctorProjectName: string } }).project.ctorProjectName === "alpha";
+
+  // With several projects, one whose cached report is bad (an item that isn't an object, or an item whose
+  // message needs metadata that's missing) is listed in `failures` with its cause, and the others are kept.
+  const badResults = [
+    { name: "an item that isn't an object", items: [null], info: {} },
+    {
+      name: "an item without its metadata",
+      items: [{ iTp: InfoItemType.warning, gId: "FIXTURE", gIx: 1 }],
+      info: null,
+    },
+  ];
+  for (const threads of [1, 3]) {
+    for (const bad of badResults) {
+      it(`validate --json --threads ${threads} on two projects lists the one with ${bad.name}`, async () => {
+        const { context, log } = await run("validate", { threads, json: true, projects: twoProjects }, (task) =>
+          isAlpha(task)
+            ? { success: true, result: validationResult([], "/") }
+            : {
+                success: true,
+                result: [{ ...validationResult([])[0], infoSetData: { info: bad.info, items: bad.items } }],
+              }
+        );
+
+        assert.equal(context.exitCode, ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR);
+        const document = jsonDocument(log) as { projects: object[]; failures: { project: string }[] };
+        assert.lengthOf(document.projects, 1);
+        assert.deepEqual(
+          document.failures.map((failure) => failure.project),
+          ["beta"]
+        );
+      });
+    }
+  }
+
+  // Several projects' results are printed even when saving the aggregated reports fails; one project's aren't,
+  // as before. Either way the error ends the run.
+  for (const projects of [twoProjects, undefined]) {
+    it(`validate --json ${projects ? "on two projects prints its results" : "on one project prints nothing"} when saving the aggregated reports fails`, async () => {
+      const command = validateCommand as unknown as { saveAggregatedReports: () => Promise<void> };
+      const saveAggregatedReports = command.saveAggregatedReports;
+      command.saveAggregatedReports = async () => {
+        throw new Error("disk full");
+      };
+      try {
+        const { log, error } = await run(
+          "validate",
+          { threads: 1, json: true, aggregateReports: true, projects },
+          () => ({
+            success: true,
+            result: validationResult([], "/"),
+          })
+        );
+
+        assert.equal((error as Error).message, "disk full");
+        if (projects) {
+          assert.lengthOf((jsonDocument(log) as { projects: object[] }).projects, 2);
+        } else {
+          assert.deepEqual(messages(log, "data"), []);
+        }
+      } finally {
+        command.saveAggregatedReports = saveAggregatedReports;
+      }
+    });
+  }
 
   describe("a worker that succeeds", () => {
     const items = [

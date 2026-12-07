@@ -3,7 +3,12 @@
 
 import { useState } from "react";
 import { Select, MenuItem, TextField, Slider } from "@mui/material";
-import { EntityTraitId, GeometryTemplateType, IMinecraftContentDefinition } from "../../minecraft/IContentMetaSchema";
+import {
+  EntityTraitId,
+  GeometryTemplateType,
+  IMinecraftContentDefinition,
+  toContentNamespace,
+} from "../../minecraft/IContentMetaSchema";
 import Project from "../../app/Project";
 import { ProjectItemType } from "../../app/IProjectItemData";
 import EntityTraitPicker from "../editors/entityType/EntityTraitPicker";
@@ -112,7 +117,7 @@ function deriveBodyTypeFromTraits(traits: EntityTraitId[]): string | undefined {
 function getIdConflictError(id: string, project: Project, intl: WithLocalizationProps["intl"]): string | undefined {
   if (!id || !project) return undefined;
 
-  const namespace = project.effectiveDefaultNamespace || "custom";
+  const namespace = toContentNamespace(project.effectiveDefaultNamespace);
   const fullId = `${namespace}:${id}`;
   const existingItems = project.getItemsByType(ProjectItemType.entityTypeBehavior);
 
@@ -189,7 +194,7 @@ function EntityWizardInner({
   }
 
   function handleComplete() {
-    const namespace = project.effectiveDefaultNamespace || "custom";
+    const namespace = toContentNamespace(project.effectiveDefaultNamespace);
     const definition: IMinecraftContentDefinition = {
       schemaVersion: "1.0.0",
       namespace,

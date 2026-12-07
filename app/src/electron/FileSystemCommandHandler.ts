@@ -4,6 +4,7 @@ import CreatorTools from "../app/CreatorTools";
 import LocalEnvironment from "../local/LocalEnvironment";
 import ElectronUtils from "./ElectronUtils";
 import StorageUtilities from "../storage/StorageUtilities";
+import { splitWriteFileMessage } from "./WriteFileMessage";
 
 /** Debounce time in ms for batching file change notifications */
 const FILE_CHANGE_DEBOUNCE_MS = 300;
@@ -480,15 +481,15 @@ export default class FileSystemCommandHandler {
   }
 
   writeUtf8File(evt: IpcMainInvokeEvent, data: string) {
-    const slargs = data.split("|");
+    const message = splitWriteFileMessage(data);
 
-    const path = this._utils.deTokenizePath(slargs[1]);
+    const path = this._utils.deTokenizePath(message.path);
 
     if (path === undefined) {
-      throw new Error("WUF: Could not process path: " + slargs[1]);
+      throw new Error("WUF: Could not process path: " + message.path);
     }
 
-    const content = slargs[2];
+    const content = message.content;
 
     this._utils.validateFilePath(path);
 
@@ -500,6 +501,6 @@ export default class FileSystemCommandHandler {
 
     fs.writeFileSync(path, content, { encoding: "utf8" });
 
-    this._window.webContents.send("appsvc", "asyncfsWriteUtf8File|" + slargs[0] + "|");
+    this._window.webContents.send("appsvc", "asyncfsWriteUtf8File|" + message.position + "|");
   }
 }

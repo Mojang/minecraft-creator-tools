@@ -234,7 +234,8 @@ export default class NpmPackageDefinition {
       return;
     }
 
-    this.definition.name = project.name;
+    // the storage name, so renaming the project doesn't rename its npm package
+    this.definition.name = project.storageName;
     this.definition.description = project.description;
     this.definition.version = project.versionAsString;
   }

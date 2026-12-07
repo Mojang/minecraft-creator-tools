@@ -53,6 +53,13 @@ export default class NodeFile extends FileBase implements IFile {
   }
 
   async exists(): Promise<boolean> {
+    const storage = this._parentFolder.storage;
+
+    // Guarded storage doesn't follow a link to find out (see NodeStorage.statWithoutFollowingLinks).
+    if (storage.skipSymbolicLinks) {
+      return storage.statWithoutFollowingLinks(this.fullPath).state === "ok";
+    }
+
     return fs.existsSync(this.fullPath);
   }
 
@@ -62,13 +69,26 @@ export default class NodeFile extends FileBase implements IFile {
 
       const storage = this._parentFolder.storage;
 
-      if (!fs.existsSync(this.fullPath) || !storage.canReadFile(this.fullPath)) {
+      this.loadFailed = false;
+      const guardedState = storage.skipSymbolicLinks
+        ? storage.statWithoutFollowingLinks(this.fullPath).state
+        : undefined;
+
+      if (guardedState === "link") {
         this._content = null;
+        this.loadFailed = true;
+        storage.skipped.links++;
+      } else if (guardedState === "missing" || !fs.existsSync(this.fullPath)) {
+        this._content = null;
+      } else if (!storage.canReadFile(this.fullPath)) {
+        this._content = null;
+        this.loadFailed = true;
       } else if (storage.skipSymbolicLinks || storage.maxFileBytes !== undefined) {
         // Guarded storage reads with a hard byte limit (see NodeStorage.readFileBounded).
         const bytes = storage.readFileBounded(this.fullPath);
         this._content =
           bytes === undefined ? null : encoding === EncodingType.ByteBuffer ? bytes : bytes.toString("utf8");
+        this.loadFailed = bytes === undefined;
       } else if (encoding === EncodingType.ByteBuffer) {
         // Log.debug(`NodeFS loading '${this.fullPath}' as binary.`);
         const byteResult = fs.readFileSync(this.fullPath);
@@ -134,29 +154,41 @@ export default class NodeFile extends FileBase implements IFile {
   }
     */
 
-  async saveContent(): Promise<Date> {
+  async saveContent(force?: boolean): Promise<Date> {
     if (this.parentFolder.storage.readOnly) {
       throw new Error(this.describeReadOnlyWrite("save"));
     }
 
-    if (this.needsSave) {
-      this.lastLoadedOrSaved = new Date();
+    if (this.needsSave || force) {
+      // marked saved only once the write succeeds, so a file whose write failed still needs saving
+      const saved = new Date();
 
       if (this.content != null) {
-        this.parentFolder.ensureExists();
+        const storage = this.parentFolder.storage;
 
-        const encoding = StorageUtilities.getEncodingByFileName(this._name);
-
-        if (encoding === EncodingType.ByteBuffer) {
-          // Log.verbose("Saving '" + this.fullPath + "' as binary. size: " + this.content.length);
-
-          fs.writeFileSync(this.fullPath, this.content);
+        if (storage.confineWrites) {
+          this._checkNotUnread();
+          storage.writeFileInsideRoot(this.fullPath, this.content);
         } else {
-          // Log.verbose("Saving '" + this.fullPath + "' as text. size: " + this.content.length);
+          this.parentFolder.ensureExists();
 
-          fs.writeFileSync(this.fullPath, this.content, { encoding: "utf8" });
+          const encoding = StorageUtilities.getEncodingByFileName(this._name);
+
+          if (encoding === EncodingType.ByteBuffer) {
+            // Log.verbose("Saving '" + this.fullPath + "' as binary. size: " + this.content.length);
+
+            fs.writeFileSync(this.fullPath, this.content);
+          } else {
+            // Log.verbose("Saving '" + this.fullPath + "' as text. size: " + this.content.length);
+
+            fs.writeFileSync(this.fullPath, this.content, { encoding: "utf8" });
+          }
+
+          this.loadFailed = false;
         }
       }
+
+      this.lastLoadedOrSaved = saved;
     }
 
     if (this.lastLoadedOrSaved === null) {
@@ -173,7 +205,19 @@ export default class NodeFile extends FileBase implements IFile {
       throw new Error(`Can't save '${this.fullPath}': ${readOnlyReason}`);
     }
 
+    const previousLoadedOrSaved = this.lastLoadedOrSaved;
     this.lastLoadedOrSaved = new Date();
+
+    if (this.parentFolder.storage.confineWrites) {
+      try {
+        this._checkNotUnread();
+        this.parentFolder.storage.writeFileInsideRoot(this.fullPath, content.map((str) => str + "\n").join(""));
+      } catch (error) {
+        this.lastLoadedOrSaved = previousLoadedOrSaved;
+        throw error;
+      }
+      return;
+    }
 
     await this._parentFolder.ensureExists();
 
@@ -203,6 +247,13 @@ export default class NodeFile extends FileBase implements IFile {
     return this._deleteItem(this.fullPath);
   }
 
+  /** In confined storage, a file that's there but couldn't be read isn't replaced: its content was never seen. */
+  private _checkNotUnread() {
+    if (this.loadFailed) {
+      throw new Error(`Can't save ${this.fullPath}: it couldn't be read, so saving would replace content unseen.`);
+    }
+  }
+
   async moveTo(newStorageRelativePath: string): Promise<boolean> {
     const readOnlyReason = this.parentFolder.storage.strictReadOnlyReason;
 
@@ -226,6 +277,24 @@ export default class NodeFile extends FileBase implements IFile {
     await this.loadContent(false);
 
     const originalPath = this.fullPath;
+    const storage = this.parentFolder.storage;
+
+    // In confined storage, the file is renamed on disk first, through the checked paths, so a refusal leaves the
+    // file and the handle where they were. A file that isn't saved yet has nothing to rename.
+    if (storage.confineWrites) {
+      await newParentFolder.ensureExists();
+
+      try {
+        storage.renameInsideRoot(
+          originalPath,
+          NodeStorage.ensureEndsWithDelimiter(newParentFolder.fullPath) + newFileName
+        );
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw error;
+        }
+      }
+    }
 
     this._name = newFileName;
     this._parentFolder = newParentFolder as NodeFolder;
@@ -234,7 +303,9 @@ export default class NodeFile extends FileBase implements IFile {
 
     (newParentFolder as NodeFolder)._addExistingFile(this);
 
-    this._deleteItem(originalPath);
+    if (!storage.confineWrites) {
+      this._deleteItem(originalPath);
+    }
 
     return true;
   }
@@ -243,7 +314,11 @@ export default class NodeFile extends FileBase implements IFile {
     let isSuccess = true;
 
     try {
-      fs.rmSync(path);
+      if (this.parentFolder.storage.confineWrites) {
+        this.parentFolder.storage.deleteFileInsideRoot(path);
+      } else {
+        fs.rmSync(path);
+      }
     } catch (e) {
       isSuccess = false;
     }

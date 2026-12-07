@@ -402,13 +402,14 @@ describe("MCP image tools' prefs.json opt-in", function () {
         savePrefs(prefsPathIn(projectFolder), { [WRITE_KEY]: true });
       }
       const target = path.join(linkedFolder, ...testCase.targetBelowLink);
-      const resolvedTarget = path.join(path.dirname(texturePath()), ...testCase.targetBelowLink);
 
       const result = await writePixelArt(new MinecraftMcpServer(), target);
 
       expect(result.isError, resultText(result)).to.equal(true);
       expect(resultText(result)).to.contain("goes through a symlink");
-      expect(resultText(result)).to.contain("Use the resolved path instead: " + resolvedTarget);
+      expect(resultText(result)).to.contain(`${linkedFolder} is a link.`);
+      expect(resultText(result)).to.not.contain(path.dirname(texturePath()));
+      expect(resultText(result)).to.not.contain("Use the resolved path instead");
       expect(resultText(result)).to.not.contain("prefs.json");
       expect(fs.readdirSync(path.dirname(texturePath())), "nothing written through the symlink").to.deep.equal([]);
     });
@@ -424,6 +425,22 @@ describe("MCP image tools' prefs.json opt-in", function () {
     expect(result.isError, resultText(result)).to.equal(true);
     expect(resultText(result)).to.contain("Choose a new, unused output path");
     expect(fs.existsSync(outsideFile)).to.equal(false);
+  });
+
+  it("refuses a target with a .. folder after a link, which would write where the link leads", async function () {
+    savePrefs(prefsPathIn(projectFolder), { [WRITE_KEY]: true });
+    const outsideFolder = path.join(path.dirname(createOutsideFile()), "deep");
+    fs.mkdirSync(outsideFolder);
+    linkOrSkip(this, outsideFolder, path.join(projectFolder, "up-link"), "dir");
+    // Normalizing gives <project>/escape.png, but the file system follows up-link first.
+    const target = [projectFolder, "up-link", "..", "escape.png"].join(path.sep);
+
+    const result = await writePixelArt(new MinecraftMcpServer(), target);
+
+    expect(result.isError, resultText(result)).to.equal(true);
+    expect(resultText(result)).to.contain("directory traversal sequences");
+    expect(fs.existsSync(path.join(path.dirname(outsideFolder), "escape.png"))).to.equal(false);
+    expect(fs.existsSync(path.join(projectFolder, "escape.png"))).to.equal(false);
   });
 
   it("refuses to read an image through a symlink at the path", async function () {

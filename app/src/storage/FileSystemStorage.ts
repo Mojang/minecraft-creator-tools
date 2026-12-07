@@ -8,6 +8,9 @@ import IStorage from "./IStorage";
 export default class FileSystemStorage extends StorageBase implements IStorage {
   rootFolder: FileSystemFolder;
 
+  /** FileSystemFolder.load leaves out folders such as test/; see IStorage.listingHidesIgnorableFolders. */
+  readonly listingHidesIgnorableFolders = true;
+
   static readonly fileSystemFolderDelimiter = "/";
 
   get folderDelimiter() {

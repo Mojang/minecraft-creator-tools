@@ -1,10 +1,11 @@
-import { Command as Commander } from "commander";
+import { Command as Commander, Option } from "commander";
 import { ICommand, ICommandMetadata, CommandBase } from "../../core/ICommand";
 import { ICommandContext, ErrorCodes } from "../../core/ICommandContext";
 import { TaskType } from "../../ClUtils";
 import ServerManager, { ServerManagerFeatures } from "../../../local/ServerManager";
 import { HttpServerListenError } from "../../../local/HttpServer";
 import { getMessageCategoryPrefix } from "../../../local/ServerMessage";
+import { applyPasscodeOptions, describePasscode, isInteractiveTerminal } from "./ServerPasscodes";
 
 // Dynamic import of Ink UI to avoid loading TSX files at module load time
 // This allows tests to import ServeCommand without needing JSX support
@@ -37,7 +38,14 @@ function supportsInkUI(): boolean {
  */
 async function renderInkUI(
   sm: ServerManager,
-  options: { httpPort: number; bdsPort: number; welcomeMessage: string; timeoutSeconds?: number; creatorTools?: any }
+  options: {
+    httpPort?: number;
+    bdsPort: number;
+    welcomeMessage: string;
+    signInHint?: string;
+    timeoutSeconds?: number;
+    creatorTools?: any;
+  }
 ): Promise<void> {
   if (!inkUIModule) {
     // Dynamic import to avoid loading TSX at module load time
@@ -94,8 +102,11 @@ export class ServeCommand extends CommandBase implements ICommand {
       .option("--slot <slot>", "Server slot to use (default: 0)")
       .option("--timeout <seconds>", "Auto-exit after N seconds (for testing)")
       .option("--force-ink", "Force Ink UI even if not a TTY (for testing)")
-      .option("--mcp-require-auth", "Require authentication for MCP endpoint even from localhost")
       .option("--log-file <path>", "Write all server output to a log file continuously");
+
+    // /mcp now always requires a passcode, so nothing reads this older flag. It stays registered
+    // so existing scripts still parse, but is hidden from help.
+    cmd.addOption(new Option("--mcp-require-auth", "Require authentication for the MCP endpoint").hideHelp());
   }
 
   public async execute(context: ICommandContext): Promise<void> {
@@ -109,19 +120,7 @@ export class ServeCommand extends CommandBase implements ICommand {
 
     await localEnv.load();
 
-    // Apply passcodes if provided via command line
-    if (context.server.adminPasscode) {
-      localEnv.setAdminPasscodeAndRandomizeComplement(context.server.adminPasscode);
-    }
-    if (context.server.displayReadOnlyPasscode) {
-      localEnv.setDisplayReadOnlyPasscodeAndRandomizeComplement(context.server.displayReadOnlyPasscode);
-    }
-    if (context.server.fullReadOnlyPasscode) {
-      localEnv.setFullReadOnlyPasscodeAndRandomizeComplement(context.server.fullReadOnlyPasscode);
-    }
-    if (context.server.updateStatePasscode) {
-      localEnv.setUpdateStatePasscodeAndRandomizeComplement(context.server.updateStatePasscode);
-    }
+    applyPasscodeOptions(context);
     if (context.server.port) {
       if (context.server.port < 1 || context.server.port > 65535) {
         log.error("Port must be between 1 and 65535, got: " + context.server.port);
@@ -237,15 +236,21 @@ export class ServeCommand extends CommandBase implements ICommand {
     });
 
     // Start the HTTP server first (doesn't require EULA) - unless dedicatedServerOnly
+    // The URL from the listener that bound (HttpServer.clientUrl). People sign in to the web UI there with a
+    // passcode, and MCP clients send theirs there.
+    let clientUrl: string | undefined;
+
     if (sm.features !== ServerManagerFeatures.dedicatedServerOnly) {
       await this.applyServerProps(localEnv);
       try {
         // Announce readiness only after every configured HTTP/HTTPS listener has bound.
         const httpServer = await sm.ensureHttpServer();
-        // serve is the only command that offers MCP over HTTP at /mcp (see HttpServer).
+        clientUrl = httpServer.clientUrl;
+        // serve is the only command that offers MCP over HTTP at /mcp (see HttpServer). Its tools create and
+        // change projects only inside -i, when given.
         httpServer.setMcpEnabled(true);
-        if (context.server.mcpRequireAuth) {
-          httpServer.setMcpRequireAuth(true);
+        if (context.inputFolderSpecified) {
+          httpServer.setMcpWorkingFolder(context.inputFolder);
         }
       } catch (err) {
         if (!(err instanceof HttpServerListenError)) {
@@ -257,12 +262,16 @@ export class ServeCommand extends CommandBase implements ICommand {
         return;
       }
 
-      const port = localEnv.serverHostPort || 6126;
-      const adminPc = localEnv.adminPasscode;
-      const webUiUrl = adminPc ? `http://localhost:${port}/#tempPasscode=${adminPc}` : `http://localhost:${port}`;
-
-      log.info("\nWeb UI available at: " + webUiUrl);
-      log.info("MCP endpoint available at: http://localhost:" + port + "/mcp");
+      // Passcodes stay out of printed URLs; see ServerPasscodes.
+      log.info("\nWeb UI available at: " + clientUrl);
+      const passcodeLine = this.describeAdminPasscode(context);
+      if (passcodeLine) {
+        log.info(passcodeLine);
+      }
+      log.info(
+        `MCP endpoint available at: ${clientUrl}/mcp. MCP clients must send the update or admin ` +
+          "passcode in an mctpc header. To connect a local agent without one, use `mct mcp` instead."
+      );
     }
 
     // Only start BDS if features require it (not basicWebServices)
@@ -319,15 +328,14 @@ export class ServeCommand extends CommandBase implements ICommand {
       await shutdownPromise;
     } else if (supportsInkUI() || context.server.forceInk) {
       // Use rich Ink UI for interactive terminal
-      const httpPort = localEnv.serverHostPort || 6126;
-      const adminPcInk = localEnv.adminPasscode;
-      const welcomeMsg = adminPcInk
-        ? `Web UI: http://localhost:${httpPort}/#tempPasscode=${adminPcInk}`
-        : `Web UI: http://localhost:${httpPort}`;
+      // The console can clear the screen once its log fills it, so it shows the passcode line again, outside
+      // its log: `logs save` writes the log to a file. With the dedicatedserver features there's no web UI.
+      const boundUrl = clientUrl ? new URL(clientUrl) : undefined;
       await renderInkUI(sm, {
-        httpPort: httpPort,
+        httpPort: boundUrl ? Number(boundUrl.port) || (boundUrl.protocol === "https:" ? 443 : 80) : undefined,
         bdsPort: 19132, // Default BDS port
-        welcomeMessage: welcomeMsg,
+        welcomeMessage: clientUrl ? `Web UI: ${clientUrl}` : "Bedrock Dedicated Server only; no web UI.",
+        signInHint: clientUrl ? this.describeAdminPasscode(context) : undefined,
         timeoutSeconds: context.server.timeout, // Pass timeout to Ink component
         creatorTools: creatorTools,
       });
@@ -352,6 +360,18 @@ export class ServeCommand extends CommandBase implements ICommand {
     }
 
     return;
+  }
+
+  /** How to sign in to the web UI with the admin passcode, without printing it where it'd be kept. */
+  private describeAdminPasscode(context: ICommandContext): string | undefined {
+    const passcode = context.localEnv.adminPasscode;
+
+    return passcode
+      ? describePasscode(
+          { label: "Admin passcode", passcode, flag: "--adminpc", setByFlag: !!context.server.adminPasscode },
+          isInteractiveTerminal()
+        )
+      : undefined;
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

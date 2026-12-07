@@ -26,6 +26,8 @@ import os from "os";
 
 // Timeout for waiting for the server to start
 const SERVER_START_TIMEOUT = 30000;
+/** The passcode the test sets with --adminpc, which the browser signs in with. */
+const EDIT_PASSCODE = "editpas1";
 // Timeout for waiting for the server to stop after shutdown request
 const SERVER_STOP_TIMEOUT = 10000;
 
@@ -170,7 +172,8 @@ async function startEditServer(contentPath: string): Promise<EditServerInfo> {
       reject(new Error(`Edit server failed to start within ${SERVER_START_TIMEOUT}ms`));
     }, SERVER_START_TIMEOUT);
 
-    const serverProcess = spawn("node", [cliPath, "edit", "-i", contentPath], {
+    // edit prints no passcode, so choose the one it signs the browser in with.
+    const serverProcess = spawn("node", [cliPath, "edit", "-i", contentPath, "--adminpc", EDIT_PASSCODE], {
       cwd: appDir,
       stdio: ["pipe", "pipe", "pipe"],
       env: {
@@ -189,19 +192,17 @@ async function startEditServer(contentPath: string): Promise<EditServerInfo> {
       stdoutBuffer += output;
       console.log(`[edit server stdout]: ${output.trim()}`);
 
-      // Parse the URL from output - looking for pattern like:
-      // "Opening browser to: http://localhost:6136/?mode=project&contentUrl=/api/content/#tempPasscode=abc123"
-      const urlMatch = stdoutBuffer.match(
-        /http:\/\/localhost:(\d+)\/\?mode=project&contentUrl=\/api\/content\/#tempPasscode=([a-zA-Z0-9]+)/
-      );
+      // Parse the page URL from output, like
+      // "Open http://localhost:6136/?mode=project&contentUrl=/api/content/ in your browser."
+      const urlMatch = stdoutBuffer.match(/http:\/\/127\.0\.0\.1:(\d+)\/\?mode=project&contentUrl=\/api\/content\//);
 
       if (urlMatch && !resolved) {
         resolved = true;
         clearTimeout(timeout);
 
         const port = parseInt(urlMatch[1], 10);
-        const passcode = urlMatch[2];
-        const url = urlMatch[0];
+        const passcode = EDIT_PASSCODE;
+        const url = urlMatch[0] + "#tempPasscode=" + passcode;
 
         console.log(`Edit server started on port ${port} with passcode ${passcode}`);
 

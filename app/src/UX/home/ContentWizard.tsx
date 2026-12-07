@@ -30,7 +30,12 @@ import IAppProps from "../appShell/IAppProps";
 import Project from "../../app/Project";
 import "./ContentWizard.css";
 import { TextField, Slider } from "@mui/material";
-import { IMinecraftContentDefinition, BlockTraitId, ItemTraitId } from "../../minecraft/IContentMetaSchema";
+import {
+  IMinecraftContentDefinition,
+  BlockTraitId,
+  ItemTraitId,
+  toContentNamespace,
+} from "../../minecraft/IContentMetaSchema";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCode, faTerminal, faChevronDown, faChevronRight, faFile } from "@fortawesome/free-solid-svg-icons";
 import IGalleryItem, { GalleryItemType } from "../../app/IGalleryItem";
@@ -200,7 +205,7 @@ class ContentWizard extends Component<IContentWizardProps, IContentWizardState> 
       return undefined;
     }
 
-    const namespace = this.props.project.effectiveDefaultNamespace || "custom";
+    const namespace = toContentNamespace(this.props.project.effectiveDefaultNamespace);
     const fullId = `${namespace}:${id}`;
 
     let itemType: ProjectItemType | undefined;
@@ -436,7 +441,7 @@ class ContentWizard extends Component<IContentWizardProps, IContentWizardState> 
   }
 
   _buildDefinition(): IMinecraftContentDefinition {
-    const namespace = this.props.project.effectiveDefaultNamespace || "custom";
+    const namespace = toContentNamespace(this.props.project.effectiveDefaultNamespace);
 
     switch (this.state.wizardType) {
       case ContentWizardType.block:

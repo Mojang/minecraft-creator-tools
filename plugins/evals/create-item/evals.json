@@ -13,7 +13,17 @@
         "The item has minecraft:tags including minecraft:is_pickaxe and minecraft:iron_tier (tool tiers from tool.miningLevel aren't applied by the generator)",
         "A minecraft:recipe_shaped exists with three minecraft:iron_ingot in the top row, minecraft:stick below, and the hammer as the result",
         "The item has a minecraft:display_name component reading Magic Hammer",
-        "Validation reports 0 errors"
+        "Validation reports 0 errors",
+        "The magic hammer's inventory icon is a PNG in the add-on that passes the item_icon pixel thresholds in plugins/evals/README.md (a transparent background, a centered shape that isn't a thin line, and at least four colors): `node plugins/evals/checks/item-icon.mjs <project folder> --eval create-item/1` exits with 0"
+      ],
+      "critical": [0, 1, 2, 3, 4, 5, 6],
+      "checks": [
+        {
+          "expectation": 7,
+          "type": "item_icon",
+          "item": "hammer",
+          "require_project_texture": true
+        }
       ]
     },
     {
@@ -28,7 +38,17 @@
         "Eating it gives about 30 seconds of night vision through a script: an item custom component's onConsume, or an itemCompleteUse event handler",
         "The item has minecraft:max_stack_size of 1",
         "The item has a display name reading Deluxe Mushroom Stew",
-        "Validation reports 0 errors"
+        "Validation reports 0 errors",
+        "The stew's inventory icon is a PNG in the add-on that passes the item_icon pixel thresholds in plugins/evals/README.md (a transparent background, a centered shape that isn't a thin line, and at least four colors): `node plugins/evals/checks/item-icon.mjs <project folder> --eval create-item/2` exits with 0"
+      ],
+      "critical": [0, 1, 2, 3, 4, 5, 6],
+      "checks": [
+        {
+          "expectation": 7,
+          "type": "item_icon",
+          "item": "stew",
+          "require_project_texture": true
+        }
       ]
     },
     {
@@ -44,7 +64,18 @@
         "Each attachable uses the matching geometry.humanoid.armor.* geometry and parent_setup variable",
         "Armor layer textures exist under textures/models/armor/ and the attachables point to them (layer 2 for leggings)",
         "Every new item has a display name",
-        "Validation reports 0 errors"
+        "Validation reports 0 errors",
+        "The ruby gem's and each armor piece's inventory icons are PNGs in the add-on that pass the item_icon pixel thresholds in plugins/evals/README.md (a transparent background, a centered shape that isn't a thin line, and at least four colors): `node plugins/evals/checks/item-icon.mjs <project folder> --eval create-item/3` exits with 0"
+      ],
+      "critical": [0, 1, 2, 3, 4, 5, 6, 7],
+      "checks": [
+        {
+          "expectation": 8,
+          "type": "item_icon",
+          "item": ["ruby", "gem"],
+          "slots": ["slot.armor.head", "slot.armor.chest", "slot.armor.legs", "slot.armor.feet"],
+          "require_project_texture": true
+        }
       ]
     },
     {

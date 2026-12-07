@@ -11,6 +11,8 @@
 
 export interface IMetadataReader {
   readJson(relativePath: string, optional?: boolean): Promise<any>;
+  /** Names of the subfolders of a metadata folder; empty when the folder doesn't exist. */
+  listFolders(relativePath: string): Promise<string[]>;
   describe(): { origin: string; ref: string; revision?: string };
   version(): Promise<string>;
 }
@@ -54,10 +56,23 @@ export function createGitHubMetadataReader(
         );
       }
     ));
+  // Schema file names have spaces, as in "json_schemas/server/block/1.26.20/Components.json".
+  const encodePath = (relativePath: string) => relativePath.split("/").map(encodeURIComponent).join("/");
   return {
     async readJson(relativePath, optional) {
       const at = await resolveRef();
-      return fetchJson(`https://raw.githubusercontent.com/${repo}/${at}/metadata/${relativePath}`, optional);
+      return fetchJson(
+        `https://raw.githubusercontent.com/${repo}/${at}/metadata/${encodePath(relativePath)}`,
+        optional
+      );
+    },
+    async listFolders(relativePath) {
+      const at = await resolveRef();
+      const entries = await fetchJson(
+        `https://api.github.com/repos/${repo}/contents/metadata/${encodePath(relativePath)}?ref=${encodeURIComponent(at)}`,
+        true
+      );
+      return Array.isArray(entries) ? entries.filter((e) => e?.type === "dir").map((e) => String(e.name)) : [];
     },
     describe: () => ({ origin: repo, ref, revision }),
     async version() {

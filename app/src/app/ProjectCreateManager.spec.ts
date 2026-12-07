@@ -220,18 +220,110 @@ describe("ProjectCreateManager copying a template's catalog into the project's",
     const merged = await copy(
       "/texts/en_US.lang",
       "",
-      "tile.starter:crate.name=Crate\ntile.starter:simple_cube.name=Simple Cube\n",
+      "tile.starter:crate.name=Wooden Crate\ntile.starter:simple_cube.name=Simple Cube\n",
       "simple_cube",
       "starter"
     );
 
-    expect(merged).to.equal("tile.starter:simple_cube.name=Crate\n");
+    expect(merged).to.equal("tile.starter:simple_cube.name=Wooden Crate\n");
+  });
+
+  it("names the added block's translation after the block, unless the template's isn't its name", () => {
+    const template: IGalleryItem = { ...ALLAY, id: "crate", nameReplacers: ["crate"], type: GalleryItemType.blockType };
+    const rename = (content: string) =>
+      ProjectCreateManager["_renameCopiedContent"](
+        "en_US.lang",
+        content,
+        createStubProject(),
+        template,
+        "moon gate",
+        [],
+        "tho"
+      ).content;
+
+    expect(rename("tile.starter:crate.name=Crate\t## a box")).to.equal("tile.tho:moon_gate.name=Moon Gate\t## a box");
+    expect(rename("tile.starter:crate.name=Wooden Box")).to.equal("tile.tho:moon_gate.name=Wooden Box");
+    expect(rename("item.starter:crate.lore=Crate")).to.equal("item.tho:moon_gate.lore=Crate");
   });
 
   it("leaves a catalog it can't parse unchanged rather than replacing it", async () => {
     const merged = await copy("/blocks.json", '{ "tho:lamp": {', '{ "starter:crate": {} }', "crateblock", "tho");
 
     expect(merged).to.equal('{ "tho:lamp": {');
+  });
+
+  it("drops the template's entries for its other blocks, but keeps the ones the added block uses", async () => {
+    const template: IGalleryItem = { ...ALLAY, id: "crate", nameReplacers: ["crate"], type: GalleryItemType.blockType };
+    const files: Record<string, string> = {
+      // The block uses planks (written with an escape, as JSON allows) and the pedestal, which uses its own texture,
+      // and shows the simple cube's name in a command.
+      "/blocks/crate.json": JSON.stringify({
+        "minecraft:block": {
+          description: { identifier: "starter:crate" },
+          components: {
+            "minecraft:material_instances": { "*": { texture: "PLANKS" } },
+            "minecraft:placement_filter": { conditions: [{ block_filter: ["starter:pedestal"] }] },
+          },
+          events: {
+            "starter:greet": {
+              run_command: { command: ['tellraw @s {"rawtext":[{"translate":"tile.starter:simple_cube.name"}]}'] },
+            },
+          },
+        },
+      }).replace("PLANKS", "\\u0070lanks"),
+      "/blocks.json": JSON.stringify({
+        format_version: "1.21.40",
+        "starter:crate": { sound: "wood" },
+        "starter:pedestal": { textures: "pedestal_top" },
+        "starter:simple_cube": { sound: "stone" },
+      }),
+      "/textures/terrain_texture.json": JSON.stringify({
+        padding: 8,
+        texture_data: {
+          crate: { textures: "textures/blocks/crate" },
+          pedestal_top: { textures: "textures/blocks/pedestal_top" },
+          planks: { textures: "textures/blocks/planks" },
+          simple_cube: { textures: "textures/blocks/simple_cube" },
+        },
+      }),
+      "/texts/en_US.lang":
+        "tile.starter:crate.name=Crate\ntile.starter:pedestal.name=Pedestal\ntile.starter:simple_cube.name=Simple Cube\n",
+    };
+    const pack = await createPack({});
+    const copies = [];
+
+    for (const [path, content] of Object.entries(files)) {
+      const targetFile = await pack.ensureFileFromRelativePath(path);
+      const renamed = ProjectCreateManager["_renameCopiedContent"](
+        targetFile.name,
+        content,
+        createStubProject(),
+        template,
+        "moongate",
+        [],
+        "tho"
+      );
+
+      copies.push({ targetFile, ...renamed, write: true });
+    }
+
+    ProjectCreateManager["_dropOtherItemsEntries"](copies);
+
+    const result = Object.fromEntries(copies.map((copy) => [copy.targetFile.name, copy.content as string]));
+
+    expect(JSON.parse(result["blocks.json"])).to.deep.equal({
+      format_version: "1.21.40",
+      "tho:moongate": { sound: "wood" },
+      "starter:pedestal": { textures: "pedestal_top" },
+    });
+    expect(Object.keys(JSON.parse(result["terrain_texture.json"]).texture_data)).to.deep.equal([
+      "moongate",
+      "pedestal_top",
+      "planks",
+    ]);
+    expect(result["en_US.lang"]).to.equal(
+      "tile.tho:moongate.name=Moongate\ntile.starter:pedestal.name=Pedestal\ntile.starter:simple_cube.name=Simple Cube\n"
+    );
   });
 });
 

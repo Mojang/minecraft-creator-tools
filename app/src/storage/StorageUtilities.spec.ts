@@ -4,7 +4,7 @@
 import { assert } from "chai";
 import JSZip from "jszip";
 import JsonUtilities from "../core/JsonUtilities";
-import StorageUtilities from "./StorageUtilities";
+import StorageUtilities, { UnsafeDeployNameError } from "./StorageUtilities";
 import ZipStorage from "./ZipStorage";
 
 describe("StorageUtilities.setJsonObjectWithComments", () => {
@@ -161,6 +161,70 @@ describe("StorageUtilities container paths", () => {
     }
 
     assert.notStrictEqual(manifestFiles[0], manifestFiles[1]);
+  });
+
+  it("doesn't extract an archive whose name would leave the target folder", async () => {
+    const source = new ZipStorage();
+    await source.loadFromUint8Array(
+      await archive({
+        " ...mcpack": await archive({ "escaped.json": "{}" }),
+        "pack.mcpack": await archive({ "manifest.json": "{}" }),
+      })
+    );
+    const target = new ZipStorage().rootFolder;
+
+    // extractContainers is the eleventh argument.
+    await StorageUtilities.syncFolderTo(
+      source.rootFolder,
+      target,
+      false,
+      false,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      false,
+      true
+    );
+
+    assert.deepEqual(Object.keys(target.folders), ["pack"]);
+  });
+
+  it("names a pack's deploy folder only when the name is one safe folder name", async () => {
+    // A ZIP accepts " .. " and " ...mcpack" as names: neither starts with "..". Trimmed, or without the extension,
+    // they'd name the folder above the packs folder (or, on Windows, the packs folder itself). A name of only
+    // spaces trims to "", which would put the pack's files in the packs folder itself.
+    const upload = new ZipStorage();
+    await upload.loadFromUint8Array(
+      await archive({
+        " .. /manifest.json": "{}",
+        "   /manifest.json": "{}",
+        " ...mcpack": await archive({ "manifest.json": "{}" }),
+        "pack.mcpack": await archive({ "manifest.json": "{}" }),
+      })
+    );
+    const openArchive = async (name: string) => {
+      // Files are keyed by canonicalized (trimmed) name, so look them up by their own name.
+      const file = Object.values(upload.rootFolder.files).find((candidate) => candidate?.name === name);
+      const folder = file && (await StorageUtilities.getFileStorageFolder(file));
+      assert(folder && typeof folder !== "string", name + " should open");
+      return folder;
+    };
+
+    const refused = [...Object.values(upload.rootFolder.folders), await openArchive(" ...mcpack")];
+    assert.equal(refused.length, 3);
+    for (const packFolder of refused) {
+      assert.throws(
+        () => StorageUtilities.getDeployPackFolderName(packFolder!, "the behavior pack"),
+        UnsafeDeployNameError,
+        /Can't deploy the behavior pack: .* can't be used as a file or folder name/
+      );
+    }
+
+    assert.equal(StorageUtilities.getDeployPackFolderName(await openArchive("pack.mcpack"), "the pack"), "pack");
+    // A pack at the root of an upload has no name, and deploys into the packs folder itself, as it always has.
+    assert.equal(StorageUtilities.getDeployPackFolderName(new ZipStorage().rootFolder, "the pack"), "");
   });
 });
 

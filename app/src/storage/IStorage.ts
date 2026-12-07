@@ -66,6 +66,13 @@ export default interface IStorage {
 
   containerFile?: IFile;
 
+  /**
+   * True when folder listings leave out folders that StorageUtilities.isIgnorableChildFolder names, such as test/,
+   * though they exist (NodeStorage, FileSystemStorage, ElectronStorage, MessageProxyStorage). Code that must find a
+   * file in one, such as a script import in ProjectBuild, then looks it up directly.
+   */
+  readonly listingHidesIgnorableFolders?: boolean;
+
   getUsesPollingBasedUpdating(): boolean;
 
   readonly folderDelimiter: string;

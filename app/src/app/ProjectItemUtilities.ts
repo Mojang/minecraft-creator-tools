@@ -688,6 +688,21 @@ export default class ProjectItemUtilities {
     return { itemType: ProjectItemType.unknown };
   }
 
+  /**
+   * Whether relationship walks stop at this item instead of passing through it. A script links to the textures it
+   * shows (see TypeScriptDefinition.addChildItems), and the blocks and items whose custom components it implements
+   * link to the script. Neither link makes those textures part of the block or item, so walks that decide what an
+   * item belongs to, is made of, or looks like include a script but don't continue past it. The project map still
+   * draws the whole graph.
+   */
+  static isRelationWalkBoundary(projectItem: ProjectItem) {
+    return (
+      projectItem.itemType === ProjectItemType.ts ||
+      projectItem.itemType === ProjectItemType.js ||
+      projectItem.itemType === ProjectItemType.catalogIndexJs
+    );
+  }
+
   static isDescendentOfPath(projectItem: ProjectItem, projectPath: string) {
     if (projectItem.projectPath === projectPath) {
       return true;
@@ -698,7 +713,13 @@ export default class ProjectItemUtilities {
     }
 
     for (const relationship of projectItem.parentItems) {
-      if (this.isDescendentOfPath(relationship.parentItem, projectPath)) {
+      const parent = relationship.parentItem;
+
+      if (
+        this.isRelationWalkBoundary(parent)
+          ? parent.projectPath === projectPath
+          : this.isDescendentOfPath(parent, projectPath)
+      ) {
         return true;
       }
     }
@@ -1461,6 +1482,13 @@ export default class ProjectItemUtilities {
       considering = candidate;
     }
 
+    const isBoundary = this.isRelationWalkBoundary(considering);
+
+    // A script that the walk reaches is a dead end, so reaching it twice isn't a cycle.
+    if (isBoundary && considering !== candidate) {
+      return false;
+    }
+
     if (considering.projectPath) {
       if (visitedPaths.has(considering.projectPath)) {
         return true;
@@ -1481,7 +1509,10 @@ export default class ProjectItemUtilities {
       }
     }
 
-    if (considering.childItems && !dontGoDownward) {
+    // A script's children are textures it shows, which can't lead back above it. Their own links (such as a texture
+    // and its texture set both linking the same _mer sidecar) can meet again below it, which this walk would read as
+    // a cycle and so refuse a block's link to the script.
+    if (considering.childItems && !dontGoDownward && !isBoundary) {
       for (const childItem of considering.childItems) {
         if (childItem.childItem) {
           if (this.wouldBeCircular(candidate, childItem.childItem, visitedPaths, true, false)) {
@@ -1517,7 +1548,7 @@ export default class ProjectItemUtilities {
     visited.add(path);
     result.push(item);
 
-    if (item.childItems) {
+    if (item.childItems && (item === result[0] || !ProjectItemUtilities.isRelationWalkBoundary(item))) {
       for (const rel of item.childItems) {
         if (rel.childItem) {
           ProjectItemUtilities._collectDescendantsRecursive(rel.childItem, visited, result);
@@ -1558,7 +1589,10 @@ export default class ProjectItemUtilities {
             return true;
           }
 
-          if (this.isBlockRelated(parentItem.parentItem, false, true)) {
+          if (
+            !this.isRelationWalkBoundary(parentItem.parentItem) &&
+            this.isBlockRelated(parentItem.parentItem, false, true)
+          ) {
             return true;
           }
         }
@@ -1572,7 +1606,10 @@ export default class ProjectItemUtilities {
             return true;
           }
 
-          if (this.isBlockRelated(parentItem.childItem, true, false)) {
+          if (
+            !this.isRelationWalkBoundary(parentItem.childItem) &&
+            this.isBlockRelated(parentItem.childItem, true, false)
+          ) {
             return true;
           }
         }
@@ -1609,7 +1646,10 @@ export default class ProjectItemUtilities {
             return true;
           }
 
-          if (this.isUIRelated(parentItem.parentItem, true, false, visited)) {
+          if (
+            !this.isRelationWalkBoundary(parentItem.parentItem) &&
+            this.isUIRelated(parentItem.parentItem, true, false, visited)
+          ) {
             return true;
           }
         }
@@ -1623,7 +1663,10 @@ export default class ProjectItemUtilities {
             return true;
           }
 
-          if (this.isUIRelated(childItem.childItem, false, true, visited)) {
+          if (
+            !this.isRelationWalkBoundary(childItem.childItem) &&
+            this.isUIRelated(childItem.childItem, false, true, visited)
+          ) {
             return true;
           }
         }
@@ -1814,10 +1857,34 @@ export default class ProjectItemUtilities {
   }
 
   /**
+   * Whether a script can show the textures of the resource pack with this manifest. A script runs with the resource
+   * packs of its own package (see getPackageRootPath): the project's own packs, one saved archive, or one world. A
+   * script outside any pack in the project's own files, such as TypeScript source that a build copies into a pack,
+   * can also end up in a world folder the project holds, but never in a saved archive.
+   */
+  static isResourcePackAvailableToScript(script: ProjectItem, resourcePackManifest: ProjectItem): boolean {
+    const scriptPackageRootPath = ProjectItemUtilities.getPackageRootPath(script);
+    const packPackageRootPath = ProjectItemUtilities.getPackageRootPath(resourcePackManifest);
+
+    if (scriptPackageRootPath === packPackageRootPath) {
+      return true;
+    }
+
+    // A world folder's package root is the folder ("/worlds/w/"); an archive's is the archive ("/backup/rp.mcpack").
+    return (
+      scriptPackageRootPath === "" &&
+      ProjectItemUtilities.getPackFolderPath(script) === undefined &&
+      packPackageRootPath.endsWith("/") &&
+      !packPackageRootPath.includes("#")
+    );
+  }
+
+  /**
    * The enclosing world or independent archive, or "" for the project's own files. Only an
    * .mcaddon's embedded .mcpack files belong to the enclosing archive rather than a new package.
+   * Items with the same package root are shipped and imported together.
    */
-  private static getPackageRootPath(item: ProjectItem): string {
+  static getPackageRootPath(item: ProjectItem): string {
     if (!item.projectPath) {
       return "";
     }
@@ -1866,7 +1933,7 @@ export default class ProjectItemUtilities {
    * the innermost archive that holds the item, since an archive saved inside a pack's folder isn't
    * part of that pack (see Pack.getPackItems). Undefined when the item isn't in a pack.
    */
-  private static getPackFolderPath(item: ProjectItem, projectPath = item.projectPath): string | undefined {
+  static getPackFolderPath(item: ProjectItem, projectPath = item.projectPath): string | undefined {
     if (!projectPath) {
       return undefined;
     }
@@ -2049,7 +2116,10 @@ export default class ProjectItemUtilities {
             return true;
           }
 
-          if (this.isItemRelated(parentItem.parentItem, false, true)) {
+          if (
+            !this.isRelationWalkBoundary(parentItem.parentItem) &&
+            this.isItemRelated(parentItem.parentItem, false, true)
+          ) {
             return true;
           }
         }
@@ -2063,7 +2133,10 @@ export default class ProjectItemUtilities {
             return true;
           }
 
-          if (this.isItemRelated(parentItem.childItem, true, false)) {
+          if (
+            !this.isRelationWalkBoundary(parentItem.childItem) &&
+            this.isItemRelated(parentItem.childItem, true, false)
+          ) {
             return true;
           }
         }
@@ -2089,7 +2162,10 @@ export default class ProjectItemUtilities {
             return true;
           }
 
-          if (this.isEntityRelated(parentItem.parentItem, false, true)) {
+          if (
+            !this.isRelationWalkBoundary(parentItem.parentItem) &&
+            this.isEntityRelated(parentItem.parentItem, false, true)
+          ) {
             return true;
           }
         }
@@ -2103,7 +2179,10 @@ export default class ProjectItemUtilities {
             return true;
           }
 
-          if (this.isEntityRelated(parentItem.childItem, true, false)) {
+          if (
+            !this.isRelationWalkBoundary(parentItem.childItem) &&
+            this.isEntityRelated(parentItem.childItem, true, false)
+          ) {
             return true;
           }
         }
@@ -2125,7 +2204,10 @@ export default class ProjectItemUtilities {
             return true;
           }
 
-          if (this.isParticleRelated(parentItem.parentItem, false, true)) {
+          if (
+            !this.isRelationWalkBoundary(parentItem.parentItem) &&
+            this.isParticleRelated(parentItem.parentItem, false, true)
+          ) {
             return true;
           }
         }
@@ -2139,7 +2221,10 @@ export default class ProjectItemUtilities {
             return true;
           }
 
-          if (this.isParticleRelated(parentItem.childItem, true, false)) {
+          if (
+            !this.isRelationWalkBoundary(parentItem.childItem) &&
+            this.isParticleRelated(parentItem.childItem, true, false)
+          ) {
             return true;
           }
         }
@@ -2217,6 +2302,10 @@ export default class ProjectItemUtilities {
     }
 
     for (const parentRel of projectItem.parentItems) {
+      if (this.isRelationWalkBoundary(parentRel.parentItem)) {
+        continue;
+      }
+
       const result = this.getFirstDescendentOfType(parentRel.parentItem, itemType);
       if (result) {
         return result;
@@ -2238,6 +2327,10 @@ export default class ProjectItemUtilities {
     }
 
     for (const rel of projectItem.childItems) {
+      if (this.isRelationWalkBoundary(rel.childItem)) {
+        continue;
+      }
+
       const found = this.getFirstDescendentOfType(rel.childItem, itemType);
 
       if (found) {

@@ -260,6 +260,7 @@ import {
 } from "../debugger/IMinecraftDebugProtocol";
 import { IDebuggerStageEventData } from "../debugger/DebuggerLifecycle";
 import Utilities from "../core/Utilities";
+import SecurityUtilities from "../core/SecurityUtilities";
 import ContentLogWatcher from "./ContentLogWatcher";
 import CreatorTools from "../app/CreatorTools";
 import HttpServer, { IHttpServerStartOptions } from "./HttpServer";
@@ -2315,9 +2316,9 @@ export default class ServerManager {
 
     const operId = await this.creatorTools.notifyOperationStarted("Provisioning new server at '" + path + "'");
 
-    const worldFolderName = startInfo?.worldSettings?.name ? startInfo?.worldSettings?.name : "world";
-
-    const worldBackupFolder = this.#env.worldContainerStorage.rootFolder.ensureFolder(worldFolderName);
+    const worldBackupFolder = this.#env.worldContainerStorage.rootFolder.ensureFolder(
+      ServerManager.getWorldBackupFolderName(startInfo?.worldSettings?.name)
+    );
 
     const newDedicatedServer = new DedicatedServer(name, this, this.#env, path, worldBackupFolder);
 
@@ -2353,24 +2354,55 @@ export default class ServerManager {
     this.#activeServersByPort[port] = newDedicatedServer;
     this.#servers[name] = newDedicatedServer;
 
-    await newDedicatedServer.ensureServerFolders();
+    try {
+      await newDedicatedServer.ensureServerFolders();
 
-    if (!startInfo || (startInfo && !startInfo.forceStartNewWorld)) {
-      await newDedicatedServer.restoreLatestBackupWorld();
+      if (!startInfo || !startInfo.forceStartNewWorld) {
+        await newDedicatedServer.restoreLatestBackupWorld();
+      }
+
+      Log.assert(newDedicatedServer.defaultWorldFolder !== undefined, "DSMEAS");
+
+      if (startInfo && startInfo.worldSettings && newDedicatedServer.defaultWorldFolder) {
+        await this.preparePacksAndTemplates(path, newDedicatedServer.defaultWorldFolder, startInfo.worldSettings);
+      }
+
+      await newDedicatedServer.ensureContentDeployed(startInfo);
+      await newDedicatedServer.ensureWorld(startInfo);
+    } catch (e) {
+      // A server that failed to provision before it started doesn't keep the slot, so the next request provisions
+      // it again rather than getting a server that's half set up.
+      if (newDedicatedServer.status === DedicatedServerStatus.stopped) {
+        if (this.#activeServersByPort[port] === newDedicatedServer) {
+          delete this.#activeServersByPort[port];
+        }
+
+        if (this.#servers[name] === newDedicatedServer) {
+          delete this.#servers[name];
+        }
+      }
+
+      await this.creatorTools.notifyOperationEnded(
+        operId,
+        "Could not provision a server at '" + path + "'",
+        undefined,
+        true
+      );
+      throw e;
     }
-
-    Log.assert(newDedicatedServer.defaultWorldFolder !== undefined, "DSMEAS");
-
-    if (startInfo && startInfo.worldSettings && newDedicatedServer.defaultWorldFolder) {
-      await this.preparePacksAndTemplates(path, newDedicatedServer.defaultWorldFolder, startInfo.worldSettings);
-    }
-
-    await newDedicatedServer.ensureContentDeployed(startInfo);
-    await newDedicatedServer.ensureWorld(startInfo);
 
     await this.creatorTools.notifyOperationEnded(operId, "Done provisioning new server at '" + path + "'");
 
     return newDedicatedServer;
+  }
+
+  /**
+   * The folder for a world's backups: named after the world. A project's settings can name its world, and they ship
+   * with the project, so a name that isn't one safe folder name everywhere (such as "..", ".. ", or "World: 2")
+   * gets a safe version that no other name shares instead.
+   */
+  static getWorldBackupFolderName(worldName: string | undefined): string {
+    return worldName ? SecurityUtilities.toDistinctSafePathSegment(worldName, "world") : "world";
   }
 
   /**

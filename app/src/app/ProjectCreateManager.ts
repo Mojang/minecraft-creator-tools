@@ -6,6 +6,7 @@ import Utilities from "../core/Utilities";
 import BlockTypeDefinition from "../minecraft/BlockTypeDefinition";
 import Database from "../minecraft/Database";
 import EntityTypeDefinition from "../minecraft/EntityTypeDefinition";
+import Lang from "../minecraft/Lang";
 import MinecraftDefinitions from "../minecraft/MinecraftDefinitions";
 import MinecraftUtilities from "../minecraft/MinecraftUtilities";
 import ModelDesignUtilities from "../minecraft/ModelDesignUtilities";
@@ -28,6 +29,16 @@ export const STANDARD_NAME_TOKEN = "_name_";
 export interface IGalleryTemplateSourcePacks {
   behaviorPack: IFolder;
   resourcePack: IFolder;
+}
+
+/** One of a gallery template's files, renamed for the item being added and ready to write into the project. */
+interface ICopiedTemplateFile {
+  targetFile: IFile;
+  content: string | Uint8Array | null;
+  /** For a catalog or .lang file, the entries that belong to the item being added (see _renameCopiedContent). */
+  ownKeys?: Set<string>;
+  /** False for a file that already exists when the copy mustn't overwrite existing files. */
+  write: boolean;
 }
 
 // Pack-wide catalog files. A gallery item ships its own copy of these, but they belong to the whole
@@ -613,21 +624,22 @@ export default class ProjectCreateManager {
     StorageUtilities.invalidateParsedContent(targetFile);
   }
 
-  private static _getLangKey(line: string): string | undefined {
-    const trimmed = line.trim();
+  /**
+   * A template's display name translation (a .name key) for the item being added, with a display name that is
+   * just one of the template's names written out (Simple Cube for simple_cube) replaced by the new name
+   * written out, so a block added as moon_gate is called Moon Gate rather than Simple Cube. Any other display
+   * name is kept. A comment after the value (from a tab or #, as Lang reads it) is kept too.
+   */
+  private static _renameDisplayName(line: string, templateNames: string[], newName: string) {
+    const match = /^([^=]*=)([^\t#]*)([\s\S]*)$/.exec(line);
 
-    if (trimmed.length === 0 || trimmed.startsWith("##")) {
-      return undefined;
+    if (!match || !templateNames.some((name) => MinecraftUtilities.isDisplayNameFromName(match[2], name))) {
+      return line;
     }
 
-    const equalsIndex = trimmed.indexOf("=");
+    const trailingSpace = /\s*$/.exec(match[2])?.[0] ?? "";
 
-    if (equalsIndex <= 0) {
-      return undefined;
-    }
-
-    // Like Lang's parser, only the line is trimmed: "key =value" defines "key ", not "key".
-    return trimmed.substring(0, equalsIndex);
+    return match[1] + MinecraftUtilities.getDisplayNameFromName(newName) + trailingSpace + match[3];
   }
 
   /**
@@ -641,7 +653,7 @@ export default class ProjectCreateManager {
     const incomingLines = new Map<string, string>();
 
     for (const line of incoming.replace(/^\uFEFF/, "").split(/\r?\n/)) {
-      const key = ProjectCreateManager._getLangKey(line);
+      const key = Lang.getLineKey(line);
 
       if (key && !key.startsWith("pack.")) {
         incomingLines.set(key, line);
@@ -654,7 +666,7 @@ export default class ProjectCreateManager {
     let replacedAny = false;
 
     for (let i = 0; i < existingParts.length; i += 2) {
-      const key = ProjectCreateManager._getLangKey(existingParts[i]);
+      const key = Lang.getLineKey(existingParts[i]);
 
       if (key) {
         const replacement = replaceKeys?.has(key) ? incomingLines.get(key) : undefined;
@@ -940,133 +952,274 @@ export default class ProjectCreateManager {
     );
 
     // note: '"identifier"', was in this list for entity types, but was removed.
-    let contentReplacements = ['"materials"'];
+    const contentReplacements = ['"materials"'];
+    const copies: ICopiedTemplateFile[] = [];
 
+    // Every file is renamed before any is written, because which catalog entries the new item needs
+    // depends on all of them (see _dropOtherItemsEntries).
     for (const filePath of files) {
-      if (filePath.startsWith("/behavior_pack")) {
-        const subPath = ProjectCreateManager._getPackRelativePath(filePath);
+      const isBehaviorPack = filePath.startsWith("/behavior_pack");
 
-        if (subPath === undefined) {
-          Log.unexpectedUndefined("AETVB");
-          return newTypeName;
+      if (!isBehaviorPack && !filePath.startsWith("/resource_pack")) {
+        continue;
+      }
+
+      const subPath = ProjectCreateManager._getPackRelativePath(filePath);
+
+      if (subPath === undefined) {
+        Log.unexpectedUndefined(isBehaviorPack ? "AETVB" : "AETVC");
+        return newTypeName;
+      }
+
+      const targetPath = ProjectCreateManager.replaceNamesInPath(subPath, project, galleryProject, newTypeName);
+      const sourceFile = isBehaviorPack
+        ? await sourceBpFolder.getFileFromRelativePath(subPath)
+        : await sourceRpFolder.getFileFromRelativePath(ProjectCreateManager._getSourceResourcePackPath(subPath));
+
+      if (!sourceFile) {
+        Log.debugAlert("Could not find file '" + subPath + "' " + (isBehaviorPack ? "(GPFFIA)" : "(GPFFIB)"));
+        continue;
+      }
+
+      const targetFile = await (isBehaviorPack ? targetBpFolder : targetRpFolder).ensureFileFromRelativePath(
+        targetPath
+      );
+
+      if (!sourceFile.isContentLoaded) {
+        await sourceFile.loadContent();
+      }
+
+      let content = sourceFile.content;
+      let ownKeys: Set<string> | undefined;
+
+      if (typeof content === "string") {
+        ({ content, ownKeys } = ProjectCreateManager._renameCopiedContent(
+          targetFile.name,
+          content,
+          project,
+          galleryProject,
+          newTypeName,
+          contentReplacements,
+          namespace
+        ));
+      }
+
+      if (typeof content === "string" && ProjectCreateManager.isClientEntityPath(targetPath)) {
+        content = ProjectCreateManager.fixupCopiedClientEntity(sourceFile.content as string, content);
+      }
+
+      // A file that isn't written still counts toward what the new item uses.
+      const write = !dontOverwriteExistingFiles || !(await targetFile.exists());
+
+      copies.push({ targetFile, content, ownKeys, write });
+    }
+
+    ProjectCreateManager._dropOtherItemsEntries(copies);
+
+    for (const copy of copies) {
+      if (copy.write && copy.content !== null) {
+        if (messagerUpdater) {
+          messagerUpdater("Updating '" + copy.targetFile.fullPath + "'");
         }
 
-        const targetPath = ProjectCreateManager.replaceNamesInPath(subPath, project, galleryProject, newTypeName);
-
-        const sourceFile = await sourceBpFolder.getFileFromRelativePath(subPath);
-
-        if (!sourceFile) {
-          Log.debugAlert("Could not find file '" + subPath + "'  (GPFFIA)");
-        } else {
-          const targetFile = await targetBpFolder.ensureFileFromRelativePath(targetPath);
-          let update = true;
-
-          if (dontOverwriteExistingFiles) {
-            const targetExists = await targetFile.exists();
-
-            if (targetExists) {
-              update = false;
-            }
-          }
-
-          if (update) {
-            if (!sourceFile.isContentLoaded) {
-              await sourceFile.loadContent();
-            }
-
-            let content = sourceFile.content;
-            let ownKeys: Set<string> | undefined;
-
-            if (typeof content === "string") {
-              ({ content, ownKeys } = ProjectCreateManager._renameCopiedContent(
-                targetFile.name,
-                content,
-                project,
-                galleryProject,
-                newTypeName,
-                contentReplacements,
-                namespace
-              ));
-            }
-
-            if (typeof content === "string" && ProjectCreateManager.isClientEntityPath(targetPath)) {
-              content = ProjectCreateManager.fixupCopiedClientEntity(sourceFile.content as string, content);
-            }
-
-            if (content !== null) {
-              if (messagerUpdater) {
-                messagerUpdater("Updating '" + targetFile.fullPath + "'");
-              }
-
-              await ProjectCreateManager._writeCopiedFile(targetFile, content, isReplacingItem ? ownKeys : undefined);
-            }
-          }
-        }
-      } else if (filePath.startsWith("/resource_pack")) {
-        let subPath = ProjectCreateManager._getPackRelativePath(filePath);
-
-        if (subPath === undefined) {
-          Log.unexpectedUndefined("AETVC");
-          return newTypeName;
-        }
-
-        const targetPath = ProjectCreateManager.replaceNamesInPath(subPath, project, galleryProject, newTypeName);
-
-        subPath = ProjectCreateManager._getSourceResourcePackPath(subPath);
-
-        const sourceFile = await sourceRpFolder.getFileFromRelativePath(subPath);
-
-        if (!sourceFile) {
-          Log.debugAlert("Could not find file '" + subPath + "' (GPFFIB)");
-        } else {
-          const targetFile = await targetRpFolder.ensureFileFromRelativePath(targetPath);
-          let update = true;
-
-          if (dontOverwriteExistingFiles) {
-            const targetExists = await targetFile.exists();
-
-            if (targetExists) {
-              update = false;
-            }
-          }
-
-          if (update) {
-            if (!sourceFile.isContentLoaded) {
-              await sourceFile.loadContent();
-            }
-
-            let content = sourceFile.content;
-            let ownKeys: Set<string> | undefined;
-
-            if (typeof content === "string") {
-              ({ content, ownKeys } = ProjectCreateManager._renameCopiedContent(
-                targetFile.name,
-                content,
-                project,
-                galleryProject,
-                newTypeName,
-                contentReplacements,
-                namespace
-              ));
-            }
-
-            if (typeof content === "string" && ProjectCreateManager.isClientEntityPath(targetPath)) {
-              content = ProjectCreateManager.fixupCopiedClientEntity(sourceFile.content as string, content);
-            }
-
-            if (content !== null) {
-              if (messagerUpdater) {
-                messagerUpdater("Updating '" + targetFile.fullPath + "'");
-              }
-
-              await ProjectCreateManager._writeCopiedFile(targetFile, content, isReplacingItem ? ownKeys : undefined);
-            }
-          }
-        }
+        await ProjectCreateManager._writeCopiedFile(
+          copy.targetFile,
+          copy.content,
+          isReplacingItem ? copy.ownKeys : undefined
+        );
       }
     }
 
     return newTypeName;
+  }
+
+  /**
+   * Removes the entries that a gallery template's catalogs and .lang file have for the sample's other blocks
+   * or items, so adding one block doesn't also add, for example, the starter sample's crate. Only a file
+   * with entries for the item being added (its `ownKeys`) loses any, and from it only:
+   *   - a JSON object entry (a block or a texture, never a header field such as format_version) that sits
+   *     next to one of the item's own entries, and
+   *   - a translation line,
+   * that nothing kept mentions: no copied file, none of the item's own entries, and no entry kept because
+   * something mentions it, as a whole string or as a word inside one, such as a command (see
+   * MinecraftUtilities.getNameMatcher). A block, item, or entity's display name translation counts as
+   * mentioned when its identifier is. So a texture the new item uses stays even when it isn't named after the item, and
+   * so does a texture that another kept entry uses. A template whose names don't match its content gets no
+   * own entries, so its files are copied whole, as before.
+   */
+  private static _dropOtherItemsEntries(copies: ICopiedTemplateFile[]) {
+    const referenced = new Set<string>();
+    const sharedCopies: { copy: ICopiedTemplateFile; json?: unknown }[] = [];
+    const otherEntries: { parent: { [key: string]: unknown }; key: string }[] = [];
+
+    for (const copy of copies) {
+      if (typeof copy.content !== "string") {
+        continue;
+      }
+
+      if (!copy.ownKeys || copy.ownKeys.size === 0) {
+        ProjectCreateManager._addMentionedStrings(copy.content, referenced);
+      } else if (copy.targetFile.name.toLowerCase().endsWith(".lang")) {
+        sharedCopies.push({ copy });
+      } else {
+        let json: unknown;
+
+        try {
+          json = JSON.parse(copy.content);
+        } catch {
+          // A new name with a quote in it can break the renamed JSON. _writeCopiedFile then reports it and
+          // leaves the project's file alone, so there's nothing to drop.
+          ProjectCreateManager._addMentionedStrings(copy.content, referenced);
+          continue;
+        }
+
+        for (const pathKey of copy.ownKeys) {
+          ProjectCreateManager._addJsonStrings(
+            ProjectCreateManager._getValueAtPath(json, JSON.parse(pathKey)),
+            referenced
+          );
+        }
+
+        ProjectCreateManager._collectOtherEntries(json, [], copy.ownKeys, otherEntries);
+        sharedCopies.push({ copy, json });
+      }
+    }
+
+    const isMentioned = (name: string) => {
+      if (referenced.has(name)) {
+        return true;
+      }
+
+      const namesIt = MinecraftUtilities.getNameMatcher(name);
+
+      return [...referenced].some(namesIt);
+    };
+
+    // An entry that's kept can mention others, so keep going until no more are kept.
+    const kept = new Set<(typeof otherEntries)[number]>();
+    let keptMore = true;
+
+    while (keptMore) {
+      keptMore = false;
+
+      for (const entry of otherEntries) {
+        if (!kept.has(entry) && isMentioned(entry.key)) {
+          kept.add(entry);
+          ProjectCreateManager._addJsonStrings(entry.parent[entry.key], referenced);
+          keptMore = true;
+        }
+      }
+    }
+
+    for (const entry of otherEntries) {
+      if (!kept.has(entry)) {
+        delete entry.parent[entry.key];
+      }
+    }
+
+    for (const { copy, json } of sharedCopies) {
+      const ownKeys = copy.ownKeys as Set<string>;
+
+      copy.content =
+        json === undefined
+          ? (copy.content as string)
+              .split(/\r?\n/)
+              .filter((line) => {
+                const key = Lang.getLineKey(line);
+
+                return (
+                  !key ||
+                  ownKeys.has(key) ||
+                  isMentioned(key) ||
+                  isMentioned(ProjectCreateManager._getTranslatedId(key) ?? key)
+                );
+              })
+              .join("\n")
+          : JSON.stringify(json, null, 2);
+    }
+  }
+
+  /**
+   * The identifier whose display name a translation key holds, such as starter:pedestal for
+   * tile.starter:pedestal.name: a block, item, or entity's name has no reference to its key, only its
+   * identifier. Undefined for any other key.
+   */
+  private static _getTranslatedId(key: string) {
+    return /^(?:tile|item|entity)\.(.+?)(?:\.name)?$/.exec(key)?.[1];
+  }
+
+  /**
+   * Adds the object entries of a catalog that sit next to one of the new item's own entries (`ownKeys`, see
+   * _renameCopiedContent), and aren't its own, to `entries`: the ones _dropOtherItemsEntries can remove.
+   */
+  private static _collectOtherEntries(
+    value: unknown,
+    path: string[],
+    ownKeys: ReadonlySet<string>,
+    entries: { parent: { [key: string]: unknown }; key: string }[]
+  ) {
+    if (!ProjectCreateManager._isJsonObject(value)) {
+      return;
+    }
+
+    const isOwn = (key: string) => ownKeys.has(JSON.stringify([...path, key]));
+    const hasOwnEntry = Object.keys(value).some(isOwn);
+
+    for (const key of Object.keys(value)) {
+      if (isOwn(key)) {
+        continue;
+      }
+
+      if (hasOwnEntry && ProjectCreateManager._isJsonObject(value[key])) {
+        entries.push({ parent: value, key });
+      } else {
+        ProjectCreateManager._collectOtherEntries(value[key], [...path, key], ownKeys, entries);
+      }
+    }
+  }
+
+  /**
+   * Adds the strings a copied file mentions to `strings`: every key and string value when it's JSON (JSON.parse
+   * decodes escapes, so "\u0070lanks" counts as planks), and otherwise everything in double quotes.
+   */
+  private static _addMentionedStrings(content: string, strings: Set<string>) {
+    try {
+      ProjectCreateManager._addJsonStrings(JSON.parse(Utilities.fixJsonContent(content)), strings);
+    } catch {
+      for (const match of content.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+        strings.add(match[1]);
+      }
+    }
+  }
+
+  /** Adds every key and string value in `value` to `strings`. */
+  private static _addJsonStrings(value: unknown, strings: Set<string>) {
+    if (typeof value === "string") {
+      strings.add(value);
+    } else if (Array.isArray(value)) {
+      value.forEach((item) => ProjectCreateManager._addJsonStrings(item, strings));
+    } else if (ProjectCreateManager._isJsonObject(value)) {
+      for (const [key, child] of Object.entries(value)) {
+        strings.add(key);
+        ProjectCreateManager._addJsonStrings(child, strings);
+      }
+    }
+  }
+
+  private static _isJsonObject(value: unknown): value is { [key: string]: unknown } {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+
+  private static _getValueAtPath(value: unknown, path: string[]): unknown {
+    for (const key of path) {
+      if (!ProjectCreateManager._isJsonObject(value)) {
+        return undefined;
+      }
+
+      value = value[key];
+    }
+
+    return value;
   }
 
   /**
@@ -1858,7 +2011,8 @@ export default class ProjectCreateManager {
    * JSON catalog's are key paths, each as JSON.stringify(path), so a name like "padding" only ever
    * matches the item's own entry. The rename uses a placeholder for the name to tell these apart from
    * the template's entries for its other blocks, which it leaves alone. When renaming gives one of
-   * those the same key as the item's own entry, the item's own entry is the one kept.
+   * those the same key as the item's own entry, the item's own entry is the one kept. The item's own
+   * translation also gets a display name made from the new name (see _renameDisplayName).
    */
   private static _renameCopiedContent(
     fileName: string,
@@ -1902,18 +2056,28 @@ export default class ProjectCreateManager {
       const lines = withPlaceholder.split(/\r?\n/);
 
       for (const line of lines) {
-        const key = ProjectCreateManager._getLangKey(line);
+        const key = Lang.getLineKey(line);
 
         if (key?.includes(placeholder)) {
           ownKeys.add(toFinal(key));
         }
       }
 
-      const keptLines = lines.filter((line) => {
-        const key = ProjectCreateManager._getLangKey(line);
+      const templateNames = galleryProject.nameReplacers ?? [galleryProject.id];
+      const keptLines = lines
+        .filter((line) => {
+          const key = Lang.getLineKey(line);
 
-        return !key || key.includes(placeholder) || !ownKeys.has(key);
-      });
+          return !key || key.includes(placeholder) || !ownKeys.has(key);
+        })
+        .map((line) => {
+          const key = Lang.getLineKey(line);
+
+          // Only a .name key holds a display name; others, such as an item's lore, keep their text.
+          return key?.includes(placeholder) && key.endsWith(".name")
+            ? ProjectCreateManager._renameDisplayName(line, templateNames, newName)
+            : line;
+        });
 
       return { content: toFinal(keptLines.join("\n")), ownKeys };
     }

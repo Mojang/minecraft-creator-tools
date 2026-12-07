@@ -338,11 +338,10 @@ export default class ImportFiles extends Component<IImportFilesProps, IImportFil
     } else if (typeof dataValue === "string" && dataValue.startsWith("updateExisting.")) {
       fileInfo.action = ImportFileAction.updateExistingProject;
       fileInfo.vanillaOverridePath = undefined;
-      const projectName = dataValue.substring(15);
-      const projectIndex = fileInfo.matchingProjectItems.findIndex(
-        (mp) => (mp.project.name || "Untitled") === projectName
-      );
-      fileInfo.selectedProjectIndex = projectIndex >= 0 ? projectIndex : 0;
+      // options are keyed by match index, since two matching projects can share a name
+      const projectIndex = parseInt(dataValue.substring(15));
+      fileInfo.selectedProjectIndex =
+        projectIndex >= 0 && projectIndex < fileInfo.matchingProjectItems.length ? projectIndex : 0;
     } else if (typeof dataValue === "string" && dataValue.startsWith("vanilla.")) {
       fileInfo.action = ImportFileAction.addToNewProject;
       fileInfo.vanillaOverridePath = dataValue.substring(8);
@@ -506,15 +505,15 @@ export default class ImportFiles extends Component<IImportFilesProps, IImportFil
 
     // Option: Update existing project (if matches found)
     if (fileInfo.matchingProjectItems.length > 0) {
-      for (const matchingProject of fileInfo.matchingProjectItems) {
+      fileInfo.matchingProjectItems.forEach((matchingProject, projectIndex) => {
         const projectName = matchingProject.project.name || "Untitled";
         const matchCount = matchingProject.items.length;
         radioItems.push({
-          name: `updateExisting.${projectName}`,
-          value: `updateExisting.${projectName}`,
+          name: `updateExisting.${projectIndex}`,
+          value: `updateExisting.${projectIndex}`,
           label: `Update in "${projectName}" (${matchCount} matching file${matchCount > 1 ? "s" : ""})`,
         });
-      }
+      });
     }
 
     // Option: Override vanilla file paths
@@ -531,8 +530,7 @@ export default class ImportFiles extends Component<IImportFilesProps, IImportFil
     let selectedValue = "createNew";
     if (fileInfo.action === ImportFileAction.updateExistingProject && fileInfo.matchingProjectItems.length > 0) {
       const projectIndex = fileInfo.selectedProjectIndex ?? 0;
-      const projectName = fileInfo.matchingProjectItems[projectIndex]?.project.name || "Untitled";
-      selectedValue = `updateExisting.${projectName}`;
+      selectedValue = `updateExisting.${projectIndex}`;
     } else if (fileInfo.vanillaOverridePath) {
       selectedValue = `vanilla.${fileInfo.vanillaOverridePath}`;
     }

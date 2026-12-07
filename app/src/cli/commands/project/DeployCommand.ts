@@ -30,6 +30,12 @@
  *               (only meaningful with --test-world).
  * Launch notices use context.log, keeping --json stdout reserved for deployment results.
  *
+ * WHERE FILES GO:
+ * Every target is a confined storage (NodeStorage.createConfined): writes stay inside the target folder and
+ * don't follow links in it, except, for retail and preview, at the folders Creator Tools names in com.mojang
+ * (MINECRAFT_GROUP_FOLDERS), which players sometimes move. The names of the folders packs go in are checked first
+ * (StorageUtilities.ensureSafeDeployFolderName), since they come from the project's content.
+ *
  * USAGE:
  * npx mct deploy retail -i ./my-addon
  * npx mct deploy preview -i ./my-addon --test-world --launch
@@ -40,9 +46,12 @@
 import { Command } from "commander";
 import { ICommandMetadata, CommandBase } from "../../core/ICommand";
 import { ICommandContext, ErrorCodes } from "../../core/ICommandContext";
+import { JsonProjectResults } from "../../core/JsonProjectResults";
+import { describeExportFailure } from "../../core/ExportFailure";
 import { TaskType } from "../../ClUtils";
 import LocalTools from "../../../local/LocalTools";
 import NodeStorage from "../../../local/NodeStorage";
+import Project from "../../../app/Project";
 import ProjectExporter, { FolderDeploy } from "../../../app/ProjectExporter";
 import { IWorldSettings } from "../../../minecraft/IWorldSettings";
 import Utilities from "../../../core/Utilities";
@@ -51,6 +60,30 @@ import * as path from "path";
 
 /** The deploy targets that <mode> names, in the order errors list them. Any other <mode> must be an existing folder. */
 export const DEPLOY_TARGETS: readonly string[] = ["retail", "preview", "env", "layout", "server", "folder", "output"];
+
+/**
+ * Folders Creator Tools names in a Minecraft installation's com.mojang folder. Players sometimes move one elsewhere
+ * and leave a link (such as minecraftWorlds on another drive), so retail and preview deploys follow a link there,
+ * but not links in folders that content names. Other targets follow no links: a folder you name could hold links
+ * from anywhere, such as a cloned repository.
+ */
+const MINECRAFT_GROUP_FOLDERS: readonly string[] = [
+  "development_behavior_packs",
+  "development_resource_packs",
+  "minecraftWorlds",
+];
+
+/**
+ * Storage for a deploy target, whose writes stay inside it (see "Where files go" above). Only com.mojang may itself
+ * be a link, or have its group folders moved: any other folder could be one a cloned repository supplies, such as
+ * the ./out a deploy uses when no -o is given.
+ */
+function deployStorage(rootPath: string, isMinecraftFolder = false): NodeStorage {
+  return NodeStorage.createConfined(rootPath, {
+    followLinkedRoot: isMinecraftFolder,
+    followedLinkNames: isMinecraftFolder ? MINECRAFT_GROUP_FOLDERS : [],
+  });
+}
 
 /** Whether a path names an existing folder. As with fs.existsSync, a path that can't be checked counts as missing. */
 function isExistingFolder(folderPath: string): boolean {
@@ -157,101 +190,139 @@ export class DeployCommand extends CommandBase {
       context.log.warn("--launch only applies with --test-world, so nothing will be launched.");
     }
 
-    for (const project of context.projects) {
-      try {
-        await project.inferProjectItemsFromFiles();
-      } catch (err) {
-        context.log.error("Failed to load project: " + (err instanceof Error ? err.message : String(err)));
-        context.setExitCode(ErrorCodes.INIT_ERROR);
-        continue;
+    const results = new JsonProjectResults(context, "deploy");
+    try {
+      for (const project of context.projects) {
+        try {
+          await project.inferProjectItemsFromFiles();
+        } catch (err) {
+          const message = "Failed to load project: " + (err instanceof Error ? err.message : String(err));
+          context.log.error(message);
+          context.setExitCode(ErrorCodes.INIT_ERROR);
+          results.fail(project.name, message);
+          continue;
+        }
+
+        await results.track(project.name, async () => {
+          await ns.rootFolder.ensureExists();
+
+          if (context.world.testWorld) {
+            // Deploy as a generated test world with packs included
+            const worldSettings: IWorldSettings = {
+              commandsEnabled: true,
+            };
+
+            const worldName = await ProjectExporter.deployProjectAndGeneratedWorldTo(
+              context.creatorTools,
+              project,
+              worldSettings,
+              ns.rootFolder
+            );
+
+            if (!worldName) {
+              this.reportDeployFailure(context, results, project, "testWorld");
+              return;
+            }
+
+            if (context.json) {
+              results.add({
+                schemaVersion: "1.0.0",
+                command: "deploy",
+                project: project.name,
+                mode: "testWorld",
+                success: true,
+                outputPath: ns.rootFolder.fullPath,
+                worldName,
+              });
+            } else {
+              context.log.info(`Deployed test world: ${worldName}`);
+            }
+
+            if (context.world.launch && worldName && typeof worldName === "string") {
+              await LocalTools.launchWorld(context.creatorTools, worldName, (message) => context.log.info(message));
+            }
+          } else if (isLayoutMode) {
+            if (!context.json) {
+              context.log.info(
+                `Deploying layout for project '${project.name}' to '${Utilities.escapeControlCharacters(ns.rootFolder.fullPath)}'...`
+              );
+            }
+
+            const deployed = await ProjectExporter.deployProject(
+              context.creatorTools,
+              project,
+              ns.rootFolder,
+              FolderDeploy.noFolders
+            );
+
+            await ns.rootFolder.saveAll();
+
+            if (!deployed) {
+              this.reportDeployFailure(context, results, project, "layout");
+              return;
+            }
+
+            if (context.json) {
+              results.add({
+                schemaVersion: "1.0.0",
+                command: "deploy",
+                project: project.name,
+                mode: "layout",
+                success: true,
+                outputPath: ns.rootFolder.fullPath,
+              });
+            } else {
+              context.log.success(`Deployed layout: ${project.name}`);
+            }
+          } else {
+            if (!context.json) {
+              context.log.info(
+                `Deploying project '${project.name}' to '${Utilities.escapeControlCharacters(ns.rootFolder.fullPath)}'...`
+              );
+            }
+
+            const deployed = await LocalTools.deploy(context.creatorTools, project, ns, ns.rootFolder, project.name);
+
+            if (!deployed) {
+              this.reportDeployFailure(context, results, project, mode);
+              return;
+            }
+
+            if (context.json) {
+              results.add({
+                schemaVersion: "1.0.0",
+                command: "deploy",
+                project: project.name,
+                mode,
+                success: true,
+                outputPath: ns.rootFolder.fullPath,
+              });
+            } else {
+              context.log.success(`Deployed: ${project.name}`);
+            }
+          }
+        });
       }
-
-      await ns.rootFolder.ensureExists();
-
-      if (context.world.testWorld) {
-        // Deploy as a generated test world with packs included
-        const worldSettings: IWorldSettings = {
-          commandsEnabled: true,
-        };
-
-        const worldName = await ProjectExporter.deployProjectAndGeneratedWorldTo(
-          context.creatorTools,
-          project,
-          worldSettings,
-          ns.rootFolder
-        );
-
-        if (context.json) {
-          context.log.data(
-            JSON.stringify({
-              schemaVersion: "1.0.0",
-              command: "deploy",
-              project: project.name,
-              mode: "testWorld",
-              success: true,
-              outputPath: ns.rootFolder.fullPath,
-              worldName,
-            })
-          );
-        } else {
-          context.log.info(`Deployed test world: ${worldName}`);
-        }
-
-        if (context.world.launch && worldName && typeof worldName === "string") {
-          await LocalTools.launchWorld(context.creatorTools, worldName, (message) => context.log.info(message));
-        }
-      } else if (isLayoutMode) {
-        if (!context.json) {
-          context.log.info(
-            `Deploying layout for project '${project.name}' to '${Utilities.escapeControlCharacters(ns.rootFolder.fullPath)}'...`
-          );
-        }
-
-        await ProjectExporter.deployProject(context.creatorTools, project, ns.rootFolder, FolderDeploy.noFolders);
-
-        await ns.rootFolder.saveAll();
-
-        if (context.json) {
-          context.log.data(
-            JSON.stringify({
-              schemaVersion: "1.0.0",
-              command: "deploy",
-              project: project.name,
-              mode: "layout",
-              success: true,
-              outputPath: ns.rootFolder.fullPath,
-            })
-          );
-        } else {
-          context.log.success(`Deployed layout: ${project.name}`);
-        }
-      } else {
-        if (!context.json) {
-          context.log.info(
-            `Deploying project '${project.name}' to '${Utilities.escapeControlCharacters(ns.rootFolder.fullPath)}'...`
-          );
-        }
-
-        await LocalTools.deploy(context.creatorTools, project, ns, ns.rootFolder, project.name);
-
-        if (context.json) {
-          context.log.data(
-            JSON.stringify({
-              schemaVersion: "1.0.0",
-              command: "deploy",
-              project: project.name,
-              mode,
-              success: true,
-              outputPath: ns.rootFolder.fullPath,
-            })
-          );
-        } else {
-          context.log.success(`Deployed: ${project.name}`);
-        }
-      }
+    } finally {
+      results.emit();
     }
 
     this.logComplete(context);
+  }
+
+  /** Reports a project that deployed nothing, such as one whose scripts didn't build; with --json, as its record. */
+  private reportDeployFailure(context: ICommandContext, results: JsonProjectResults, project: Project, mode: string) {
+    const error = describeExportFailure(project, "deploy");
+
+    context.log.error(error);
+    context.setExitCode(ErrorCodes.INIT_ERROR);
+
+    if (context.json) {
+      results.add(
+        { schemaVersion: "1.0.0", command: "deploy", project: project.name, mode, success: false, error },
+        { failed: true }
+      );
+    }
   }
 
   private resolveModeFromEnv(context: ICommandContext): string | undefined {
@@ -321,17 +392,17 @@ export class DeployCommand extends CommandBase {
       case "retail":
       case undefined:
       case "":
-        return new NodeStorage(local.minecraftPath, "");
+        return deployStorage(local.minecraftPath, true);
 
       case "preview":
-        return new NodeStorage(local.minecraftPreviewPath, "");
+        return deployStorage(local.minecraftPreviewPath, true);
 
       case "layout":
         if (!context.outputFolder) {
           context.log.error("Layout mode requires an output folder. Use -o option.");
           return undefined;
         }
-        return new NodeStorage(context.outputFolder, "");
+        return deployStorage(context.outputFolder);
 
       case "server": {
         const serverPath = context.commandOptions?.serverPath ?? context.server.serverPath;
@@ -339,7 +410,7 @@ export class DeployCommand extends CommandBase {
           context.log.error("No server path specified. Use the --server-path option.");
           return undefined;
         }
-        return new NodeStorage(serverPath, "");
+        return deployStorage(serverPath);
       }
 
       case "output":
@@ -348,7 +419,7 @@ export class DeployCommand extends CommandBase {
           context.log.error("No output folder specified. Use -o option.");
           return undefined;
         }
-        return new NodeStorage(context.outputFolder, "");
+        return deployStorage(context.outputFolder);
 
       default:
         // Treat as a custom folder path, which must be an existing folder rather than a file
@@ -362,7 +433,7 @@ export class DeployCommand extends CommandBase {
         context.log.warn(
           `'${Utilities.escapeControlCharacters(mode)}' is not a recognized deploy target. Treating as custom folder path.`
         );
-        return new NodeStorage(mode, "");
+        return deployStorage(mode);
     }
   }
 }

@@ -38,6 +38,7 @@ import Database from "../minecraft/Database";
 import CreatorToolsHost from "../app/CreatorToolsHost";
 import IField, { FieldDataType } from "./IField";
 import IFormDefinition, { IFormSample } from "./IFormDefinition";
+import { needsRangeControl } from "./RangeValue";
 import ISummarizer, { ISummarizerOptions, ISummarizerResult } from "./ISummarizer";
 import SummarizerEvaluator from "./SummarizerEvaluator";
 
@@ -250,7 +251,11 @@ export default class DataFormUtilities {
       let score = 0;
       const dt = candidate.dataType;
 
-      if (isArray) {
+      if ((dt === FieldDataType.intRange || dt === FieldDataType.floatRange) && needsRangeControl(value)) {
+        // An object alternate's { min, max } sub-form can't read an array or range_min/range_max: it shows empty
+        // boxes and adds min/max keys next to the real ones.
+        score = 20;
+      } else if (isArray) {
         // Value is an array - prefer array types
         if (
           dt === FieldDataType.stringArray ||
@@ -288,6 +293,9 @@ export default class DataFormUtilities {
           score = 10;
         } else if (dt === FieldDataType.intEnum) {
           score = 9;
+        } else if (dt === FieldDataType.intRange || dt === FieldDataType.floatRange) {
+          // A single number is a collapsed range; the range control reads it, where an object sub-form can't.
+          score = 5;
         }
       } else if (valueType === "boolean") {
         // Value is a boolean - prefer boolean types

@@ -31,7 +31,10 @@ import { getKnowledgeUpdateProblems } from "../../src/knowledge/BedrockKnowledge
 import {
   buildBedrockKnowledge,
   COMMANDS_MODULE_FILE,
+  COMPONENT_SCHEMA_SOURCES,
   IRawBedrockMetadata,
+  IRawComponentSchema,
+  isFormatVersionFolderName,
   MOLANG_MODULE_FILE,
   VANILLA_MODULE_FILES,
 } from "../../src/knowledge/BedrockKnowledgeBuilder";
@@ -111,6 +114,14 @@ function folderReader(folder: string, ref: string): IMetadataReader {
       }
       return JSON.parse(fs.readFileSync(full, "utf8"));
     },
+    async listFolders(relativePath) {
+      const full = path.join(metadataRoot, relativePath);
+      if (!fs.existsSync(full)) return [];
+      return fs
+        .readdirSync(full, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name);
+    },
     describe: () => ({ origin: "local", ref }),
     async version() {
       for (const candidate of [path.join(folder, "version.json"), path.join(metadataRoot, "version.json")]) {
@@ -124,6 +135,23 @@ function folderReader(folder: string, ref: string): IMetadataReader {
   };
 }
 
+/** Every component-map schema in each released format_version folder (see COMPONENT_SCHEMA_SOURCES). */
+async function readComponentSchemas(reader: IMetadataReader): Promise<IRawComponentSchema[]> {
+  const schemas: IRawComponentSchema[] = [];
+  for (const source of COMPONENT_SCHEMA_SOURCES) {
+    const versions = (await reader.listFolders(source.folder)).filter(isFormatVersionFolderName);
+    for (const formatVersion of versions) {
+      for (const file of source.files) {
+        const schema = await reader.readJson(`${source.folder}/${formatVersion}/${file}`, true);
+        if (schema) {
+          schemas.push({ kind: source.kind, formatVersion, schema });
+        }
+      }
+    }
+  }
+  return schemas;
+}
+
 async function readRawMetadata(reader: IMetadataReader): Promise<IRawBedrockMetadata> {
   const vanillaEntries = await Promise.all(
     Object.entries(VANILLA_MODULE_FILES).map(async ([key, file]) => [
@@ -135,6 +163,7 @@ async function readRawMetadata(reader: IMetadataReader): Promise<IRawBedrockMeta
     commands: await reader.readJson(COMMANDS_MODULE_FILE),
     molang: await reader.readJson(MOLANG_MODULE_FILE),
     vanilla: Object.fromEntries(vanillaEntries),
+    componentSchemas: await readComponentSchemas(reader),
   };
 }
 

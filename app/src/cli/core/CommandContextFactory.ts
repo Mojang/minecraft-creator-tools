@@ -159,7 +159,6 @@ export interface IRawOptions {
   runOnce?: boolean;
   timeout?: string;
   forceInk?: boolean;
-  mcpRequireAuth?: boolean;
   logFile?: string;
   features?: string;
 
@@ -526,7 +525,8 @@ export class CommandContextFactory {
 
       // Input/Output
       inputFolder,
-      inputFolderSpecified: options.inputFolder !== undefined,
+      // An empty -i counts as absent, as it does for inputFolder above: the user didn't name a folder.
+      inputFolderSpecified: !!options.inputFolder,
       inputFile: hasInputFileOption(options.inputFile) ? String(options.inputFile) : undefined,
       inputFolderAutoDiscovered,
       outputFolder,
@@ -1031,7 +1031,6 @@ export class CommandContextFactory {
       runOnce: options.runOnce ?? false,
       timeout: options.timeout ? parseInt(options.timeout, 10) : undefined,
       forceInk: options.forceInk ?? false,
-      mcpRequireAuth: options.mcpRequireAuth ?? false,
       logFile: options.logFile,
       features: options.features,
       ssl:

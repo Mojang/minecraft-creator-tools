@@ -48,6 +48,13 @@ describe("SoundDefinitionsInfoGenerator", () => {
     expect(errors.length).to.equal(1);
   });
 
+  it("should not treat an unclassified file outside any pack as a sound definition", async () => {
+    const file = createStubFile({ name: "manifest.json", content: "{}" });
+    const item = createStubProjectItem({ itemType: ProjectItemType.unknown, getPack: async () => null, file });
+    const results = await generator.generate(createStubProject([item]));
+    expect(results.length).to.equal(0);
+  });
+
   it("should flag a second sound definition catalog in the same pack", async () => {
     const pack = createMockPack("/packs/my-resource-pack");
     const item1 = createStubProjectItem({

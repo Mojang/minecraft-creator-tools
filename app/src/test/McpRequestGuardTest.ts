@@ -33,7 +33,7 @@ const WILDCARD_SERVER: IMcpRequestGuardOptions = {
   endpoints: [{ protocol: "http", port: 6126 }],
 };
 
-/** The same server, for a request over a non-loopback connection, which must authenticate. */
+/** The same server, for a request over a non-loopback connection. */
 const WILDCARD_REMOTE: IMcpRequestGuardOptions = { ...WILDCARD_SERVER, remoteConnection: true };
 
 describe("McpRequestGuard", () => {
@@ -43,8 +43,6 @@ describe("McpRequestGuard", () => {
       server: IMcpRequestGuardOptions;
       headers: IMcpRequestHeaders;
       rejected?: "Host" | "Origin";
-      /** Allowed, but from an additional origin, so the request must authenticate. */
-      additionalOrigin?: boolean;
     }[] = [
       // Local MCP clients that aren't browsers send Host and no Origin.
       { name: "allows localhost with no Origin", server: LOCAL_SERVER, headers: { host: "localhost:6200" } },
@@ -67,15 +65,9 @@ describe("McpRequestGuard", () => {
         headers: { host: "127.0.0.1:6200", origin: "http://127.0.0.1:6200" },
       },
       {
-        name: "allows a CORS origin as an additional origin",
+        name: "allows a CORS origin",
         server: LOCAL_SERVER,
         headers: { host: "localhost:6200", origin: "http://localhost:6126" },
-        additionalOrigin: true,
-      },
-      {
-        name: "treats a CORS origin that is also the server's own as its own",
-        server: { ...LOCAL_SERVER, endpoints: [{ protocol: "http", port: 6126 }] },
-        headers: { host: "localhost:6126", origin: "http://localhost:6126" },
       },
 
       // DNS rebinding: the request reaches 127.0.0.1, but Host names the page's own host.
@@ -166,10 +158,9 @@ describe("McpRequestGuard", () => {
         headers: { host: "tools.example.com", origin: "https://tools.example.com" },
       },
       {
-        name: "allows a configured CORS origin, normalized, as an additional origin",
+        name: "allows a configured CORS origin, normalized",
         server: DOMAIN_SERVER,
         headers: { host: "tools.example.com", origin: "https://editor.example.com" },
-        additionalOrigin: true,
       },
       { name: "still allows localhost", server: DOMAIN_SERVER, headers: { host: "localhost" } },
       { name: "rejects another domain", server: DOMAIN_SERVER, headers: { host: "example.com" }, rejected: "Host" },
@@ -183,8 +174,8 @@ describe("McpRequestGuard", () => {
         rejected: "Host",
       },
 
-      // A server bound to every interface can't know the names remote clients use, and those
-      // clients must authenticate, so only loopback connections need a known Host there.
+      // A server bound to every interface can't know the names remote clients use, so only
+      // loopback connections, which a rebinding page uses, need a known Host there.
       {
         name: "allows a DNS name over a remote connection to 0.0.0.0",
         server: WILDCARD_REMOTE,
@@ -235,7 +226,6 @@ describe("McpRequestGuard", () => {
           expect(result.rejection).to.contain(testCase.rejected);
         } else {
           expect(result.rejection).to.equal(undefined);
-          expect(result.fromAdditionalOrigin).to.equal(testCase.additionalOrigin === true);
         }
       });
     }

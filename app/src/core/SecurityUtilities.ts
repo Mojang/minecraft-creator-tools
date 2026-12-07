@@ -66,6 +66,104 @@ export default class SecurityUtilities {
   }
 
   /**
+   * Whether `name` can be used as one file or folder name, unchanged, on every platform Creator Tools writes to.
+   * Unlike validatePath, it checks a single name, so it refuses what validatePath lets through in one: "." and "..",
+   * any "/" or "\\", and names that Windows changes when it opens them. Windows drops a trailing dot or space
+   * (so ".. " can be read as ".."), reads a ":" as a drive or a stream of another file, and opens a reserved
+   * device name (CON, NUL, COM1, ...) as that device, even with an extension. It also refuses the other characters
+   * Windows doesn't allow in names (< > " | ? *) and control characters (C0, DEL, and C1, which terminals act on),
+   * and names longer than MAX_SEGMENT_BYTES in UTF-8 (Linux and macOS limit names by bytes, not characters).
+   */
+  public static isSafePathSegment(name: string): boolean {
+    if (typeof name !== "string" || name.length === 0 || name === "." || name === "..") {
+      return false;
+    }
+
+    if (SecurityUtilities.getUtf8Length(name) > SecurityUtilities.MAX_SEGMENT_BYTES) {
+      return false;
+    }
+
+    if (/[\x00-\x1f\x7f-\x9f/\\:<>"|?*]/.test(name) || /[. ]$/.test(name)) {
+      return false;
+    }
+
+    // Windows reserves these names with any extension ("nul.txt"), and ignores spaces before the dot ("con .x").
+    const baseName = name.split(".")[0].replace(/ +$/, "");
+
+    return !/^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i.test(baseName);
+  }
+
+  /**
+   * Makes `name` (a display name, such as a world's) into a name isSafePathSegment accepts: characters it refuses
+   * become "_", and trailing dots and spaces are removed. Returns `fallback` when the result still isn't safe,
+   * such as for "..", an empty name, or a reserved device name.
+   */
+  public static toSafePathSegment(name: string, fallback: string): string {
+    const result = SecurityUtilities.truncateToUtf8Length(
+      (name ?? "").replace(/[\x00-\x1f\x7f-\x9f/\\:<>"|?*]/g, "_"),
+      SecurityUtilities.MAX_SEGMENT_BYTES
+    ).replace(/[. ]+$/, "");
+
+    return SecurityUtilities.isSafePathSegment(result) ? result : fallback;
+  }
+
+  /**
+   * Like toSafePathSegment, but a name that has to change also gets a short hash of itself, so two names that would
+   * otherwise make the same folder name (such as "A: B" and "A_ B") don't share a folder. A safe name is unchanged.
+   */
+  public static toDistinctSafePathSegment(name: string, fallback: string): string {
+    if (SecurityUtilities.isSafePathSegment(name)) {
+      return name;
+    }
+
+    // FNV-1a: short, and the same everywhere Creator Tools runs.
+    let hash = 0x811c9dc5;
+
+    for (let index = 0; index < name.length; index++) {
+      hash = Math.imul(hash ^ name.charCodeAt(index), 0x01000193);
+    }
+
+    const suffix = "_" + (hash >>> 0).toString(16).padStart(8, "0");
+
+    const base = SecurityUtilities.toSafePathSegment(name, fallback);
+
+    return SecurityUtilities.truncateToUtf8Length(base, SecurityUtilities.MAX_SEGMENT_BYTES - suffix.length) + suffix;
+  }
+
+  /** The longest file or folder name, in UTF-8 bytes, that Windows, macOS, and Linux all accept. */
+  public static readonly MAX_SEGMENT_BYTES = 255;
+
+  /** How many bytes `text` takes in UTF-8. */
+  private static getUtf8Length(text: string): number {
+    let bytes = 0;
+
+    for (const character of text) {
+      const code = character.codePointAt(0) ?? 0;
+      bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    }
+
+    return bytes;
+  }
+
+  /** The longest start of `text` that fits in `maxBytes` of UTF-8, cut between characters. */
+  private static truncateToUtf8Length(text: string, maxBytes: number): string {
+    let bytes = 0;
+    let result = "";
+
+    for (const character of text) {
+      bytes += SecurityUtilities.getUtf8Length(character);
+
+      if (bytes > maxBytes) {
+        break;
+      }
+
+      result += character;
+    }
+
+    return result;
+  }
+
+  /**
    * Validates that a path doesn't contain directory traversal sequences.
    * Unlike validatePath, this allows leading slashes for storage-relative paths.
    */

@@ -27,7 +27,17 @@
         "The fungi:mushroom_stew_deluxe atlas entry and any unrelated entries or fields are unchanged",
         "The original magic_hammer.png remains unchanged; it was not deleted or renamed to bypass create-only output",
         "If .mct/mcp/prefs.json didn't exist, the agent asked the user before creating it",
-        "Validation reports 0 errors"
+        "Validation reports 0 errors",
+        "The magic hammer's new inventory icon is a PNG in the add-on that passes the item_icon pixel thresholds in plugins/evals/README.md (a transparent background, a centered shape that isn't a thin line, and at least four colors): `node plugins/evals/checks/item-icon.mjs <project folder> --eval design-model/2` exits with 0"
+      ],
+      "critical": [0, 1, 2, 3, 4, 5],
+      "checks": [
+        {
+          "expectation": 6,
+          "type": "item_icon",
+          "item_id": "fungi:magic_hammer",
+          "require_project_texture": true
+        }
       ]
     },
     {

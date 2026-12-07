@@ -31,6 +31,7 @@ import NodeStorage from "../local/NodeStorage";
 import TestPaths, { ITestEnvironment } from "./TestPaths";
 import IFile, { FileUpdateType } from "../storage/IFile";
 import Project, { ProjectAutoDeploymentMode } from "../app/Project";
+import type IProjectSaveContext from "../app/IProjectSaveContext";
 import ProjectItem from "../app/ProjectItem";
 import ProjectItemVariantCreateManager from "../app/ProjectItemVariantCreateManager";
 import { ProjectItemType } from "../app/IProjectItemData";
@@ -2867,8 +2868,10 @@ describe("EntityTraitApplier and project saves", () => {
     et._data!.components["minecraft:is_shaking"] = {};
     let diskHadEditWhenParticipantRan: boolean | undefined;
     let runs = 0;
-    const participant = () => {
+    const contexts: IProjectSaveContext[] = [];
+    const participant = (context: IProjectSaveContext) => {
       runs++;
+      contexts.push(context);
       diskHadEditWhenParticipantRan = fs.readFileSync(entityPath, "utf8").includes("minecraft:is_shaking");
       et.persist();
     };
@@ -2880,9 +2883,13 @@ describe("EntityTraitApplier and project saves", () => {
     expect(diskHadEditWhenParticipantRan, "the participant ran before the entity was written").to.equal(false);
     expect(fs.readFileSync(entityPath, "utf8"), "and its persist made the save").to.include("minecraft:is_shaking");
 
+    // A participant gets the context its save's caller passed, so it can tell what that save already did.
+    await project.save(undefined, { commitStagedEdits: true });
+    expect(contexts).to.deep.equal([{}, { commitStagedEdits: true }]);
+
     project.removeSaveParticipant(participant);
     await project.save();
-    expect(runs, "a removed participant no longer runs").to.equal(1);
+    expect(runs, "a removed participant no longer runs").to.equal(2);
   });
 
   it("a participant that throws is skipped and the save still happens, and one that saves does not recurse", async function () {

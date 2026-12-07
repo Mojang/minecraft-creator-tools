@@ -157,6 +157,16 @@
  * 3. **Stop Server**: Graceful shutdown with backup
  * 4. **Restart Server**: Fresh start picks up all changes
  *
+ * **Where deployed files go**: deploys write content from projects and uploads (`POST /api/{slot}/deploy`, MCP
+ * sessions), so the pack and world storages are confined (`NodeStorage.createConfined`): a write that would leave
+ * the folder, or go through a link, is refused. The default packs deploy into folders named after their own folder
+ * or archive (`StorageUtilities.getDeployPackFolderName`): `getAvailableFolderName` trims names, so a pack folder
+ * named " .. " in a ZIP used to deploy one level above development_behavior_packs. Before anything changes, a deploy
+ * checks every file and folder name it will write, and that nothing it writes directly in a pack folder is a link
+ * (`checkPackDeployTargets`), so a refusal doesn't come after the packs were cleared. Deploys run one at a time, and
+ * one that fails forgets what it copied but didn't write. A full deploy empties the pack folders but leaves links,
+ * which are ServerManager's references into the shared pack cache.
+ *
  * ## Slot Sentinel File (ServerManager)
  *
  * Each slot folder contains a sentinel file (`slot_context.json`) that records:
@@ -290,7 +300,7 @@ import Log from "../core/Log";
 import * as fs from "fs";
 import * as os from "os";
 import Project from "../app/Project";
-import StorageUtilities from "../storage/StorageUtilities";
+import StorageUtilities, { UnsafeDeployNameError } from "../storage/StorageUtilities";
 import LocalUtilities from "./LocalUtilities";
 import MCWorld from "../minecraft/MCWorld";
 import IFolder from "../storage/IFolder";
@@ -687,6 +697,12 @@ export default class DedicatedServer {
   properties: ServerPropertiesManager;
 
   deployCount: number = 0;
+
+  /** Whether the running deploy has started changing the server's files (see deploy). */
+  #deployChangedFiles = false;
+
+  /** Settles when the last deploy started has finished, so the next waits for it (see deploy). */
+  #deployQueue: Promise<void> = Promise.resolve();
 
   #onServerOutput = new EventDispatcher<DedicatedServer, ServerMessage>();
   #onServerStarted = new EventDispatcher<DedicatedServer, string>();
@@ -1115,29 +1131,45 @@ export default class DedicatedServer {
   }
 
   async ensureServerFolders() {
-    if (!this.#behaviorPacksStorage) {
-      this.#behaviorPacksStorage = new NodeStorage(
-        NodeStorage.ensureEndsWithDelimiter(this.serverPath) + "development_behavior_packs",
-        ""
-      );
+    const serverPath = NodeStorage.ensureEndsWithDelimiter(this.serverPath);
 
-      await this.#behaviorPacksStorage.rootFolder.ensureExists();
+    if (!this.#behaviorPacksStorage) {
+      this.#behaviorPacksStorage = DedicatedServer.createServerFolderStorage(serverPath, "development_behavior_packs");
     }
 
     if (!this.#resourcePacksStorage) {
-      this.#resourcePacksStorage = new NodeStorage(
-        NodeStorage.ensureEndsWithDelimiter(this.serverPath) + "development_resource_packs",
-        ""
-      );
-
-      await this.#resourcePacksStorage.rootFolder.ensureExists();
+      this.#resourcePacksStorage = DedicatedServer.createServerFolderStorage(serverPath, "development_resource_packs");
     }
 
     if (!this.#defaultWorldStorage) {
-      this.#defaultWorldStorage = new NodeStorage(this.worldStoragePath, "");
-
-      await this.#defaultWorldStorage.rootFolder.ensureExists();
+      this.#defaultWorldStorage = DedicatedServer.createServerFolderStorage(
+        serverPath,
+        "worlds" + NodeStorage.platformFolderDelimiter + "defaultWorld"
+      );
     }
+  }
+
+  /**
+   * Storage for one of the server's folders, created if it's missing. Deploys write content from projects and
+   * uploads here, so its writes stay inside it, and every folder from the server's folder down must be a real
+   * folder, not a link (see NodeStorage.createConfined). A linked pack folder doesn't stop the server from
+   * starting, though deploys refuse it; a linked worlds or defaultWorld folder does, since starting writes the
+   * world's settings.
+   */
+  private static createServerFolderStorage(serverPath: string, relativePath: string): NodeStorage {
+    // The server's folder is Creator Tools' or the operator's choice, so it may be a link; folders in it may not.
+    const storage = NodeStorage.createConfined(serverPath + relativePath, {
+      checkFrom: serverPath,
+      followLinkedRoot: true,
+    });
+
+    try {
+      storage.ensureFolderInsideRoot(storage.rootPath);
+    } catch (e) {
+      Log.debug("Could not create '" + storage.rootPath + "': " + e);
+    }
+
+    return storage;
   }
 
   async restoreLatestBackupWorld() {
@@ -1309,7 +1341,10 @@ export default class DedicatedServer {
   }
 
   async ensureWorld(startInfo?: IMinecraftStartMessage) {
-    const worldServerStorage = new NodeStorage(this.worldStoragePath, "");
+    const worldServerStorage = NodeStorage.createConfined(this.worldStoragePath, {
+      checkFrom: this.serverPath,
+      followLinkedRoot: true,
+    });
 
     const worldSourcePath = startInfo?.worldSettings?.worldContentPath;
 
@@ -2160,7 +2195,189 @@ export default class DedicatedServer {
     Log.message("Server '" + this.name + "' stopped.");
   }
 
+  /**
+   * Empties a pack or world folder before a full deploy, and keeps going past an entry it can't delete, as
+   * deleteAllFolderContents does. Symbolic links (and Windows junctions) in it are left in place: ServerManager
+   * links the packs a world references, such as the Creator Tools in-game pack, into development_*_packs from the
+   * shared pack cache, and they have always survived a deploy. The folder's storage confines writes
+   * (NodeStorage.createConfined), so nothing is deleted through a link.
+   */
+  private static async clearDeployFolder(folder: NodeFolder) {
+    await folder.load(true);
+
+    for (const child of Object.values(folder.folders)) {
+      if (child && folder.storage.statWithoutFollowingLinks(child.fullPath).state !== "link") {
+        try {
+          await child.deleteThisFolder();
+        } catch (e) {
+          Log.debug("Could not delete '" + child.fullPath + "' before deploying: " + e);
+          // Forget what's left, so the deploy writes the folder again rather than skipping files it thinks are there.
+          child.removeMeFromParent();
+        }
+      }
+    }
+
+    for (const file of Object.values(folder.files)) {
+      if (file) {
+        await file.deleteThisFile(true);
+      }
+    }
+  }
+
+  /**
+   * Before a deploy changes anything, checks what it will write in one of the server's pack folders: the default
+   * pack, and everything in the upload's development_*_packs and *_packs folders (`sourceGroupFolders`, which also
+   * holds the default pack when it deploys into the packs folder itself, with no folder of its own). Every file and
+   * folder name must be one safe name (checkDeployNamesUnder). Nothing written directly in the packs folder may be a
+   * link, such as the server's links to cached packs, which a deploy keeps, and the folders from the server's folder
+   * down to the packs folder must be real folders.
+   */
+  private static async checkPackDeployTargets(
+    packsStorage: NodeStorage,
+    defaultPack: { name: string; folder: IFolder } | undefined,
+    sourceGroupFolders: (IFolder | null | undefined)[],
+    what: string
+  ) {
+    const names: string[] = [];
+
+    if (defaultPack && defaultPack.name !== "") {
+      names.push(defaultPack.name);
+      await DedicatedServer.checkDeployNamesUnder(defaultPack.folder, what);
+    }
+
+    for (const group of sourceGroupFolders) {
+      if (group) {
+        await DedicatedServer.checkDeployNamesUnder(group, what);
+
+        for (const folderKey in group.folders) {
+          const folder = group.folders[folderKey];
+
+          if (folder && !StorageUtilities.isIgnorableChildFolder(group, folderKey)) {
+            names.push(folder.name);
+          }
+        }
+
+        for (const file of Object.values(group.files)) {
+          if (file) {
+            names.push(file.name);
+          }
+        }
+      }
+    }
+
+    // A link on the way to the packs folder is the server's setup, not the upload's, so its error names the path.
+    packsStorage.checkFolderInsideRoot(packsStorage.rootPath);
+
+    for (const name of names) {
+      const target = NodeStorage.ensureEndsWithDelimiter(packsStorage.rootPath) + name;
+
+      if (packsStorage.statWithoutFollowingLinks(target).state === "link") {
+        throw new UnsafeDeployNameError(
+          `Can't deploy ${what}: "${Utilities.escapeControlCharacters(name)}" is a link to other content on this ` +
+            "server, and deploys don't write through links. Rename it, and deploy again."
+        );
+      }
+    }
+  }
+
+  /**
+   * Checks the name of every file and folder under `folder` that a deploy copies, skipping the folders a copy skips
+   * (syncFolderTo), and throws an UnsafeDeployNameError for the first that can't be used as a name. A deploy checks
+   * them all before it changes anything, so a name that would fail partway, after the server's packs were cleared,
+   * is refused first.
+   */
+  private static async checkDeployNamesUnder(folder: IFolder, what: string) {
+    await folder.load();
+
+    for (const file of Object.values(folder.files)) {
+      if (file) {
+        StorageUtilities.ensureSafeDeployFolderName(file.name, what);
+      }
+    }
+
+    for (const folderKey in folder.folders) {
+      const child = folder.folders[folderKey];
+
+      if (child && !StorageUtilities.isIgnorableChildFolder(folder, folderKey)) {
+        StorageUtilities.ensureSafeDeployFolderName(child.name, what);
+        await DedicatedServer.checkDeployNamesUnder(child, what);
+      }
+    }
+  }
+
+  /**
+   * Drops the unsaved content of every file under `folder`, so saving it later doesn't write that content, and the
+   * next read loads the file from disk.
+   */
+  private static forgetUnsavedFiles(folder: IFolder) {
+    for (const file of Object.values(folder.files)) {
+      try {
+        if (file?.needsSave) {
+          file.unload();
+          file.modified = null;
+        }
+      } catch {
+        // needsSave throws for a disposed file, which has nothing left to write.
+      }
+    }
+
+    for (const child of Object.values(folder.folders)) {
+      if (child) {
+        DedicatedServer.forgetUnsavedFiles(child);
+      }
+    }
+  }
+
+  /**
+   * Deploys content from `fromFolder` to the server. Deploys run one at a time: each one's recovery after a failure
+   * (deployAfterPrevious) assumes nothing else is changing the server's folders.
+   */
   async deploy(fromFolder: IFolder, isPatch: boolean, isReloadable?: boolean) {
+    const previous = this.#deployQueue;
+    let finished!: () => void;
+    this.#deployQueue = new Promise<void>((resolve) => (finished = resolve));
+
+    try {
+      await previous;
+
+      return await this.deployAfterPrevious(fromFolder, isPatch, isReloadable);
+    } finally {
+      finished();
+    }
+  }
+
+  private async deployAfterPrevious(fromFolder: IFolder, isPatch: boolean, isReloadable?: boolean) {
+    const originalStatus = this.#status;
+
+    this.#deployChangedFiles = false;
+
+    try {
+      return await this.runDeploy(fromFolder, isPatch, isReloadable);
+    } catch (e) {
+      // A deploy that failed before it stopped or restarted the server leaves its process as it was.
+      if (this.#status === DedicatedServerStatus.deploying) {
+        this.#status = originalStatus;
+      }
+
+      if (this.#deployChangedFiles) {
+        // The server hasn't loaded what a failed deploy left on disk, so the next deploy restarts it rather than
+        // comparing against those files to decide whether a reload is enough.
+        this.deployCount = 0;
+
+        // Files copied into the server's folders are only written when a deploy finishes, so forget the ones this
+        // one copied, or the next deploy would write them.
+        for (const storage of [this.#behaviorPacksStorage, this.#resourcePacksStorage, this.#defaultWorldStorage]) {
+          if (storage) {
+            DedicatedServer.forgetUnsavedFiles(storage.rootFolder);
+          }
+        }
+      }
+
+      throw e;
+    }
+  }
+
+  private async runDeploy(fromFolder: IFolder, isPatch: boolean, isReloadable?: boolean) {
     const originalStatus = this.#status;
     let filesConsidered = 0;
     let filesUpdated = 0;
@@ -2216,15 +2433,61 @@ export default class DedicatedServer {
     deployProj.setProjectFolder(fromFolder);
     await deployProj.inferProjectItemsFromFiles();
 
-    // if we've somehow detected a build folder besides the checks above, use that.
-    if (deployProj.distBuildFolder) {
-      fromFolder = deployProj.distBuildFolder;
+    // if we've somehow detected a build folder besides the checks above, use the folder that holds it.
+    if (deployProj.folderWithBuildOutput) {
+      fromFolder = deployProj.folderWithBuildOutput;
 
       deployProj = new Project(this.#dsm.creatorTools, "deploy", null);
       deployProj.setProjectFolder(fromFolder);
 
       await deployProj.inferProjectItemsFromFiles();
     }
+
+    // The default packs deploy into folders named after their own folder or archive. Check those names before
+    // anything on the server changes, so content whose name can't be a folder name (such as " .. ", which
+    // getAvailableFolderName trims to "..") is refused without clearing the server's packs.
+    const bpFolder = await deployProj.getDefaultBehaviorPackFolder();
+    const bpFolderName = bpFolder ? StorageUtilities.getDeployPackFolderName(bpFolder, "the behavior pack") : undefined;
+    const rpFolder = await deployProj.getDefaultResourcePackFolder();
+    const rpFolderName = rpFolder ? StorageUtilities.getDeployPackFolderName(rpFolder, "the resource pack") : undefined;
+
+    await this.ensureServerFolders();
+
+    if (this.#behaviorPacksStorage) {
+      await DedicatedServer.checkPackDeployTargets(
+        this.#behaviorPacksStorage,
+        bpFolder && bpFolderName !== undefined ? { name: bpFolderName, folder: bpFolder } : undefined,
+        [
+          fromFolder.folders["development_behavior_packs"],
+          fromFolder.folders["behavior_packs"],
+          bpFolderName === "" ? bpFolder : undefined,
+        ],
+        "the behavior packs"
+      );
+    }
+
+    if (this.#resourcePacksStorage) {
+      await DedicatedServer.checkPackDeployTargets(
+        this.#resourcePacksStorage,
+        rpFolder && rpFolderName !== undefined ? { name: rpFolderName, folder: rpFolder } : undefined,
+        [
+          fromFolder.folders["development_resource_packs"],
+          fromFolder.folders["resource_packs"],
+          rpFolderName === "" ? rpFolder : undefined,
+        ],
+        "the resource packs"
+      );
+    }
+
+    // The world is written too: its names are checked, and every folder from the server's folder down to it must be a
+    // real folder.
+    const deployWorldFolder = await deployProj.getDefaultWorldFolder();
+
+    if (deployWorldFolder) {
+      await DedicatedServer.checkDeployNamesUnder(deployWorldFolder, "the world");
+    }
+
+    this.#defaultWorldStorage?.checkFolderInsideRoot(this.#defaultWorldStorage.rootPath);
 
     let originalBehaviorPackTargetThumbprint = undefined;
     let originalResourcePackTargetThumbprint = undefined;
@@ -2241,8 +2504,7 @@ export default class DedicatedServer {
     }
 
     this.#status = DedicatedServerStatus.deploying;
-
-    await this.ensureServerFolders();
+    this.#deployChangedFiles = true;
 
     // On a full (non-patch) deploy, clear existing dev packs so old project content doesn't accumulate.
     // BDS auto-loads everything in development_*_packs/, so leftover packs from previous projects
@@ -2250,13 +2512,13 @@ export default class DedicatedServer {
     if (!isPatch) {
       if (this.#behaviorPacksStorage) {
         Log.message("Clearing previous behavior packs for fresh deployment.");
-        await this.#behaviorPacksStorage.rootFolder.deleteAllFolderContents();
+        await DedicatedServer.clearDeployFolder(this.#behaviorPacksStorage.rootFolder);
         await this.#behaviorPacksStorage.rootFolder.ensureExists();
       }
 
       if (this.#resourcePacksStorage) {
         Log.message("Clearing previous resource packs for fresh deployment.");
-        await this.#resourcePacksStorage.rootFolder.deleteAllFolderContents();
+        await DedicatedServer.clearDeployFolder(this.#resourcePacksStorage.rootFolder);
         await this.#resourcePacksStorage.rootFolder.ensureExists();
       }
 
@@ -2276,7 +2538,7 @@ export default class DedicatedServer {
         // If the world has pack refs but none match this project, it's from a different project
         if (existingWorld.worldBehaviorPacks && existingWorld.worldBehaviorPacks.length > 0 && !existingBp) {
           Log.message("Project changed — resetting world data for clean state.");
-          await this.#defaultWorldStorage.rootFolder.deleteAllFolderContents();
+          await DedicatedServer.clearDeployFolder(this.#defaultWorldStorage.rootFolder);
           await this.#defaultWorldStorage.rootFolder.ensureExists();
         }
       }
@@ -2285,10 +2547,8 @@ export default class DedicatedServer {
     if (this.#behaviorPacksStorage && this.#defaultWorldStorage) {
       let folderName = undefined;
 
-      const bpFolder = await deployProj.getDefaultBehaviorPackFolder();
-
-      if (bpFolder !== null) {
-        folderName = StorageUtilities.getAvailableFolderName(bpFolder);
+      if (bpFolder && bpFolderName !== undefined) {
+        folderName = bpFolderName;
         Log.message("Deploying default behavior pack from '" + folderName + "'");
 
         const defaultBehaviorPackFolder = this.#behaviorPacksStorage.rootFolder.ensureFolder(folderName);
@@ -2367,10 +2627,8 @@ export default class DedicatedServer {
     if (this.#resourcePacksStorage && this.#defaultWorldStorage) {
       let folderName = undefined;
 
-      const rpFolder = await deployProj.getDefaultResourcePackFolder();
-
-      if (rpFolder !== null) {
-        folderName = StorageUtilities.getAvailableFolderName(rpFolder);
+      if (rpFolder && rpFolderName !== undefined) {
+        folderName = rpFolderName;
 
         const defaultResourcePackFolder = this.#resourcePacksStorage.rootFolder.ensureFolder(folderName);
 
@@ -2463,7 +2721,7 @@ export default class DedicatedServer {
             false
           );
           wroteWorld = true;
-          this.#defaultWorldStorage.rootFolder.saveAll();
+          await this.#defaultWorldStorage.rootFolder.saveAll();
         }
       }
     }
@@ -3357,7 +3615,10 @@ export default class DedicatedServer {
       // By the time onProtocol fires, the client has negotiated the version,
       // auto-selected the target module, and sent resume - record each stage
       // so diagnostics show how far the handshake progressed.
-      this.#debuggerLifecycle.transition(DebuggerLifecycleStage.negotiating, `server protocol v${protocolEvent.version}`);
+      this.#debuggerLifecycle.transition(
+        DebuggerLifecycleStage.negotiating,
+        `server protocol v${protocolEvent.version}`
+      );
       this.#debuggerLifecycle.transition(
         DebuggerLifecycleStage.selectingTarget,
         `${protocolEvent.plugins?.length ?? 0} plugin(s) available`

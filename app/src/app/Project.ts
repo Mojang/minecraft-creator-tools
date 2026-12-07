@@ -46,6 +46,24 @@
  * - #packs: Pack[] - All discovered packs (behavior, resource, skin, world)
  * - Pack objects wrap manifest files and provide pack-level operations
  * - hasMultiplePacksOfSameType affects folder structure assumptions
+ * - processProjectFolder picks the default pack folders (where new content goes). It classifies a pack
+ *   by its manifest's module types, then by folder names inside the project (getPackFolderContext), never
+ *   by the folders above the project: a parent folder named "design-model-run" once made a behavior pack
+ *   the default design pack, so Creator Tools' design files were written into (and shipped with) it.
+ *   Packs in archives saved in the project are walked last, so a packaged copy (dist/x.mcaddon) never
+ *   takes the default slot from an unpacked pack.
+ *
+ * BUILD FOLDERS:
+ * --------------
+ * - Source scripts live in scripts/ at the project root (getMainScriptsFolder). The build writes
+ *   bundled JavaScript to dist/scripts/ (ensureDistBuildScriptsFolder), and the script editor writes
+ *   each .ts file's JavaScript to lib/scripts/ (getLibScriptsFolder). Exports copy scripts/ without
+ *   its .ts files into the behavior pack, then only the entry bundle from dist/scripts/, so it wins.
+ * - Inference skips dist/, lib/, build/ and out/ folders but doesn't change these folders. It used
+ *   to set them to the folder holding a dist/ or lib/ folder, which at the project root sent both
+ *   writers to the source scripts/ folder, so exports shipped the .ts files. Restored backups hit
+ *   this, since a backup includes dist/ and lib/ once the project has been built. The folder holding
+ *   build output is still recorded, as folderWithBuildOutput, for DedicatedServer.deploy.
  *
  * ARCHIVES (.mcaddon, .mcpack, .zip, ...):
  * ----------------------------------------
@@ -111,6 +129,24 @@
  * Manifest-inferred variants are transient package state. The last loaded/saved preference variant data
  * is copied separately; unload restores external configuration (including overlapping labels) and drops
  * discarded package inference. Preferences inside the discarded cabinet are discarded with it.
+ *
+ * NAME, TITLE, AND VERSION:
+ * -------------------------
+ * - name: what Creator Tools lists the project as, and what downloads and exports are named after. Creators
+ *   can rename a project (ProjectUtilities.applyName), so don't use it to find the project's files.
+ * - storageName: the name the project's storage was created under (such as its saved settings file,
+ *   <storageName>.json in Creator Tools' projects folder, and its storage folder). It never changes, so storage
+ *   lookups, CreatorTools.getProjectByStorageName, and the #project/<storageName> URL hash keep finding a renamed
+ *   project. Saved as data.storageName the first time the project is renamed; until then it's the same as name.
+ *   When no short name is set, effectiveShortName (and so the default namespace) comes from storageName, so a
+ *   rename doesn't change the namespace of content added later.
+ * - title: the pack name Minecraft shows; ProjectUtilities.applyTitle copies it to the default pack
+ *   manifests' header.name. Independent of name.
+ * - versionMajor/Minor/Patch: ProjectUtilities.applyVersion copies the version to the default pack
+ *   manifests' header.version, and moves dependencies and world pack references that pointed at the old
+ *   version. Inference reads it back from the manifests.
+ * - ensurePreferencesLoaded (used by the home page's project list) does nothing for a loaded project: its
+ *   in-memory settings are the newest, and reading the file again could undo an edit that isn't saved yet.
  *
  * OPTIONAL ADDITION THINGS YOU SHOULD DO:
  * ---------------------------------------
@@ -180,6 +216,7 @@ import { ProjectDataType, ProjectFocus } from "./IProjectData";
 import ProjectItem, { IProjectItemContentUpdateEvent } from "./ProjectItem";
 import IProjectItemData, { ProjectItemCreationType, ProjectItemStorageType, ProjectItemType } from "./IProjectItemData";
 import Utilities from "./../core/Utilities";
+import SecurityUtilities from "./../core/SecurityUtilities";
 import { EventDispatcher } from "ste-events";
 import StorageUtilities from "../storage/StorageUtilities";
 import ZipStorage from "../storage/ZipStorage";
@@ -227,6 +264,7 @@ import ProjectItemInference from "./ProjectItemInference";
 import IVersionContent from "../storage/IVersionContent";
 import { getProjectWorkerManager, ProjectOperationCancelledError } from "./IProjectWorkerManager";
 import { ScriptModuleInfoProvider } from "../langcore/javascript/ScriptModuleInfo";
+import type IProjectSaveContext from "./IProjectSaveContext";
 
 export enum ProjectAutoDeploymentMode {
   deployOnSave = 0,
@@ -419,9 +457,385 @@ export default class Project {
 
   #items: ProjectItem[];
   #itemsByProjectPath: Map<string, ProjectItem | undefined> = new Map();
+
+  /** Items moveFile or deleteFile bound to a file for the operation, and how many operations use each. */
+  #provisionalBindings = new Map<ProjectItem, { file: IFile; count: number }>();
+
+  /** Set while a folder move re-keys its items, which then fills freed keys once rather than per item. */
+  #isRekeyingMovedFolder = false;
   #itemsByType: Map<number, ProjectItem[] | undefined> = new Map();
 
   public changedFilesSinceLastSaved: { [storagePath: string]: IFile | undefined } = {};
+
+  /** Item types that inference gives a file because of its name, such as package.json's. */
+  static readonly #nameDerivedItemTypes = new Set<ProjectItemType>([
+    ProjectItemType.behaviorPackManifestJson,
+    ProjectItemType.resourcePackManifestJson,
+    ProjectItemType.skinPackManifestJson,
+    ProjectItemType.designPackManifestJson,
+    ProjectItemType.personaManifestJson,
+    ProjectItemType.worldTemplateManifestJson,
+    ProjectItemType.catalogIndexJs,
+    ProjectItemType.mcToolsProjectPreferences,
+    ProjectItemType.vsCodeTasksJson,
+    ProjectItemType.vsCodeLaunchJson,
+    ProjectItemType.vsCodeSettingsJson,
+    ProjectItemType.vsCodeExtensionsJson,
+    ProjectItemType.tickJson,
+    ProjectItemType.levelDat,
+    ProjectItemType.levelDatOld,
+    ProjectItemType.justConfigTs,
+    ProjectItemType.esLintConfigMjs,
+    ProjectItemType.env,
+    ProjectItemType.packIconImage,
+    ProjectItemType.packageJson,
+    ProjectItemType.packageLockJson,
+    ProjectItemType.tsconfigJson,
+    ProjectItemType.jsconfigJson,
+    ProjectItemType.docfxJson,
+    ProjectItemType.jsdocJson,
+    ProjectItemType.prettierRcJson,
+    ProjectItemType.behaviorPackListJson,
+    ProjectItemType.resourcePackListJson,
+    ProjectItemType.behaviorPackHistoryListJson,
+    ProjectItemType.resourcePackHistoryListJson,
+    ProjectItemType.educationJson,
+    ProjectItemType.soundCatalog,
+    ProjectItemType.musicDefinitionJson,
+    ProjectItemType.blocksCatalogResourceJson,
+    ProjectItemType.biomesClientCatalogResource,
+    ProjectItemType.soundDefinitionCatalog,
+    ProjectItemType.terrainTextureCatalogResourceJson,
+    ProjectItemType.globalVariablesJson,
+    ProjectItemType.flipbookTexturesJson,
+    ProjectItemType.itemTextureJson,
+    ProjectItemType.contentsJson,
+    ProjectItemType.skinCatalogJson,
+    ProjectItemType.languagesCatalogJson,
+    ProjectItemType.textureListJson,
+    ProjectItemType.textureSetJson,
+    ProjectItemType.fileListArrayJson,
+    ProjectItemType.contentIndexJson,
+    ProjectItemType.contentReportJson,
+    ProjectItemType.modelGeometryJson,
+  ]);
+
+  /** Whole file names inference gives a role by, compared as it compares them (case and all). */
+  static readonly #roleFileNames: { [name: string]: string } = {
+    "manifest.json": "manifest",
+    "pack_manifest.json": "manifest",
+    "level.dat": "level",
+    "level.dat_old": "level-old",
+    "just.config.ts": "just",
+    "eslint.config.mjs": "eslint",
+  };
+
+  /**
+   * JSON base names (before ".json", whose case doesn't matter) inference gives a role by, with the
+   * part of the path, if any, the role needs ("resource pack" for those it gives only in one).
+   */
+  static readonly #roleJsonBaseNames: { [baseName: string]: [string, string?] } = {
+    package: ["package"],
+    "package.lock": ["package-lock"],
+    tsconfig: ["tsconfig"],
+    jsconfig: ["jsconfig"],
+    docfx: ["docfx"],
+    jsdoc: ["jsdoc"],
+    ".prettierrc": ["prettierrc"],
+    education: ["education"],
+    contents: ["contents"],
+    world_behavior_packs: ["world-behavior-packs"],
+    world_resource_packs: ["world-resource-packs"],
+    world_behavior_pack_history: ["world-behavior-pack-history"],
+    world_resource_pack_history: ["world-resource-pack-history"],
+    languages: ["languages", "/texts/"],
+    example_files: ["example-files"],
+    sounds: ["sounds", "resource pack"],
+    sound_definitions: ["sound-definitions", "resource pack"],
+    music_definitions: ["music-definitions", "resource pack"],
+    blocks: ["blocks", "resource pack"],
+    biomes_client: ["biomes-client", "resource pack"],
+  };
+
+  /** Path endings inference gives a role by, ignoring case, with the part of the path the role needs. */
+  static readonly #rolePathEndings: [string, string, string?][] = [
+    ["/scripts/index.js", "index"],
+    ["/tick.json", "tick"],
+    ["tasks.json", "vscode-tasks", "/.vscode/"],
+    ["launch.json", "vscode-launch", "/.vscode/"],
+    ["settings.json", "vscode-settings", "/.vscode/"],
+    ["extensions.json", "vscode-extensions", "/.vscode/"],
+    [".geo.json", "geometry", "resource pack"],
+    [".geometry.json", "geometry", "resource pack"],
+    [".mci.json", "content-index"],
+    [".mcr.json", "content-report"],
+    [".mctp.json", "project-preferences"],
+    [".texture_set.json", "texture-set", "resource pack"],
+    ["_global_variables.json", "global-variables", "resource pack"],
+    ["terrain_texture.json", "terrain-texture", "resource pack"],
+    ["terrain_textures.json", "terrain-texture", "resource pack"],
+    ["item_texture.json", "item-texture", "resource pack"],
+    ["item_textures.json", "item-texture", "resource pack"],
+    ["flipbook_textures.json", "flipbook-textures", "resource pack"],
+    ["texture_list.json", "texture-list", "resource pack"],
+    ["textures_list.json", "texture-list", "resource pack"],
+    ["skins.json", "skins"],
+  ];
+
+  /** Name-derived item types that inference also gives files by where they are. */
+  static readonly #locationDerivedItemTypes = new Set<ProjectItemType>([
+    ProjectItemType.packIconImage,
+    ProjectItemType.textureSetJson,
+    ProjectItemType.modelGeometryJson,
+  ]);
+
+  /** Image extensions inference types images by. */
+  static readonly #imageExtensions = ["png", "jpg", "jpeg", "gif", "psd", "hdr", "tga"];
+
+  /** Extensions inference types alike, by kind; it types files with any other extension by that extension. */
+  static readonly #extensionKinds: { [extension: string]: string } = {
+    ...Object.fromEntries(Project.#imageExtensions.map((extension) => [extension, "image"])),
+    ...Object.fromEntries(["ogg", "flac", "fsb", "mp3", "wav"].map((extension) => [extension, "audio"])),
+  };
+
+  private static _extensionKindOf(name: string) {
+    const extension = StorageUtilities.getTypeFromName(name);
+
+    return Project.#extensionKinds[extension] ?? extension;
+  }
+
+  /** Folders whose images inference types by folder, before it looks for a pack icon's name. */
+  static readonly #imageFolderParts = ["/marketing art/", "/store art/", "/textures/", "/design_textures/"];
+
+  /** The item types each role (see _roleOfPath) gives a file. */
+  static readonly #roleItemTypes: { [role: string]: ProjectItemType[] } = {
+    manifest: [
+      ProjectItemType.behaviorPackManifestJson,
+      ProjectItemType.resourcePackManifestJson,
+      ProjectItemType.skinPackManifestJson,
+      ProjectItemType.designPackManifestJson,
+      ProjectItemType.personaManifestJson,
+      ProjectItemType.worldTemplateManifestJson,
+    ],
+    package: [ProjectItemType.packageJson],
+    "package-lock": [ProjectItemType.packageLockJson],
+    tsconfig: [ProjectItemType.tsconfigJson],
+    jsconfig: [ProjectItemType.jsconfigJson],
+    docfx: [ProjectItemType.docfxJson],
+    jsdoc: [ProjectItemType.jsdocJson],
+    prettierrc: [ProjectItemType.prettierRcJson],
+    just: [ProjectItemType.justConfigTs],
+    eslint: [ProjectItemType.esLintConfigMjs],
+    env: [ProjectItemType.env],
+    index: [ProjectItemType.catalogIndexJs],
+    level: [ProjectItemType.levelDat],
+    "level-old": [ProjectItemType.levelDatOld],
+    tick: [ProjectItemType.tickJson],
+    "pack-icon": [ProjectItemType.packIconImage],
+    "vscode-tasks": [ProjectItemType.vsCodeTasksJson],
+    "vscode-launch": [ProjectItemType.vsCodeLaunchJson],
+    "vscode-settings": [ProjectItemType.vsCodeSettingsJson],
+    "vscode-extensions": [ProjectItemType.vsCodeExtensionsJson],
+    sounds: [ProjectItemType.soundCatalog],
+    "sound-definitions": [ProjectItemType.soundDefinitionCatalog],
+    "music-definitions": [ProjectItemType.musicDefinitionJson],
+    blocks: [ProjectItemType.blocksCatalogResourceJson],
+    "biomes-client": [ProjectItemType.biomesClientCatalogResource],
+    contents: [ProjectItemType.contentsJson],
+    languages: [ProjectItemType.languagesCatalogJson],
+    "example-files": [ProjectItemType.fileListArrayJson],
+    education: [ProjectItemType.educationJson],
+    "world-behavior-packs": [ProjectItemType.behaviorPackListJson],
+    "world-resource-packs": [ProjectItemType.resourcePackListJson],
+    "world-behavior-pack-history": [ProjectItemType.behaviorPackHistoryListJson],
+    "world-resource-pack-history": [ProjectItemType.resourcePackHistoryListJson],
+    geometry: [ProjectItemType.modelGeometryJson],
+    "texture-set": [ProjectItemType.textureSetJson],
+    "content-index": [ProjectItemType.contentIndexJson],
+    "content-report": [ProjectItemType.contentReportJson],
+    "project-preferences": [ProjectItemType.mcToolsProjectPreferences],
+    "global-variables": [ProjectItemType.globalVariablesJson],
+    "terrain-texture": [ProjectItemType.terrainTextureCatalogResourceJson],
+    "item-texture": [ProjectItemType.itemTextureJson],
+    "flipbook-textures": [ProjectItemType.flipbookTexturesJson],
+    "texture-list": [ProjectItemType.textureListJson],
+    skins: [ProjectItemType.skinCatalogJson],
+    "archive-zip": [ProjectItemType.zip],
+    "archive-mcworld": [ProjectItemType.MCWorld],
+    "archive-mcproject": [ProjectItemType.MCProject],
+    "archive-mctemplate": [ProjectItemType.MCTemplate],
+    "archive-mcaddon": [ProjectItemType.MCAddon],
+    "archive-mcpack": [ProjectItemType.MCPack],
+  };
+
+  /**
+   * Whether `folder` is in a resource pack, as inference takes it to be: a folder above it has a
+   * resource pack's name (such as `*_rp` or `resource_packs`) or its usual folders, or the project
+   * found a resource pack manifest there.
+   */
+  private _isInResourcePack(folder: IFolder | null) {
+    // Folders that have a resource pack manifest, from the project's items: a reopened project has
+    // those before it has found its packs again.
+    const manifestFolderPaths = new Set<string>();
+
+    for (const item of this.#items) {
+      if (item.itemType === ProjectItemType.resourcePackManifestJson && item.projectPath) {
+        manifestFolderPaths.add(StorageUtilities.getFolderPath(item.projectPath).toLowerCase());
+      } else if (item.itemType === ProjectItemType.resourcePackFolder && item.projectPath) {
+        manifestFolderPaths.add(StorageUtilities.ensureEndsWithDelimiter(item.projectPath).toLowerCase());
+      }
+    }
+
+    for (let candidate = folder; candidate; candidate = candidate.parentFolder) {
+      const candidatePath = this.#projectFolder ? candidate.getFolderRelativePath(this.#projectFolder) : undefined;
+      const name = candidate.name;
+
+      if (
+        name.toLowerCase() === "resource_packs" ||
+        (MinecraftUtilities.pathLooksLikeResourcePackName(name) &&
+          !MinecraftUtilities.pathLooksLikeBehaviorPackName(name)) ||
+        Project.#resourcePackFolderNames.some((childName) => candidate.folders[childName] !== undefined) ||
+        this.#packs.some((pack) => pack.folder === candidate && pack.packType === PackType.resource) ||
+        (candidatePath !== undefined && manifestFolderPaths.has(candidatePath.toLowerCase()))
+      ) {
+        return true;
+      }
+
+      if (candidate === this.#projectFolder) {
+        break;
+      }
+    }
+
+    return false;
+  }
+
+  /** Folders that make inference take the folder holding them to be a resource pack. */
+  static readonly #resourcePackFolderNames = [
+    "models",
+    "textures",
+    "lighting",
+    "subpacks",
+    "assets",
+    "sounds",
+    "texture_sets",
+    "ui",
+  ];
+
+  /**
+   * The role inference gives a file at `projectPath` by its name, matching names as inference does:
+   * it trims them, and compares JSON base names with their case but the extension without it.
+   */
+  private static _roleOfPath(
+    projectPath: string,
+    context: { isInResourcePack: boolean; isCatalogIndexTaken: boolean }
+  ) {
+    const name = StorageUtilities.getLeafName(projectPath).trim();
+    const lowerCasePath = projectPath.toLowerCase();
+    const hasPart = (part: string | undefined) =>
+      part === undefined || (part === "resource pack" ? context.isInResourcePack : lowerCasePath.includes(part));
+    const fileNameRole = Project.#roleFileNames[name];
+
+    if (fileNameRole !== undefined) {
+      return fileNameRole;
+    }
+
+    const baseName = StorageUtilities.getBaseFromName(name);
+    const extension = StorageUtilities.getTypeFromName(name)?.toLowerCase();
+
+    if (StorageUtilities.isContainerFile(name)) {
+      return "archive-" + extension;
+    }
+
+    if (extension === "env" && baseName === "") {
+      return "env";
+    }
+
+    if (
+      baseName === "pack_icon" &&
+      Project.#imageExtensions.includes(extension ?? "") &&
+      !Project.#imageFolderParts.some((part) => lowerCasePath.includes(part))
+    ) {
+      return "pack-icon";
+    }
+
+    const jsonRole = extension === "json" ? Project.#roleJsonBaseNames[baseName] : undefined;
+
+    if (jsonRole && hasPart(jsonRole[1])) {
+      return jsonRole[0];
+    }
+
+    const role = Project.#rolePathEndings.find(
+      ([ending, , pathPart]) => lowerCasePath.endsWith(ending) && hasPart(pathPart)
+    )?.[1];
+
+    // Inference makes only one file the catalog index.
+    if (role !== undefined && !(role === "index" && context.isCatalogIndexTaken)) {
+      return role;
+    }
+
+    // After the name rules, as in inference: JSON in a texture_sets folder is a texture set.
+    if (extension === "json" && context.isInResourcePack && lowerCasePath.includes("/texture_sets/")) {
+      return "texture-set";
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Whether renaming `item`'s file from `oldPath` to `newPath` changes the role inference gives it
+   * by name or extension. A file whose extension changes kind gets another type. An item whose type
+   * only a name gives keeps it only when the new name gives it; any other item takes the role a new
+   * name brings, unless it already has that role's type. An archive's item always follows its
+   * file, whatever its name: it's what saves edits made inside the archive.
+   */
+  _isRoleChangingRename(item: ProjectItem, oldPath: string, newPath: string, isInResourcePack: boolean) {
+    const oldName = StorageUtilities.getLeafName(oldPath);
+
+    if (oldName === StorageUtilities.getLeafName(newPath) || item.isFileContainerStorageItem) {
+      return false;
+    }
+
+    // Inference types most files by their extension first (a script, an image, JSON), so a file
+    // whose extension changes kind, such as main.js renamed to main.ts, gets another type.
+    if (Project._extensionKindOf(oldName) !== Project._extensionKindOf(StorageUtilities.getLeafName(newPath))) {
+      return true;
+    }
+
+    const indexOwner = this.getItemByTag("jsindex");
+    const isCatalogIndexTaken = indexOwner !== undefined && indexOwner !== null && indexOwner !== item;
+    const newRole = Project._roleOfPath(newPath, { isInResourcePack, isCatalogIndexTaken });
+
+    // A role counts only if the item's type is the one that role gives.
+    const fitsItem = (role: string | undefined) =>
+      role !== undefined && Project.#roleItemTypes[role]?.includes(item.itemType) === true;
+
+    if (Project.#nameDerivedItemTypes.has(item.itemType) && !Project.#locationDerivedItemTypes.has(item.itemType)) {
+      // A type only a name gives stays only if the new name gives it, even one an editor registered
+      // under a name of its own (such as sound_definitions1.json); otherwise features would keep
+      // writing to the renamed file.
+      return !fitsItem(newRole);
+    }
+
+    // Any other item, including one whose type a folder also gives (a model, a pack icon), keeps
+    // its type unless the new name brings another role, such as an archive's, which makes saves
+    // repack it. The next inference gives it that role's type.
+    return newRole !== undefined && !fitsItem(newRole);
+  }
+
+  /** Item-list saves that renames and deletes started (persistItemList) and that haven't finished. */
+  #itemListSavesInProgress = 0;
+
+  /** Whether the last item-list save a rename or delete started failed, until a save of it succeeds. */
+  #isItemListSaveFailed = false;
+
+  /**
+   * How many item-list saves have failed. A save that succeeds clears #isItemListSaveFailed only if
+   * none failed after it started, as it may have written an item list from before that change.
+   */
+  #itemListSaveFailures = 0;
+
+  /** Changes a save in progress took out of changedFilesSinceLastSaved; they count as unsaved until it finishes. */
+  #changesBeingSaved = new Set<{ [storagePath: string]: IFile | undefined }>();
 
   #isLoaded = false;
   #isInflated = false;
@@ -441,11 +855,12 @@ export default class Project {
   private _onNeedsSaveChanged = new EventDispatcher<Project, Project>();
 
   /** Work awaited at the start of every save, before any item is written; see `addSaveParticipant`. */
-  #saveParticipants: (() => Promise<void> | void)[] = [];
+  #saveParticipants: ((context: IProjectSaveContext) => Promise<void> | void)[] = [];
   /** Set while the participants run, so a save a participant triggers does not run them again. */
   #isRunningSaveParticipants = false;
 
   private _onItemChanged = new EventDispatcher<Project, ProjectItem>();
+  private _onFilesRewritten = new EventDispatcher<Project, IFile[]>();
   private _onItemContentChanged = new EventDispatcher<Project, IProjectItemContentUpdateEvent>();
   private _onItemAdded = new EventDispatcher<Project, ProjectItem>();
   private _onItemRemoved = new EventDispatcher<Project, ProjectItem>();
@@ -606,11 +1021,15 @@ export default class Project {
   }
 
   public hasUnsavedChanges() {
-    for (const filePath in this.changedFilesSinceLastSaved) {
+    // An item list that a rename or delete is saving, or couldn't save, counts too: reopening would
+    // otherwise bring back the old item.
+    if (this.#itemListSavesInProgress > 0 || this.#isItemListSaveFailed) {
       return true;
     }
 
-    return false;
+    return [this.changedFilesSinceLastSaved, ...this.#changesBeingSaved].some(
+      (changes) => Object.keys(changes).length > 0
+    );
   }
 
   public getBehaviorPackCount() {
@@ -795,6 +1214,13 @@ export default class Project {
     return this.#relationsProcessed;
   }
 
+  /**
+   * The last folder that inference found holding a build/, out/ or dist/ folder. DedicatedServer.deploy
+   * deploys from it, so content wrapped in a project folder deploys from that folder. It isn't one of
+   * the project's build folders (see BUILD FOLDERS above).
+   */
+  folderWithBuildOutput: IFolder | null = null;
+
   public get distBuildFolder() {
     return this.#distBuildFolder;
   }
@@ -856,15 +1282,16 @@ export default class Project {
    * package; it must be idempotent, since most call sites still persist the
    * active editor themselves before saving; and one that throws is logged
    * and skipped rather than stopping the save, so a broken editor cannot
-   * make the whole project unsaveable.
+   * make the whole project unsaveable. Each participant gets the context the save's caller passed (empty when it
+   * passed none).
    */
-  addSaveParticipant(participant: () => Promise<void> | void) {
+  addSaveParticipant(participant: (context: IProjectSaveContext) => Promise<void> | void) {
     if (!this.#saveParticipants.includes(participant)) {
       this.#saveParticipants.push(participant);
     }
   }
 
-  removeSaveParticipant(participant: () => Promise<void> | void) {
+  removeSaveParticipant(participant: (context: IProjectSaveContext) => Promise<void> | void) {
     const index = this.#saveParticipants.indexOf(participant);
 
     if (index >= 0) {
@@ -878,6 +1305,14 @@ export default class Project {
 
   public get onItemChanged() {
     return this._onItemChanged.asEvent();
+  }
+
+  /**
+   * Fires when an operation such as renaming a block rewrites files outside any editor. An editor showing one of
+   * them holds the previous text, so it should stop writing it back.
+   */
+  public get onFilesRewritten() {
+    return this._onFilesRewritten.asEvent();
   }
 
   public get onItemContentChanged() {
@@ -970,7 +1405,12 @@ export default class Project {
 
   async ensureProjectItemAccessoryFolder() {
     if (this.projectItemAccessoryFolder) {
-      return this.projectItemAccessoryFolder;
+      // Inference sets this to a project_item_data folder it finds by name, so it's checked like any other.
+      if (await this.isUsableDesignPackFolder(this.projectItemAccessoryFolder)) {
+        return this.projectItemAccessoryFolder;
+      }
+
+      this.projectItemAccessoryFolder = null;
     }
 
     if (!this.#folderStructureLoaded) {
@@ -981,11 +1421,83 @@ export default class Project {
       throw new Error("Unexpectedly could not create project folder");
     }
 
-    const defaultDesignFolder = await this.ensureDefaultDesignPackFolder();
+    let accessoryFolder = (await this.ensureDefaultDesignPackFolder()).ensureFolder("project_item_data");
 
-    this.projectItemAccessoryFolder = defaultDesignFolder.ensureFolder("project_item_data");
+    // Inference picks design packs by folder names, so a pack the game loads (one under design-assets/, say)
+    // can be taken for one, and so can a folder in an archive saved in the project, where saves only change
+    // the archive in memory. Design files must never go into a pack that ships, so use design_packs/ instead.
+    // The check covers project_item_data itself and every folder above it in the project.
+    if (!(await this.isUsableDesignPackFolder(accessoryFolder))) {
+      this.defaultDesignPackFolder = null;
+      this.designPacksContainer = null;
+      accessoryFolder = (await this.ensureDefaultDesignPackFolder()).ensureFolder("project_item_data");
+
+      // design_packs/<name>_dp/ (or its project_item_data/) can itself be a pack the game loads.
+      if (!(await this.isUsableDesignPackFolder(accessoryFolder))) {
+        throw new Error(
+          `Design files weren't saved: ${accessoryFolder.storageRelativePath} is a pack the game loads, or ` +
+            "inside one, so they would ship with it. (A manifest.json that's a link or can't be read counts " +
+            "as one, because Creator Tools doesn't follow it.)"
+        );
+      }
+    }
+
+    this.projectItemAccessoryFolder = accessoryFolder;
 
     return this.projectItemAccessoryFolder;
+  }
+
+  /**
+   * Whether design files can go in a folder: it's in the project's own storage (not an archive saved in the
+   * project), and neither it nor a folder above it in the project is a pack the game loads (by its manifest's
+   * module types), or has a manifest that's a link or can't be read, which might be one. The project folder itself isn't checked: when the project is a pack, its design_packs/
+   * has always been inside it (MCP tools that write into a project check for that themselves).
+   */
+  async isUsableDesignPackFolder(folder: IFolder): Promise<boolean> {
+    if (folder.storage !== this.#projectFolder?.storage) {
+      return false;
+    }
+
+    for (
+      let current: IFolder | null = folder;
+      current && current !== this.#projectFolder;
+      current = current.parentFolder
+    ) {
+      await current.load();
+
+      // A manifest that's a link, or that can't be read, might be a runtime pack's, so it isn't ruled out.
+      if (current.linkedEntryNames?.some((name) => Project.isManifestFileName(name))) {
+        return false;
+      }
+
+      const manifest = current.files["manifest.json"] ?? current.files["pack_manifest.json"];
+
+      if (manifest !== undefined) {
+        if (!manifest.isContentLoaded) {
+          await manifest.loadContent();
+        }
+
+        // A manifest that couldn't be read or parsed doesn't count while default content filled in for it
+        // (Pack.ensureManifest) is unsaved; confined storage never saves over it.
+        if (
+          (manifest.loadFailed && manifest.needsSave) ||
+          manifest.content === null ||
+          manifest.content === undefined ||
+          StorageUtilities.getJsonObject(manifest) === undefined ||
+          (await Project.getManifestPackContext(manifest)) !== undefined
+        ) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
+  private static isManifestFileName(name: string): boolean {
+    const lower = name.toLowerCase();
+
+    return lower === "manifest.json" || lower === "pack_manifest.json";
   }
 
   async ensureMainScriptsFolder() {
@@ -1241,16 +1753,29 @@ export default class Project {
       return;
     }
 
-    this.#itemsByProjectPath.delete(path);
+    // An out-of-date item can share its path with a newer one; leave the newer one's entries.
+    const indexedItem = this.#itemsByProjectPath.get(path);
+    const isPathAnotherItems = indexedItem !== undefined && indexedItem !== item;
+
+    if (indexedItem === item) {
+      this.#itemsByProjectPath.delete(path);
+    }
+
     this.#itemsByType.delete(item.itemType);
 
     this.#items = newArr;
 
+    if (indexedItem === item) {
+      this._indexCaseVariantAt(path, item);
+    }
+
     const newDataArr: IProjectItemData[] = [];
 
     for (let i = 0; i < this.#data.items.length; i++) {
-      if (this.#data.items[i].projectPath !== item.projectPath) {
-        newDataArr.push(this.#data.items[i]);
+      const itemData = this.#data.items[i];
+
+      if (itemData !== item.itemData && (isPathAnotherItems || itemData.projectPath !== item.projectPath)) {
+        newDataArr.push(itemData);
       }
     }
 
@@ -1367,12 +1892,34 @@ export default class Project {
     return this.#data.name;
   }
 
+  /**
+   * The name the project's saved settings and storage folder were created under. Unlike `name`, it doesn't change
+   * when the project is renamed, so use it to find the project or its files.
+   */
+  get storageName(): string {
+    return this.#data.storageName ?? this.#data.name;
+  }
+
   get simplifiedName() {
+    // a name the creator typed is shown as is; only names that came from storage carry Electron's suffix
+    if (this.#data.storageName !== undefined) {
+      return this.#data.name;
+    }
+
     return ProjectUtilities.getSimplifiedProjectName(this.#data.name);
   }
 
   set name(newName: string) {
-    this.#data.name = newName;
+    if (this.#data.name !== newName) {
+      // remember where the project's files are before the name moves away from them
+      if (this.#data.storageName === undefined) {
+        this.#data.storageName = this.#data.name;
+      }
+
+      this.#data.name = newName;
+
+      this._onPropertyChanged.dispatch(this, "name");
+    }
   }
 
   get lastMapDeployedHash(): string | undefined {
@@ -1392,7 +1939,9 @@ export default class Project {
   }
 
   get deployWorldId(): string {
-    if (!this.#data.deployWorldId) {
+    // The ID names the world's folder when the project deploys, and it's saved with the project's data, so an ID
+    // that can't be a folder name (one from an imported project, say) is replaced.
+    if (!this.#data.deployWorldId || !SecurityUtilities.isSafePathSegment(this.#data.deployWorldId)) {
       this.#data.deployWorldId = Utilities.createUuid();
     }
 
@@ -1427,8 +1976,9 @@ export default class Project {
     if (this.#data.shortName && this.#data.shortName.length > 0) {
       return this.#data.shortName;
     }
-    if (this.effectiveCreator.length > 0 && this.#data.name && this.#data.name.length > 0) {
-      return ProjectUtilities.getSuggestedProjectShortName(this.effectiveCreator, this.#data.name);
+    // from the storage name, so renaming the project doesn't change the namespace of content added later
+    if (this.effectiveCreator.length > 0 && this.storageName && this.storageName.length > 0) {
+      return ProjectUtilities.getSuggestedProjectShortName(this.effectiveCreator, this.storageName);
     }
 
     return "cont_game";
@@ -2238,6 +2788,289 @@ export default class Project {
     this._onItemChanged.dispatch(this, item);
   }
 
+  /**
+   * Moves an item's entry in the path index when its project path changes, so a lookup by the new
+   * path finds it (rather than inference adding a second item for the same file) and a lookup by
+   * the old path doesn't. Items not indexed under their old path, such as during a rebuild of the
+   * index, are left alone.
+   */
+  notifyItemProjectPathChanged(item: ProjectItem, previousPath: string | null | undefined) {
+    const previousKey = ProjectUtilities.canonicalizeStoragePath(previousPath);
+    const indexedAtPrevious = this.#itemsByProjectPath.get(previousKey);
+    const ownsPreviousKey = indexedAtPrevious === item;
+
+    // The index ignores case, so an item whose path differed only in case from another item's may
+    // not have been indexed. It's re-keyed too, if it's in the project; any other item that isn't
+    // indexed at its old path is being set up or rebuilt elsewhere.
+    if (!ownsPreviousKey && (indexedAtPrevious === undefined || !this.#items.includes(item))) {
+      return;
+    }
+
+    if (ownsPreviousKey) {
+      this.#itemsByProjectPath.delete(previousKey);
+
+      if (!this.#isRekeyingMovedFolder) {
+        this._indexCaseVariantAt(previousKey, item);
+      }
+    }
+
+    const newKey = ProjectUtilities.canonicalizeStoragePath(item.projectPath);
+
+    if (!Utilities.isUsableAsObjectKey(newKey)) {
+      return;
+    }
+
+    const occupant = this.#itemsByProjectPath.get(newKey);
+
+    if (occupant && occupant !== item) {
+      if (occupant.defaultFile !== null && occupant.defaultFile === item.defaultFile) {
+        // Inference that ran while the file was moving may have found it at its new path first and
+        // added a second item for it.
+        this._dropDuplicateItem(occupant);
+      } else if (!ownsPreviousKey) {
+        // Another file's item has the key, and this one wasn't indexed before either.
+        return;
+      }
+    }
+
+    this.#itemsByProjectPath.set(newKey, item);
+  }
+
+  /**
+   * Indexes `key` for another item whose path has it, if there is one: an item whose path differs
+   * only in case from `movedItem`'s old one, which the index couldn't hold while `movedItem` had it.
+   */
+  private _indexCaseVariantAt(key: string, movedItem: ProjectItem) {
+    const variant = this.#items.find(
+      (candidate) => candidate !== movedItem && ProjectUtilities.canonicalizeStoragePath(candidate.projectPath) === key
+    );
+
+    if (variant) {
+      this.#itemsByProjectPath.set(key, variant);
+    }
+  }
+
+  /** Removes an item that inference added for a file another item already has. */
+  private _dropDuplicateItem(duplicate: ProjectItem) {
+    this.#items = this.#items.filter((candidate) => candidate !== duplicate);
+    this.#data.items = this.#data.items.filter((candidate) => candidate !== duplicate.itemData);
+    this.#itemsByType.delete(duplicate.itemType);
+    this.#indevInfoSetNeedsUpdating = true;
+    this._onItemRemoved.dispatch(this, duplicate);
+  }
+
+  /**
+   * Throws if `item` has been removed from the project. An out-of-date item would otherwise act on
+   * whatever file now has its path.
+   */
+  checkItemIsInProject(item: ProjectItem | undefined) {
+    if (item !== undefined && !this.#items.includes(item)) {
+      throw new Error("This item is no longer in the project.");
+    }
+  }
+
+  /**
+   * Throws if an item other than `item` already has `projectPath`. The path index ignores case,
+   * so this also refuses names that browser storage would keep apart.
+   */
+  checkItemPathIsFree(item: ProjectItem | undefined, projectPath: string) {
+    this.checkItemIsInProject(item);
+
+    const occupant = this.getItemByProjectPath(projectPath);
+
+    if (occupant !== undefined && occupant !== item) {
+      throw new Error("There's already an item at '" + projectPath + "'.");
+    }
+  }
+
+  /**
+   * The item for a file in this project folder: the one bound to that file object, or an unbound
+   * one with exactly its path. The path index ignores case and getItemByFile tries looser matches,
+   * either of which can find another file's item.
+   */
+  private _getItemInProjectFolder(file: IFile) {
+    const projectPath = this.#projectFolder ? file.getFolderRelativePath(this.#projectFolder) : undefined;
+
+    if (projectPath === undefined) {
+      return undefined;
+    }
+
+    const isFileItem = (item: ProjectItem) =>
+      item.defaultFile === file || (item.defaultFile === null && item.projectPath === projectPath);
+    const indexedItem = this.getItemByProjectPath(projectPath);
+
+    if (indexedItem && isFileItem(indexedItem)) {
+      return indexedItem;
+    }
+
+    // The index ignores case, so its entry can be another file's whose path differs only in case.
+    return indexedItem ? this.#items.find(isFileItem) : undefined;
+  }
+
+  /**
+   * Binds an unbound item to the file a move or delete is about to change, so the item can't pick
+   * up a different file at the same path meanwhile. Returns whether it bound it, so a failed
+   * change can undo that.
+   */
+  private _bindItemWhileChanging(item: ProjectItem | undefined, file: IFile) {
+    if (!item) {
+      return false;
+    }
+
+    const binding = this.#provisionalBindings.get(item);
+
+    if (binding && binding.file === file) {
+      binding.count++;
+      return true;
+    }
+
+    if (item.defaultFile === null) {
+      item.setFile(file);
+      this.#provisionalBindings.set(item, { file, count: 1 });
+      return true;
+    }
+
+    return false;
+  }
+
+  /** Releases a binding from _bindItemWhileChanging; the last operation using it undoes it if `undo`. */
+  private _releaseItemBinding(item: ProjectItem, file: IFile, undo: boolean) {
+    const binding = this.#provisionalBindings.get(item);
+
+    if (!binding || binding.file !== file) {
+      return;
+    }
+
+    binding.count--;
+
+    if (binding.count === 0) {
+      this.#provisionalBindings.delete(item);
+
+      if (undo) {
+        item.unbindFile(file);
+      }
+    }
+  }
+
+  /**
+   * Throws if `name` (a file or folder name) has a '#', which item paths use to mark a file inside
+   * an archive (`world.mcworld#/level.dat`), so an item at that path couldn't find its file.
+   */
+  checkNameIsUsable(name: string) {
+    if (name.includes("#")) {
+      throw new Error("Names can't contain '#'.");
+    }
+  }
+
+  /**
+   * Points other items' variants for a file at its new path once it's moved: a variant finds its
+   * file by that path. (Items for files inside a moved archive keep their paths, as the archive's
+   * opened storage does; see #517.)
+   */
+  followChangedFile(oldPath: string | undefined, newPath: string | undefined) {
+    if (!oldPath || !newPath || oldPath === newPath) {
+      return;
+    }
+
+    for (const item of this.#items) {
+      const variants = item.itemData.variants ?? {};
+
+      for (const label in variants) {
+        if (variants[label]?.projectPath === oldPath) {
+          variants[label].projectPath = newPath;
+        }
+      }
+    }
+  }
+
+  /**
+   * Deletes a file in the project and its item, if it has one, in memory and in the saved item
+   * list. Returns false, changing nothing, if storage didn't delete the file.
+   */
+  async deleteFile(file: IFile): Promise<boolean> {
+    const item = this._getItemInProjectFolder(file);
+    const isBoundHere = this._bindItemWhileChanging(item, file);
+    let isDeleted = false;
+
+    try {
+      isDeleted = await file.deleteThisFile();
+    } finally {
+      if (isBoundHere) {
+        this._releaseItemBinding(item!, file, !isDeleted);
+      }
+    }
+
+    if (!isDeleted) {
+      return false;
+    }
+
+    // Only the item for this file object, not one for a newer file at the same path.
+    if (item && (item.defaultFile === null || item.defaultFile === file)) {
+      this.removeItem(item);
+      await this.persistItemListAfter("deleted");
+    }
+
+    return true;
+  }
+
+  /**
+   * Moves a file in the project and keeps its item, if it has one, at the new path, in memory and
+   * in the saved item list. Refuses a path another item already has.
+   */
+  async moveFile(file: IFile, newStorageRelativePath: string): Promise<boolean> {
+    this.checkNameIsUsable(StorageUtilities.getLeafName(newStorageRelativePath));
+
+    const item = this._getItemInProjectFolder(file);
+    const previousFileName = file.name;
+    const previousPath = this.#projectFolder ? file.getFolderRelativePath(this.#projectFolder) : undefined;
+    const projectFolderPath = this.#projectFolder?.storageRelativePath;
+
+    if (projectFolderPath && newStorageRelativePath.startsWith(projectFolderPath)) {
+      this.checkItemPathIsFree(item, newStorageRelativePath.substring(projectFolderPath.length - 1));
+    }
+
+    const isBoundHere = this._bindItemWhileChanging(item, file);
+    let moved = false;
+
+    try {
+      moved = await file.moveTo(newStorageRelativePath);
+    } finally {
+      if (isBoundHere) {
+        this._releaseItemBinding(item!, file, !moved);
+      }
+    }
+
+    if (moved) {
+      const newPath = this.#projectFolder ? file.getFolderRelativePath(this.#projectFolder) : undefined;
+
+      item?.followMovedFile(file, previousFileName);
+      this.followChangedFile(previousPath, newPath);
+
+      // A file whose role came from its old name (package.json, a pack manifest, ...), or gets one
+      // from its new name, loses its item, for the next inference to find it as a new file would.
+      // The item doesn't stay at the new name with the old role, as edits for that role would then
+      // go to the renamed file.
+      if (
+        item &&
+        previousPath &&
+        newPath &&
+        this._isRoleChangingRename(item, previousPath, newPath, this._isInResourcePack(file.parentFolder))
+      ) {
+        this.removeItem(item);
+      }
+
+      await this.persistItemListAfter("renamed");
+    }
+
+    return moved;
+  }
+
+  notifyFilesRewritten(files: IFile[]) {
+    if (files.length > 0) {
+      this._onFilesRewritten.dispatch(this, files);
+    }
+  }
+
   notifyProjectItemContentChanged(item: ProjectItem, fileUpdate: IFileUpdateEvent) {
     this._onItemContentChanged.dispatch(this, { item: item, fileUpdate: fileUpdate });
   }
@@ -2255,6 +3088,7 @@ export default class Project {
     this.#distBuildScriptsFolder = null;
     this.#libFolder = null;
     this.#libScriptsFolder = null;
+    this.folderWithBuildOutput = null;
     this.defaultBehaviorPackFolder = null;
     this.defaultWorldFolder = null;
     this.defaultSkinPackFolder = null;
@@ -3064,6 +3898,13 @@ export default class Project {
     return false;
   }
 
+  /** Runs the folder walk that picks the default pack folders (processProjectFolder), if it hasn't run yet. */
+  async ensureFolderStructureLoaded() {
+    if (!this.#folderStructureLoaded) {
+      await this.loadFolderStructure();
+    }
+  }
+
   private async loadFolderStructure() {
     Log.assert(!this.#isDisposed, "PLFS");
 
@@ -3122,7 +3963,27 @@ export default class Project {
     return changeList;
   }
 
-  private async processProjectFolder(folder: IFolder, containerFiles: IFile[]) {
+  /**
+   * Walks the project for pack folders and picks the default pack of each type: the first one found. Packs in
+   * archives saved in the project (such as dist/packages/x.mcaddon) are walked after every unpacked folder, so
+   * one fills a default slot only when no unpacked pack of that type exists; otherwise a packaged copy, walked
+   * first because "dist" sorts before "resource_packs", would become the pack that tools write into.
+   * `archiveFolders` collects those archives' root folders; the outermost call passes none and walks them last.
+   */
+  private async processProjectFolder(folder: IFolder, containerFiles: IFile[], archiveFolders?: IFolder[]) {
+    const isOutermostCall = archiveFolders === undefined;
+    const pendingArchiveFolders = archiveFolders ?? [];
+
+    await this.processProjectFolderContents(folder, containerFiles, pendingArchiveFolders);
+
+    if (isOutermostCall) {
+      while (pendingArchiveFolders.length > 0) {
+        await this.processProjectFolderContents(pendingArchiveFolders.shift()!, containerFiles, pendingArchiveFolders);
+      }
+    }
+  }
+
+  private async processProjectFolderContents(folder: IFolder, containerFiles: IFile[], archiveFolders: IFolder[]) {
     await folder.load();
 
     let manifest = folder.files["manifest.json"];
@@ -3142,22 +4003,8 @@ export default class Project {
         parentFolder = null;
       }
 
-      let folderContext = FolderContext.behaviorPack;
+      const folderContext = await this.getPackFolderContext(manifest, parentFolder);
       let isWorld = false;
-
-      if (parentFolder !== null) {
-        if (MinecraftUtilities.pathLooksLikeResourcePackName(parentFolder.fullPath)) {
-          folderContext = FolderContext.resourcePack;
-        } else if (MinecraftUtilities.pathLooksLikeDesignPackName(parentFolder.fullPath)) {
-          folderContext = FolderContext.designPack;
-        } else if (MinecraftUtilities.pathLooksLikeSkinPackName(parentFolder.fullPath)) {
-          folderContext = FolderContext.skinPack;
-        } else if (MinecraftUtilities.pathLooksLikePersonaPackName(parentFolder.fullPath)) {
-          folderContext = FolderContext.persona;
-        } else if (MinecraftUtilities.pathLooksLikePersonaPackName(parentFolder.fullPath)) {
-          folderContext = FolderContext.persona;
-        }
-      }
 
       const levelDat = folder.files["level.dat"];
 
@@ -3207,14 +4054,16 @@ export default class Project {
         const childFolder = folder.folders[folderName];
 
         if (childFolder !== undefined && !childFolder.errorStatus) {
-          await this.processProjectFolder(childFolder, containerFiles);
+          await this.processProjectFolderContents(childFolder, containerFiles, archiveFolders);
         }
       }
 
       for (const fileName in folder.files) {
         const childFile = folder.files[fileName];
 
-        if (childFile && StorageUtilities.isContainerFile(childFile.fullPath)) {
+        // expandArchives off (renderProjectContent and the design tools) means archives are never opened, so their
+        // packs can't become defaults, and a scan never inflates an archive an add-on ships.
+        if (childFile && this.expandArchives && StorageUtilities.isContainerFile(childFile.fullPath)) {
           let storageFolder = undefined;
 
           storageFolder = await StorageUtilities.getFileStorageFolder(childFile);
@@ -3228,11 +4077,103 @@ export default class Project {
               this.#subscribedContainerStorages.add(childFile.fileContainerStorage);
             }
 
-            await this.processProjectFolder(storageFolder, containerFiles);
+            archiveFolders.push(storageFolder);
           }
         }
       }
     }
+  }
+
+  /**
+   * Decides what kind of pack a folder with a manifest is, for processProjectFolder. Only the pack and the
+   * project count, never the names of folders above the project, so a project under ".../design-model-run/"
+   * or ".../resources/" doesn't make its behavior pack a design or resource pack:
+   * 1. A pack at the root of the project (the project is itself a pack) or of an archive is the default
+   *    behavior pack, as it always has been. Tools that write into such a project check its manifest
+   *    themselves (designModel, for example).
+   * 2. For a pack in the project's own folders, the manifest's module types (getManifestPackContext). Packs
+   *    in archives saved in the project skip this step, as they always have, so a packaged resource pack
+   *    doesn't become the resource pack a behavior-pack-only project writes into.
+   * 3. Otherwise, name hints in the path of the folder holding the pack, inside the project (or inside its
+   *    archive), such as resource_packs/ or design_packs/.
+   * 4. Otherwise, a behavior pack.
+   */
+  private async getPackFolderContext(manifest: IFile, parentFolder: IFolder | null): Promise<FolderContext> {
+    if (parentFolder === null) {
+      return FolderContext.behaviorPack;
+    }
+
+    if (parentFolder.storage === this.#projectFolder?.storage) {
+      const manifestContext = await Project.getManifestPackContext(manifest);
+      if (manifestContext !== undefined) {
+        return manifestContext;
+      }
+    }
+
+    const parentPath = this.getFolderPathInProject(parentFolder);
+
+    if (MinecraftUtilities.pathLooksLikeResourcePackName(parentPath)) {
+      return FolderContext.resourcePack;
+    } else if (MinecraftUtilities.pathLooksLikeDesignPackName(parentPath)) {
+      return FolderContext.designPack;
+    } else if (MinecraftUtilities.pathLooksLikeSkinPackName(parentPath)) {
+      return FolderContext.skinPack;
+    } else if (MinecraftUtilities.pathLooksLikePersonaPackName(parentPath)) {
+      return FolderContext.persona;
+    }
+
+    return FolderContext.behaviorPack;
+  }
+
+  /**
+   * The kind of pack a manifest's module types say it is, or undefined when they don't decide: "resources"
+   * makes a resource pack, "data" or "script" a behavior pack, "skin_pack" a skin pack, and "persona_piece" a
+   * persona pack. Creator Tools' own design packs have no such modules.
+   */
+  static async getManifestPackContext(manifest: IFile): Promise<FolderContext | undefined> {
+    if (!manifest.isContentLoaded) {
+      await manifest.loadContent();
+    }
+
+    const manifestObject = StorageUtilities.getJsonObject(manifest);
+    const modules = Array.isArray(manifestObject?.modules) ? manifestObject.modules : [];
+    const moduleTypes = new Set<string>(
+      modules
+        .map((module: { type?: unknown } | null) => (typeof module?.type === "string" ? module.type.toLowerCase() : ""))
+        .filter((type: string) => type.length > 0)
+    );
+    const hasBehaviorModule = moduleTypes.has("data") || moduleTypes.has("script") || moduleTypes.has("javascript");
+
+    if (moduleTypes.has("resources") && !hasBehaviorModule) {
+      return FolderContext.resourcePack;
+    } else if (hasBehaviorModule && !moduleTypes.has("resources")) {
+      return FolderContext.behaviorPack;
+    } else if (moduleTypes.has("skin_pack")) {
+      return FolderContext.skinPack;
+    } else if (moduleTypes.has("persona_piece")) {
+      return FolderContext.persona;
+    }
+
+    return undefined;
+  }
+
+  /**
+   * A folder's path inside the project, such as "/behavior_packs/", or for a folder in an archive, its path
+   * inside the archive. Unlike fullPath, it never includes the folders above the project.
+   */
+  private getFolderPathInProject(folder: IFolder): string {
+    const folderPath = folder.storageRelativePath;
+    const projectFolder = this.#projectFolder;
+
+    if (projectFolder && folder.storage === projectFolder.storage) {
+      const projectPath = projectFolder.storageRelativePath;
+
+      if (folderPath.startsWith(projectPath)) {
+        return folderPath.substring(projectPath.length - 1);
+      }
+    }
+
+    return folderPath;
   }
 
   public getItemByFile(file: IFile) {
@@ -3409,6 +4350,12 @@ export default class Project {
     let pi = this.getItemByProjectPath(projectPath);
 
     if (pi !== undefined) {
+      // A saved catalog index can lack the world membership its files have (see ensureItemByTag), including when
+      // only a version slice of it is left to infer.
+      if (isInWorld !== undefined && pi.itemType === ProjectItemType.catalogIndexJs) {
+        pi.isInWorld = isInWorld;
+      }
+
       if (variantName) {
         const piv = pi.ensureVariant(variantName);
 
@@ -3501,6 +4448,10 @@ export default class Project {
     let pi = this.getItemByTag(tag);
 
     if (pi != null) {
+      if (isInWorld !== undefined) {
+        pi.isInWorld = isInWorld;
+      }
+
       return pi;
     }
 
@@ -3516,6 +4467,10 @@ export default class Project {
 
     if (file) {
       pi.setFile(file);
+    }
+
+    if (isInWorld !== undefined) {
+      pi.isInWorld = isInWorld;
     }
 
     if (pi.itemType === ProjectItemType.unknownJson && itemType !== ProjectItemType.unknownJson) {
@@ -3626,7 +4581,8 @@ export default class Project {
   }
 
   private async _ensurePreferencesLoaded() {
-    if (this.#preferencesFile === null) {
+    // once loaded, the in-memory settings are the newest; reading the file again could undo edits not saved yet
+    if (this.#preferencesFile === null || this.#isLoaded) {
       return;
     }
 
@@ -3727,7 +4683,17 @@ export default class Project {
     }
 
     const configuredVariants = this.copyVariantData(this.#data.variants ?? {});
-    if (this.#preferencesFile.setObjectContentIfSemanticallyDifferent(this.#data, FileUpdateType.versionlessEdit)) {
+    const isChanged = this.#preferencesFile.setObjectContentIfSemanticallyDifferent(
+      this.#data,
+      FileUpdateType.versionlessEdit
+    );
+
+    // Also saved when an earlier save failed: browser storage leaves the file unsaved if its
+    // content wasn't written, and its folder's listing pending if the listing wasn't.
+    const isListingPending =
+      (this.#preferencesFile.parentFolder as { _listingNeedsSave?: boolean })._listingNeedsSave === true;
+
+    if (isChanged || this.#preferencesFile.needsSave || isListingPending) {
       await this.#preferencesFile.saveContent();
     }
     this.#configuredVariants = configuredVariants;
@@ -3844,11 +4810,11 @@ export default class Project {
     this.#creatorTools.notifyStatusUpdate(message);
   }
 
-  async save(force?: boolean) {
-    return this.withPackageRead(() => this._save(force));
+  async save(force?: boolean, context: IProjectSaveContext = {}) {
+    return this.withPackageRead(() => this._save(force, context));
   }
 
-  private async _save(force?: boolean) {
+  private async _save(force: boolean | undefined, context: IProjectSaveContext) {
     Log.assert(!this.#isDisposed, "PSFA");
 
     if (this.#readOnlySafety) {
@@ -3865,7 +4831,7 @@ export default class Project {
       try {
         for (const participant of this.#saveParticipants.slice()) {
           try {
-            await participant();
+            await participant(context);
           } catch (e) {
             Log.error("A save participant of project '" + this.name + "' failed; saving without it: " + e);
           }
@@ -3880,39 +4846,63 @@ export default class Project {
     // Update preview image from pack icons/textures if not already set
     await this.updatePreviewImageIfNeeded();
 
-    // save all things inside of file containers first
-    for (let i = 0; i < this.#items.length; i++) {
-      const projectItem = this.#items[i];
+    // An item that can't be saved doesn't stop the rest from saving; the first failure is thrown
+    // once everything else, including the project's own file, has been saved.
+    const errors: unknown[] = [];
 
-      if ((projectItem.needsSave || force) && projectItem.isInFileContainer) {
-        await projectItem.prepareToSave();
+    // save all things inside of file containers first, then non container files
+    for (const inFileContainer of [true, false]) {
+      for (let i = 0; i < this.#items.length; i++) {
+        const projectItem = this.#items[i];
 
-        this.updateContentsModified();
+        if ((projectItem.needsSave || force) && projectItem.isInFileContainer === inFileContainer) {
+          try {
+            await projectItem.prepareToSave();
 
-        await this.#items[i].saveContent();
+            this.updateContentsModified();
+
+            await projectItem.saveContent();
+          } catch (e) {
+            errors.push(e);
+          }
+        }
       }
     }
 
-    // save non container files
-    for (let i = 0; i < this.#items.length; i++) {
-      const projectItem = this.#items[i];
+    const failuresBeforeSave = this.#itemListSaveFailures;
 
-      if ((projectItem.needsSave || force) && !projectItem.isInFileContainer) {
-        await projectItem.prepareToSave();
+    try {
+      await this.saveToFile();
 
-        this.updateContentsModified();
-
-        await this.#items[i].saveContent();
+      if (this.#itemListSaveFailures === failuresBeforeSave) {
+        this.#isItemListSaveFailed = false;
       }
+    } catch (e) {
+      errors.push(e);
     }
 
-    await this.saveToFile();
-
+    // Changes made from here on are recorded afresh. Until the save finishes, the ones it's saving
+    // still count as unsaved, so leaving the page warns; if it fails, they're recorded again.
+    const changedBeforeSave = this.changedFilesSinceLastSaved;
     this.changedFilesSinceLastSaved = {};
+    this.#changesBeingSaved.add(changedBeforeSave);
 
-    if (this.projectFolder) {
-      // we should have saved everything with individual project saves, but we should also allow folders to save their state.
-      await this.projectFolder.saveAll();
+    try {
+      if (this.projectFolder) {
+        // we should have saved everything with individual project saves, but we should also allow folders to save their state.
+        try {
+          await this.projectFolder.saveAll();
+        } catch (e) {
+          errors.push(e);
+        }
+      }
+
+      if (errors.length > 0) {
+        this.changedFilesSinceLastSaved = { ...changedBeforeSave, ...this.changedFilesSinceLastSaved };
+        throw errors[0];
+      }
+    } finally {
+      this.#changesBeingSaved.delete(changedBeforeSave);
     }
 
     if (
@@ -4102,7 +5092,7 @@ export default class Project {
         }
       } else {
         const folder = this.#creatorTools.projectsStorage.rootFolder.ensureFolder(
-          StorageUtilities.convertFolderPlaceholders(ProjectUtilities.canonicalizeStoragePath(this.#data.name))
+          StorageUtilities.convertFolderPlaceholders(ProjectUtilities.canonicalizeStoragePath(this.storageName))
         );
 
         if (folder !== this.#projectFolder) {
@@ -4130,7 +5120,7 @@ export default class Project {
       this.#creatorTools.localFolderExists !== undefined
     ) {
       const folder = this.#creatorTools.projectsStorage.rootFolder.ensureFolder(
-        ProjectUtilities.canonicalizeStoragePath(this.#data.name)
+        ProjectUtilities.canonicalizeStoragePath(this.storageName)
       );
 
       if (folder !== this.#projectFolder) {
@@ -4164,7 +5154,7 @@ export default class Project {
       this.#creatorTools.deploymentStorage
     ) {
       const folder = this.#creatorTools.projectsStorage.rootFolder.ensureFolder(
-        ProjectUtilities.canonicalizeStoragePath(this.#data.name)
+        ProjectUtilities.canonicalizeStoragePath(this.storageName)
       );
 
       if (folder !== this.#projectFolder) {
@@ -4298,7 +5288,7 @@ export default class Project {
         );
       }
     } else if (this.#useProjectNameInProjectStorage) {
-      const folder = this.#creatorTools.projectsStorage.rootFolder.ensureFolder(this.name);
+      const folder = this.#creatorTools.projectsStorage.rootFolder.ensureFolder(this.storageName);
 
       if (folder !== this.#projectFolder) {
         this._unapplyFromProjectFolder();
@@ -4379,12 +5369,85 @@ export default class Project {
           previousPath = previousPath.substring(storageRelativeComponent.length);
         }
 
-        for (const item of this.items) {
-          if (item && item.projectPath && item.projectPath.startsWith(previousPath)) {
-            item.projectPath = newProjectPath + item.projectPath.substring(previousPath.length);
+        this.#isRekeyingMovedFolder = true;
+
+        try {
+          for (const item of this.items) {
+            if (item && item.projectPath && item.projectPath.startsWith(previousPath)) {
+              item.projectPath = newProjectPath + item.projectPath.substring(previousPath.length);
+            }
+
+            // A variant finds its file by its own path, which can be in the moved folder too.
+            const variants = item?.itemData.variants ?? {};
+
+            for (const label in variants) {
+              const variantPath = variants[label]?.projectPath;
+
+              if (variantPath && variantPath.startsWith(previousPath)) {
+                variants[label].projectPath = newProjectPath + variantPath.substring(previousPath.length);
+              }
+            }
+          }
+        } finally {
+          this.#isRekeyingMovedFolder = false;
+        }
+
+        // A key a moved item left may belong to an item whose path differs only in case, which the
+        // index couldn't hold too.
+        for (const item of this.#items) {
+          const key = ProjectUtilities.canonicalizeStoragePath(item.projectPath);
+
+          if (Utilities.isUsableAsObjectKey(key) && !this.#itemsByProjectPath.has(key)) {
+            this.#itemsByProjectPath.set(key, item);
           }
         }
       }
+    }
+
+    this.persistItemList().catch((e) =>
+      Log.debug("Could not save the item list of '" + this.name + "' after a folder move: " + e)
+    );
+  }
+
+  /**
+   * Saves the item list right away, after storage has already saved a move or delete of an item's
+   * file or folder. Otherwise reopening the project before its next save would bring back items
+   * for the old paths. Throws if the save fails; the next project save tries again.
+   */
+  async persistItemList() {
+    if (this.#readOnlySafety || this.#isDisposed) {
+      return;
+    }
+
+    this.#itemListSavesInProgress++;
+    const failuresBeforeSave = this.#itemListSaveFailures;
+
+    try {
+      await this.saveToFile();
+
+      if (this.#itemListSaveFailures === failuresBeforeSave) {
+        this.#isItemListSaveFailed = false;
+      }
+    } catch (e) {
+      this.#itemListSaveFailures++;
+      this.#isItemListSaveFailed = true;
+      throw e;
+    } finally {
+      this.#itemListSavesInProgress--;
+    }
+  }
+
+  /** persistItemList(), saying what already happened to the file if the item list can't be saved. */
+  async persistItemListAfter(change: "renamed" | "deleted") {
+    try {
+      await this.persistItemList();
+    } catch (e) {
+      throw new Error(
+        "The file was " +
+          change +
+          ", but the project's item list couldn't be saved: " +
+          (e instanceof Error ? e.message : String(e))
+      );
     }
   }
 
@@ -5113,6 +6176,13 @@ export default class Project {
       if (pi.itemType === ProjectItemType.designPackManifestJson) {
         if (!pi.isContentLoaded) {
           await pi.loadContent();
+        }
+
+        // Inference types a pack by name hints, so a resource pack named "designer_furniture" can look like a
+        // design pack; its manifest says otherwise, and design files must never go into a pack that ships.
+        // A design pack in an archive saved in the project isn't used either: saves wouldn't reach the disk.
+        if (pi.primaryFile?.parentFolder && !(await this.isUsableDesignPackFolder(pi.primaryFile.parentFolder))) {
+          continue;
         }
 
         if (pi.primaryFile) {

@@ -64,7 +64,7 @@ Then report the last validation run as its `RESULT:` line puts it, with the coun
 
 Validation only checks files. For symptoms like an invisible mob, a purple-and-black texture, or a raw name such as `entity.tundra:frost_troll.name`, work through `references/runtime-symptoms.md`. If the content is running in a Creator Tools session that your MCP connection can see, call `getMinecraftSessionLogs` to read the server's errors yourself, including script errors and JSON schema failures. Check `listMinecraftSessions` first: a session started with `createMinecraftSessionWithContent` on the same connection shows up, but one started by a separate `mct serve` process only does if you're connected to that process's `/mcp` endpoint. Otherwise, ask the user to turn on Minecraft's Content Log and paste what it shows; `references/content-log.md` explains how to turn it on and read it.
 
-Raw names are the most common runtime complaint, because Creator Tools doesn't generate localization. Fix them all at once:
+Raw names are the most common runtime complaint: content made by hand, or by Creator Tools 0.22 and earlier, often has no localization. Fix them all at once:
 
 ```bash
 node "<this-skill-folder>/scripts/add-missing-names.mjs" "<project-folder>" --name "tundra:frost_troll=Frost Troll"

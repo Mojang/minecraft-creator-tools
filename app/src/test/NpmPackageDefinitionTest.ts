@@ -272,7 +272,13 @@ describe("ensureStandardContent-pinning", () => {
 
 describe("package-overrides", () => {
   const editorOverride = { "@minecraft/server": "$@minecraft/server" };
-  const stubProject = { name: "override-test", description: "Override test", versionAsString: "1.0.0" } as any;
+  // package.json is named after the project's storage name, which a rename doesn't change
+  const stubProject = {
+    name: "Renamed Display Name",
+    storageName: "override-test",
+    description: "Override test",
+    versionAsString: "1.0.0",
+  } as any;
 
   it("ensureMinContent on a new package.json emits the server-editor override", async function () {
     this.timeout(10000);

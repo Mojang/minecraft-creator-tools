@@ -140,6 +140,11 @@ interface ServeScreenProps {
   onExit: () => void;
   /** Initial message to display */
   welcomeMessage?: string;
+  /**
+   * How to sign in to the web UI, such as the admin passcode. Shown above the status bar, never in the log:
+   * `logs save` writes the log to a file.
+   */
+  signInHint?: string;
   /** Auto-exit timeout in seconds (for testing) */
   timeoutSeconds?: number;
 }
@@ -165,6 +170,7 @@ const ServeScreenComponent: React.FC<ServeScreenProps> = ({
   bdsPort,
   onExit,
   welcomeMessage,
+  signInHint,
   timeoutSeconds,
 }) => {
   const { exit } = useApp();
@@ -507,6 +513,12 @@ const ServeScreenComponent: React.FC<ServeScreenProps> = ({
         </Box>
       )}
 
+      {signInHint && (
+        <Box>
+          <Text dimColor>{signInHint}</Text>
+        </Box>
+      )}
+
       {/* Status bar */}
       <StatusBar status={serverStatus} startTime={startTime} inputActive={initialized} httpPort={httpPort} />
 
@@ -534,6 +546,7 @@ export function renderServeScreen(
     httpPort?: number;
     bdsPort?: number;
     welcomeMessage?: string;
+    signInHint?: string;
     timeoutSeconds?: number;
     creatorTools?: any;
   } = {}
@@ -550,6 +563,7 @@ export function renderServeScreen(
         httpPort={options.httpPort}
         bdsPort={options.bdsPort}
         welcomeMessage={options.welcomeMessage}
+        signInHint={options.signInHint}
         timeoutSeconds={options.timeoutSeconds}
         onExit={handleExit}
       />

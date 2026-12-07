@@ -14,12 +14,15 @@ import retailKnowledgeJson from "./data/bedrock-knowledge.retail.json";
 import {
   BedrockChannel,
   DEFAULT_MOLANG_QUERY_SET,
+  DEPRECATION_DEFINITION_KINDS,
   getRangeQuerySets,
   IBedrockKnowledge,
   IKnowledgeCommand,
   IKnowledgeCommandOverload,
+  IKnowledgeDeprecatedComponent,
   IKnowledgeMolangFunction,
   IKnowledgeMolangQuery,
+  KnowledgeDefinitionKind,
   VanillaListCategory,
 } from "./IBedrockKnowledge";
 import { compareBedrockVersions, expandCommandEnumValues } from "./BedrockKnowledgeBuilder";
@@ -45,6 +48,8 @@ interface IKnowledgeIndex {
   /** Lowercased expanded command enum values, for membership checks. */
   enumValueSets: Map<string, Set<string>>;
   vanilla: Map<string, Set<string>>;
+  /** Deprecated components by definition kind, then component name; built on first use. */
+  deprecatedComponents?: Map<KnowledgeDefinitionKind, Map<string, IKnowledgeDeprecatedComponent>>;
 }
 const indexes = new WeakMap<IBedrockKnowledge, IKnowledgeIndex>();
 
@@ -222,6 +227,22 @@ export function isVanillaIdentifier(
     index.vanilla.set(category, set);
   }
   return set.has(normalizeVanillaId(id));
+}
+
+/** The engine's deprecation of a block, entity, or item component, if its JSON schemas mark it deprecated. */
+export function findDeprecatedComponent(
+  kind: KnowledgeDefinitionKind,
+  componentName: string,
+  knowledge = getBedrockKnowledge()
+): IKnowledgeDeprecatedComponent | undefined {
+  const index = getIndex(knowledge);
+  index.deprecatedComponents ??= new Map(
+    DEPRECATION_DEFINITION_KINDS.map((k) => [
+      k,
+      new Map((knowledge.deprecatedComponents?.[k] ?? []).map((c) => [c.name, c])),
+    ])
+  );
+  return index.deprecatedComponents.get(kind)?.get(componentName);
 }
 
 // ---- Formatting ----

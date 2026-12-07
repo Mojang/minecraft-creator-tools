@@ -123,6 +123,8 @@ export default class ZipFile extends FileBase implements IFile {
 
         this._parentFolder.storage.modified = this.modified;
         this._parentFolder.zip.file(this.name, this.content);
+        // Point at the entry just written, so a forced load reads what was saved, not the archive's original.
+        this._jszipo = this._parentFolder.zip.file(this.name);
       }
     }
 

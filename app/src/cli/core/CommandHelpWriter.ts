@@ -55,6 +55,7 @@
  * RELATED FILES:
  * - cli/core/CommandLineHelp.ts: wires this renderer, the `help` command, and unknown-command
  *   errors into Commander
+ * - cli/core/RemovedCommandNames.ts: removed root names whose unknown-command error names a replacement
  * - cli/core/CliSplash.ts: what bare `mct` prints in an interactive terminal
  * - cli/core/GlobalOptions.ts: global options and their help groups
  * - cli/core/ICommand.ts: ICommandMetadata help fields
@@ -65,6 +66,7 @@ import { Argument, Command, Option } from "commander";
 import { ICommandExample, ICommandMetadata } from "./ICommand";
 import { GlobalOptionGroup, getGlobalOptionGroup } from "./GlobalOptions";
 import { getLogoWidth, renderLogo } from "./CliLogo";
+import { getRemovedCommandReplacement } from "./RemovedCommandNames";
 
 /** The subset of command metadata that affects help. */
 export type CommandHelpMetadata = Partial<
@@ -75,11 +77,6 @@ export type CommandHelpMetadata = Partial<
    * cli/index.ts applies them, such as the built-in `help` command.
    */
   omitProcessOptions?: boolean;
-  /**
-   * For a deprecated name (DEPRECATED_COMMAND_NAMES), the command it runs, such as "render model". The name is
-   * never listed, even by `--all-commands`, and its help is that command's help.
-   */
-  deprecatedFor?: string;
 };
 
 /** An extra titled section of prose, such as AGENT SKILLS in root help. */
@@ -267,7 +264,8 @@ export function resolveCommandPath(root: Command, segments: string[]): ICommandP
 
 /**
  * Formats the error for an unknown command under `parent`, with a usage line from that
- * command's real depth and a suggestion when one is close.
+ * command's real depth and a suggestion when one is close. A removed root command name
+ * (REMOVED_COMMAND_NAMES) gets its replacement's usage and help instead.
  */
 export function formatUnknownCommandError(root: Command, parent: Command, unknownCommand: string): string {
   const path = formatCommandPath(root, parent);
@@ -275,16 +273,32 @@ export function formatUnknownCommandError(root: Command, parent: Command, unknow
   // inject terminal escape sequences into the error.
   const lines = [`error: unknown command ${JSON.stringify(unknownCommand)} for ${JSON.stringify(path)}`];
 
-  const suggestion = suggestCommand(parent, unknownCommand);
-  if (suggestion) {
-    lines.push("", "Did you mean this?", `${INDENT}${suggestion}`);
+  const replacement = parent === root ? resolveRemovedCommand(root, unknownCommand) : undefined;
+  if (replacement) {
+    // unknownCommand is a REMOVED_COMMAND_NAMES key here, so it's safe to print unquoted.
+    lines.push(
+      "",
+      `The \`${unknownCommand}\` command was removed. Use \`${formatCommandPath(root, replacement)}\` instead, ` +
+        "with the same arguments and flags."
+    );
+  } else {
+    const suggestion = suggestCommand(parent, unknownCommand);
+    if (suggestion) {
+      lines.push("", "Did you mean this?", `${INDENT}${suggestion}`);
+    }
   }
 
-  const helpCommand = [root.name(), "help", ...path.split(" ").slice(1)].join(" ");
-  const hint = getSubcommands(parent, false).length > 0 ? "to see available commands." : "for more information.";
-  lines.push("", `Usage:  ${buildUsage(root, parent)}`, "", `Run \`${helpCommand}\` ${hint}`);
+  const usageTarget = replacement ?? parent;
+  const hint = getSubcommands(usageTarget, false).length > 0 ? "to see available commands." : "for more information.";
+  lines.push("", `Usage:  ${buildUsage(root, usageTarget)}`, "", `Run \`${helpPath(root, usageTarget)}\` ${hint}`);
 
   return lines.join("\n");
+}
+
+/** The command that replaced `name`, when it's a removed root command name in REMOVED_COMMAND_NAMES. */
+function resolveRemovedCommand(root: Command, name: string): Command | undefined {
+  const replacement = getRemovedCommandReplacement(name);
+  return replacement ? resolveCommandPath(root, replacement.split(" ")).command : undefined;
 }
 
 /**
@@ -358,10 +372,9 @@ function closestMatch(word: string, candidates: string[]): string | undefined {
 
 function renderRootHelp(root: Command, context: IHelpRenderContext): string[] {
   const cli = root.name();
-  const all = getSubcommands(root, true).filter((command) => !context.getMetadata(command)?.deprecatedFor);
   const visible = getSubcommands(root, false);
-  const listed = context.showAllCommands ? all : visible;
-  const hiddenCount = all.length - visible.length;
+  const listed = context.showAllCommands ? getSubcommands(root, true) : visible;
+  const hiddenCount = root.commands.length - visible.length;
 
   const commandSections = groupByCategory(listed, context).map(([category, commands]) => ({
     title: `${category.toUpperCase()} COMMANDS`,

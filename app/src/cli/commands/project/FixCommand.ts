@@ -199,78 +199,116 @@ export class FixCommand extends CommandBase {
       return;
     }
 
-    const fixResults: { project: string; fix: string; updatedCount: number }[] = [];
+    // With several projects, a project whose fix didn't complete gets `failed` (how many updates failed) or
+    // `error`; one project's document keeps its shape, and the exit code and stderr report the failure.
+    const batch = context.projects.length > 1;
+    const fixResults: { project: string; fix: string; updatedCount?: number; failed?: number; error?: string }[] = [];
 
-    for (const project of context.projects) {
-      await project.inferProjectItemsFromFiles();
+    let threw = false;
+    // What's done is reported even when a later project throws.
+    try {
+      for (const project of context.projects) {
+        try {
+          await project.inferProjectItemsFromFiles();
 
-      if (context.dryRun) {
-        context.log.info("Dry run: would apply fix '" + fixCanon + "' to project: " + project.name);
-        continue;
-      }
-
-      if (!context.quiet && !context.json) {
-        context.log.info(`Applying fix '${fixCanon}' to project: ${project.name}`);
-      }
-
-      switch (fixCanon) {
-        case "latestbetascriptversion": {
-          const scriptManager = new ScriptModuleManager();
-          const results = await scriptManager.updateModulesToLatestVersion(project);
-          fixResults.push({ project: project.name, fix: fixCanon, updatedCount: results.length });
-          if (results.length > 0) {
-            if (!context.quiet && !context.json) {
-              for (const result of results) {
-                context.log.info(`  ${result.message}: ${result.data || ""}`);
-              }
-              context.log.success(`Updated ${results.length} script module(s) in project: ${project.name}`);
-            }
-          } else {
-            if (!context.quiet && !context.json) {
-              context.log.info(`No script modules to update in project: ${project.name}`);
-            }
+          if (context.dryRun) {
+            context.log.info("Dry run: would apply fix '" + fixCanon + "' to project: " + project.name);
+            continue;
           }
-          break;
-        }
 
-        case "randomizealluids":
-          await ProjectUtilities.randomizeAllUids(project);
-          fixResults.push({ project: project.name, fix: fixCanon, updatedCount: 1 });
           if (!context.quiet && !context.json) {
-            context.log.success(`Randomized all UUIDs in project: ${project.name}`);
+            context.log.info(`Applying fix '${fixCanon}' to project: ${project.name}`);
           }
-          break;
 
-        case "setnewestformatversions": {
-          const results = await new FormatVersionManager().updateBaseGameVersionToLatestVersion(project, {
-            keepNewerVersions: true,
-            preserveComments: true,
-          });
-          const updatedCount = await this.writeAndReportUpdates(context, project.name, results, {
-            updatedNoun: "format_version(s)",
-            noneMessage: "No format versions to update",
-          });
-          fixResults.push({ project: project.name, fix: fixCanon, updatedCount });
-          break;
-        }
+          switch (fixCanon) {
+            case "latestbetascriptversion": {
+              const scriptManager = new ScriptModuleManager();
+              const results = await scriptManager.updateModulesToLatestVersion(project);
+              fixResults.push({ project: project.name, fix: fixCanon, updatedCount: results.length });
+              if (results.length > 0) {
+                if (!context.quiet && !context.json) {
+                  for (const result of results) {
+                    context.log.info(`  ${result.message}: ${result.data || ""}`);
+                  }
+                  context.log.success(`Updated ${results.length} script module(s) in project: ${project.name}`);
+                }
+              } else {
+                if (!context.quiet && !context.json) {
+                  context.log.info(`No script modules to update in project: ${project.name}`);
+                }
+              }
+              break;
+            }
 
-        case "setnewestminengineversion": {
-          const results = await new MinEngineVersionManager().updateMinEngineVersionToLatestVersion(project, {
-            keepNewerVersions: true,
-            preserveComments: true,
-          });
-          const updatedCount = await this.writeAndReportUpdates(context, project.name, results, {
-            updatedNoun: "min_engine_version(s)",
-            noneMessage: "No min engine versions to update",
-          });
-          fixResults.push({ project: project.name, fix: fixCanon, updatedCount });
-          break;
+            case "randomizealluids":
+              await ProjectUtilities.randomizeAllUids(project);
+              fixResults.push({ project: project.name, fix: fixCanon, updatedCount: 1 });
+              if (!context.quiet && !context.json) {
+                context.log.success(`Randomized all UUIDs in project: ${project.name}`);
+              }
+              break;
+
+            case "setnewestformatversions": {
+              const results = await new FormatVersionManager().updateBaseGameVersionToLatestVersion(project, {
+                keepNewerVersions: true,
+                preserveComments: true,
+              });
+              const { updatedCount, failed } = await this.writeAndReportUpdates(context, project.name, results, {
+                updatedNoun: "format_version(s)",
+                noneMessage: "No format versions to update",
+              });
+              fixResults.push({
+                project: project.name,
+                fix: fixCanon,
+                updatedCount,
+                ...(batch && failed > 0 ? { failed } : {}),
+              });
+              break;
+            }
+
+            case "setnewestminengineversion": {
+              const results = await new MinEngineVersionManager().updateMinEngineVersionToLatestVersion(project, {
+                keepNewerVersions: true,
+                preserveComments: true,
+              });
+              const { updatedCount, failed } = await this.writeAndReportUpdates(context, project.name, results, {
+                updatedNoun: "min_engine_version(s)",
+                noneMessage: "No min engine versions to update",
+              });
+              fixResults.push({
+                project: project.name,
+                fix: fixCanon,
+                updatedCount,
+                ...(batch && failed > 0 ? { failed } : {}),
+              });
+              break;
+            }
+          }
+        } catch (error) {
+          threw = true;
+          if (batch) {
+            // How much of this project was updated before the error isn't known, so there's no updatedCount.
+            fixResults.push({
+              project: project.name,
+              fix: fixCanon,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+          throw error;
         }
       }
-    }
-
-    if (context.json) {
-      context.log.data(JSON.stringify({ fixes: fixResults, projectCount: context.projects.length }));
+    } finally {
+      // One project that throws prints no document, as before; several report what's done.
+      if (context.json && (batch || !threw)) {
+        context.log.data(
+          JSON.stringify({
+            schemaVersion: "1.0.0",
+            command: "fix",
+            fixes: fixResults,
+            projectCount: context.projects.length,
+          })
+        );
+      }
     }
 
     this.logComplete(context);
@@ -279,14 +317,15 @@ export class FixCommand extends CommandBase {
   /**
    * Writes the files an updater changed in memory, reports the ones that reached disk, and returns
    * how many did. Updater errors, such as a failed version lookup, and files that can't be written
-   * are listed after the updates, followed by a count of failed writes, and set a failing exit code.
+   * are listed after the updates, followed by a count of failed writes, and set a failing exit code. Returns
+   * how many were written, and how many failed (updater errors and failed writes).
    */
   private async writeAndReportUpdates(
     context: ICommandContext,
     projectName: string,
     results: ProjectUpdateResult[],
     text: { updatedNoun: string; noneMessage: string }
-  ): Promise<number> {
+  ): Promise<{ updatedCount: number; failed: number }> {
     const written: ProjectUpdateResult[] = [];
     const skipped: ProjectUpdateResult[] = [];
     const errors: string[] = [];
@@ -347,7 +386,7 @@ export class FixCommand extends CommandBase {
       context.setExitCode(ErrorCodes.INIT_ERROR);
     }
 
-    return written.length;
+    return { updatedCount: written.length, failed: errors.length };
   }
 }
 

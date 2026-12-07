@@ -6,6 +6,7 @@ import ProjectItem from "./ProjectItem";
 import MCWorld from "./../minecraft/MCWorld";
 import StorageUtilities from "./../storage/StorageUtilities";
 import Utilities from "../core/Utilities";
+import SecurityUtilities from "../core/SecurityUtilities";
 import Database from "./../minecraft/Database";
 import IFolder from "./../storage/IFolder";
 import Log from "../core/Log";
@@ -18,11 +19,11 @@ import { IWorldSettings } from "../minecraft/IWorldSettings";
 import ProjectUpdateRunner from "../updates/ProjectUpdateRunner";
 import CreatorToolsHost from "./CreatorToolsHost";
 import HttpStorage from "../storage/HttpStorage";
-import ProjectBuild from "./ProjectBuild";
+import ProjectBuild, { BehaviorPackCopyExclusions } from "./ProjectBuild";
 import { Generator } from "../minecraft/WorldLevelDat";
 import IConversionSettings from "../core/IConversionSettings";
 import { ProjectItemType } from "./IProjectItemData";
-import ProjectUtilities from "./ProjectUtilities";
+import ProjectUtilities, { ICommittedDefaultPacks } from "./ProjectUtilities";
 import telemetryService from "../analytics/Telemetry";
 import { TelemetryEvents, TelemetryProperties, WorldDownloadProperties } from "../analytics/TelemetryConstants";
 import GalleryReader from "./gallery/GalleryReader";
@@ -284,7 +285,24 @@ export default class ProjectExporter {
     return await this.ensureWorldsFolder(creatorTools.defaultDeploymentStorage.rootFolder);
   }
 
+  /** The script build problems from each project's latest prepareProject that failed; see getScriptBuildErrors. */
+  private static readonly scriptBuildErrors = new WeakMap<Project, string[]>();
+
+  /**
+   * Why the project's latest prepareProject failed to build its scripts, one problem per entry (such as
+   * "scripts/main.ts:3:5: Expected ';' but found 'x'"), or undefined when they built. Callers that only see
+   * an export or deploy fail, such as the CLI, use it to say why.
+   */
+  static getScriptBuildErrors(project: Project): string[] | undefined {
+    return ProjectExporter.scriptBuildErrors.get(project);
+  }
+
   static async prepareProject(project: Project): Promise<ProjectBuild | undefined> {
+    ProjectExporter.scriptBuildErrors.delete(project);
+
+    // let property edits still being written to the pack manifests (such as a version change) finish first
+    await ProjectUtilities.whenManifestsSynced(project);
+
     await ProjectExporter.updateProjects(project);
 
     await project.save();
@@ -295,6 +313,10 @@ export default class ProjectExporter {
 
     if (projectBuild.isInErrorState) {
       project.appendErrors(projectBuild);
+      ProjectExporter.scriptBuildErrors.set(
+        project,
+        (projectBuild.errorMessages ?? []).map((error) => error.message)
+      );
       return undefined;
     }
 
@@ -313,42 +335,62 @@ export default class ProjectExporter {
       return false;
     }
 
-    await ProjectExporter.deployProjectPacks(project, ctProjectBuild, deployTargetFolder, undefined, folderDeploy);
+    // one hold for both copies of the resource pack, so a version change can't come between them
+    return await ProjectUtilities.holdManifests(project, async (packs) => {
+      await ProjectExporter.copyProjectPacks(
+        project,
+        ctProjectBuild,
+        deployTargetFolder,
+        packs,
+        undefined,
+        folderDeploy
+      );
 
-    await deployTargetFolder.saveAll();
+      await deployTargetFolder.saveAll();
 
-    const rpFolderName =
-      folderDeploy === FolderDeploy.noFolders
-        ? undefined
-        : folderDeploy === FolderDeploy.developmentFolders
-          ? "development_resource_packs"
-          : "resource_packs";
+      const rpFolderName =
+        folderDeploy === FolderDeploy.noFolders
+          ? undefined
+          : folderDeploy === FolderDeploy.developmentFolders
+            ? "development_resource_packs"
+            : "resource_packs";
 
-    if (rpFolderName) {
-      const targetResourcePacksFolder = deployTargetFolder.ensureFolder(rpFolderName);
-      const rpDeployFolderExists = await targetResourcePacksFolder.exists();
+      if (rpFolderName) {
+        const targetResourcePacksFolder = deployTargetFolder.ensureFolder(rpFolderName);
+        const rpDeployFolderExists = await targetResourcePacksFolder.exists();
 
-      if (rpDeployFolderExists) {
-        await project.ensureProjectFolder();
+        if (rpDeployFolderExists) {
+          await project.ensureProjectFolder();
 
-        const rpi = await project.getDefaultResourcePackFolder();
+          const rpi = await project.getDefaultResourcePackFolder();
 
-        if (rpi) {
-          const deployProjectFolder = targetResourcePacksFolder.ensureFolder(project.name);
+          if (rpi) {
+            // storageName, not name, so renaming the project doesn't leave a stale copy behind under the old name.
+            // A project's name is whatever its creator typed, so the folder gets a safe version of it, which another
+            // project's name can't share.
+            const deployProjectFolder = targetResourcePacksFolder.ensureFolder(
+              SecurityUtilities.toDistinctSafePathSegment(project.storageName, "project")
+            );
 
-          await deployProjectFolder.ensureExists();
+            await deployProjectFolder.ensureExists();
 
-          await StorageUtilities.syncFolderTo(rpi, deployProjectFolder, true, true, true, [
-            "/mcworlds",
-            "/minecraftWorlds",
-          ]);
+            await StorageUtilities.syncFolderTo(rpi, deployProjectFolder, true, true, true, [
+              "/mcworlds",
+              "/minecraftWorlds",
+            ]);
+          }
         }
       }
-    }
 
-    return true;
+      return true;
+    });
   }
 
+  /**
+   * Copies the project's default packs, with its built scripts, into `targetFolder`, and adds references to them to
+   * `mcworld`. Version and UUID changes requested meanwhile wait until it's done (see ProjectUtilities.holdManifests),
+   * so the copied manifests and the references match. Save the project first (prepareProject does).
+   */
   static async deployProjectPacks(
     project: Project,
     projectBuild: ProjectBuild,
@@ -356,6 +398,50 @@ export default class ProjectExporter {
     mcworld?: MCWorld,
     useDeveloperFolders?: FolderDeploy
   ) {
+    await ProjectUtilities.holdManifests(project, (packs) =>
+      ProjectExporter.copyProjectPacks(project, projectBuild, targetFolder, packs, mcworld, useDeveloperFolders)
+    );
+  }
+
+  /**
+   * The name of the folder a world deploys to: its name and the time. The name comes from the world's
+   * levelname.txt, and the time has a ":", so the folder gets a safe version, which no other world name or time can
+   * share (a deploy replaces what's in the folder).
+   */
+  static getWorldDeployFolderName(worldName: string, date: Date): string {
+    return SecurityUtilities.toDistinctSafePathSegment(worldName + " - " + Utilities.getFriendlySummary(date), "world");
+  }
+
+  /**
+   * The name of the folder a pack copies into: its folder's name, checked (StorageUtilities.ensureSafeDeployFolderName),
+   * since it comes from content. "" (a pack that is its storage's root folder) copies into the packs folder itself,
+   * as it always has.
+   */
+  private static getPackTargetName(name: string, what: string): string {
+    return name === "" ? name : StorageUtilities.ensureSafeDeployFolderName(name, what);
+  }
+
+  /** Does deployProjectPacks' copy, within ProjectUtilities.holdManifests, which gives it `packs`. */
+  private static async copyProjectPacks(
+    project: Project,
+    projectBuild: ProjectBuild,
+    targetFolder: IFolder,
+    packs: ICommittedDefaultPacks,
+    mcworld?: MCWorld,
+    useDeveloperFolders?: FolderDeploy
+  ) {
+    const activeBehaviorPackFolder = await project.getDefaultBehaviorPackFolder();
+    const activeResourcePackFolder = await project.getDefaultResourcePackFolder();
+    const nameSuffix = useDeveloperFolders === FolderDeploy.noFolders ? ["_bp", "_rp"] : ["", ""];
+
+    // Both names are checked before either pack is copied, so a name that can't be used doesn't leave half a deploy.
+    const bpTargetName = activeBehaviorPackFolder
+      ? ProjectExporter.getPackTargetName(activeBehaviorPackFolder.ensuredName + nameSuffix[0], "the behavior pack")
+      : undefined;
+    const rpTargetName = activeResourcePackFolder
+      ? ProjectExporter.getPackTargetName(activeResourcePackFolder.ensuredName + nameSuffix[1], "the resource pack")
+      : undefined;
+
     const bpGroupFolder =
       useDeveloperFolders === FolderDeploy.noFolders
         ? targetFolder
@@ -365,27 +451,23 @@ export default class ProjectExporter {
 
     await bpGroupFolder.ensureExists();
 
-    const activeBehaviorPackFolder = await project.getDefaultBehaviorPackFolder();
     const scriptsFolder = await project.getMainScriptsFolder();
 
-    if (activeBehaviorPackFolder) {
-      const bpTargetFolder = bpGroupFolder.ensureFolder(
-        activeBehaviorPackFolder.ensuredName + (useDeveloperFolders === FolderDeploy.noFolders ? "_bp" : "")
-      );
+    if (activeBehaviorPackFolder && bpTargetName !== undefined) {
+      const bpTargetFolder = bpGroupFolder.ensureFolder(bpTargetName);
 
       await bpTargetFolder.ensureExists();
 
-      await StorageUtilities.syncFolderTo(activeBehaviorPackFolder, bpTargetFolder, true, true, false, [
-        "mcworlds",
-        "db",
-        "level.dat",
-        "level.dat_old",
-        "levelname.txt",
-        "behavior_packs",
-        "resource_packs",
-      ]);
-
-      await projectBuild.syncToBehaviorPack(bpTargetFolder);
+      // Minecraft runs only JavaScript, so TypeScript source stays out of the pack, including when
+      // the behavior pack is the project's root folder and holds scripts/main.ts itself.
+      await StorageUtilities.syncFolderTo(
+        activeBehaviorPackFolder,
+        bpTargetFolder,
+        true,
+        true,
+        false,
+        BehaviorPackCopyExclusions
+      );
 
       if (scriptsFolder && scriptsFolder.parentFolder !== activeBehaviorPackFolder) {
         const scriptsTargetFolder = bpTargetFolder.ensureFolder("scripts");
@@ -395,10 +477,13 @@ export default class ProjectExporter {
         await StorageUtilities.syncFolderTo(scriptsFolder, scriptsTargetFolder, true, true, false, ["*.ts"]);
       }
 
+      // The built bundle goes last, so it replaces a same-named .js copied from scripts/.
+      await projectBuild.syncToBehaviorPack(bpTargetFolder);
+
       if (mcworld) {
         mcworld.ensureBehaviorPack(
-          project.defaultBehaviorPackUniqueId,
-          project.defaultBehaviorPackVersion,
+          packs.behaviorPackUniqueId,
+          packs.behaviorPackVersion,
           activeBehaviorPackFolder.name
         );
       }
@@ -406,9 +491,7 @@ export default class ProjectExporter {
       await bpTargetFolder.saveAll();
     }
 
-    const activeResourcePackFolder = await project.getDefaultResourcePackFolder();
-
-    if (activeResourcePackFolder) {
+    if (activeResourcePackFolder && rpTargetName !== undefined) {
       const rpGroupFolder =
         useDeveloperFolders === FolderDeploy.noFolders
           ? targetFolder
@@ -418,9 +501,7 @@ export default class ProjectExporter {
 
       await rpGroupFolder.ensureExists();
 
-      const rpTargetFolder = rpGroupFolder.ensureFolder(
-        activeResourcePackFolder.ensuredName + (useDeveloperFolders === FolderDeploy.noFolders ? "_rp" : "")
-      );
+      const rpTargetFolder = rpGroupFolder.ensureFolder(rpTargetName);
 
       await rpTargetFolder.ensureExists();
 
@@ -436,8 +517,8 @@ export default class ProjectExporter {
 
       if (mcworld) {
         mcworld.ensureResourcePack(
-          project.defaultResourcePackUniqueId,
-          project.defaultResourcePackVersion,
+          packs.resourcePackUniqueId,
+          packs.resourcePackVersion,
           activeResourcePackFolder.name
         );
 
@@ -489,7 +570,7 @@ export default class ProjectExporter {
 
     const dateNow = new Date();
 
-    const title = mcworld.name + " - " + Utilities.getFriendlySummary(dateNow);
+    const worldFolderName = ProjectExporter.getWorldDeployFolderName(mcworld.name, dateNow);
 
     let targetFolder: IFolder | undefined;
     let zipStorage: ZipStorage | undefined;
@@ -502,7 +583,7 @@ export default class ProjectExporter {
         return;
       }
 
-      targetFolder = worldsFolder.ensureFolder(title);
+      targetFolder = worldsFolder.ensureFolder(worldFolderName);
 
       await targetFolder.ensureExists();
     } else if (returnZipBytes) {
@@ -517,7 +598,7 @@ export default class ProjectExporter {
         return;
       }
 
-      targetFolder = worldsFolder.ensureFolder(title);
+      targetFolder = worldsFolder.ensureFolder(worldFolderName);
 
       await targetFolder.ensureExists();
     }
@@ -605,7 +686,7 @@ export default class ProjectExporter {
 
     const dateNow = new Date();
 
-    const title = mcworld.name + " - " + Utilities.getFriendlySummary(dateNow);
+    const worldFolderName = ProjectExporter.getWorldDeployFolderName(mcworld.name, dateNow);
 
     let targetFolder: IFolder | undefined;
     let zipStorage: ZipStorage | undefined;
@@ -618,7 +699,7 @@ export default class ProjectExporter {
         return;
       }
 
-      targetFolder = worldsFolder.ensureFolder(title);
+      targetFolder = worldsFolder.ensureFolder(worldFolderName);
 
       await targetFolder.ensureExists();
     } else if (returnZipBytes) {
@@ -633,7 +714,7 @@ export default class ProjectExporter {
         return;
       }
 
-      targetFolder = worldsFolder.ensureFolder(title);
+      targetFolder = worldsFolder.ensureFolder(worldFolderName);
 
       await targetFolder.ensureExists();
     }
@@ -790,11 +871,15 @@ export default class ProjectExporter {
 
     const mcworld = await ProjectExporter.generateWorldWithPacks(creatorTools, project, worldSettings, targetFolder);
 
-    if (mcworld) {
-      await targetFolder.saveAll();
-
-      await mcworld.save();
+    // Without a world (its scripts didn't build, for example), there's nothing deployed to name.
+    if (!mcworld) {
+      await creatorTools.notifyOperationEnded(operId, undefined, undefined, true);
+      return undefined;
     }
+
+    await targetFolder.saveAll();
+
+    await mcworld.save();
 
     await project.save();
 
@@ -918,7 +1003,8 @@ export default class ProjectExporter {
       return;
     }
 
-    const fileName = project.name + " flatpack.mcworld";
+    // a working file, so it's named after the storage name: a project's name can have characters a file name can't
+    const fileName = project.storageName + " flatpack.mcworld";
     const name = project.name + " Flat";
 
     const mcworld = await ProjectExporter.generateFlatGameTestWorldWithPackRefs(project, name);
@@ -1098,15 +1184,18 @@ export default class ProjectExporter {
     await mcworld.loadFromBytes(worldContent);
 
     const behaviorPackFolder = await project.getDefaultBehaviorPackFolder();
-
-    if (behaviorPackFolder !== null) {
-      mcworld.ensureBehaviorPack(project.defaultBehaviorPackUniqueId, project.defaultBehaviorPackVersion, project.name);
-    }
-
     const resourcePackFolder = await project.getDefaultResourcePackFolder();
-    if (resourcePackFolder !== null) {
-      mcworld.ensureResourcePack(project.defaultResourcePackUniqueId, project.defaultResourcePackVersion, project.name);
-    }
+
+    // reference the packs' UUIDs and versions as their stored manifests have them, while version and UUID changes wait
+    await ProjectUtilities.holdManifests(project, async (packs) => {
+      if (behaviorPackFolder !== null) {
+        mcworld.ensureBehaviorPack(packs.behaviorPackUniqueId, packs.behaviorPackVersion, project.name);
+      }
+
+      if (resourcePackFolder !== null) {
+        mcworld.ensureResourcePack(packs.resourcePackUniqueId, packs.resourcePackVersion, project.name);
+      }
+    });
 
     mcworld.betaApisExperiment = true;
     mcworld.name = worldName;

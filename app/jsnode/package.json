@@ -29,6 +29,19 @@
   "bin": {
     "mct": "./cli/index.mjs"
   },
+  "files": [
+    "cli/",
+    "data/",
+    "dist/",
+    "lib/",
+    "mc/",
+    "res/",
+    "skills/",
+    "web/",
+    "CHANGELOG.md",
+    "NOTICE.md",
+    "!**/*.map"
+  ],
   "publishConfig": {
     "access": "public"
   },

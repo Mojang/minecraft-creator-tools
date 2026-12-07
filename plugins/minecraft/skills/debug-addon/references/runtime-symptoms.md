@@ -28,7 +28,7 @@ Work through the section that matches the symptom. Paths are relative to the pac
 
 ## Names show as raw keys, like `entity.tundra:frost_troll.name` or `item.tundra:ice_pick`
 
-Creator Tools doesn't generate localization. Run `scripts/add-missing-names.mjs <project-folder>` to add them all, or add them by hand: a `texts/en_US.lang` file in the resource pack (plus `texts/languages.json` containing `["en_US"]` if the pack doesn't have one):
+`createMinecraftContent` writes names for what it creates, but content made by hand, or by Creator Tools 0.22 and earlier, often has none. Run `scripts/add-missing-names.mjs <project-folder>` to add them all, or add them by hand: a `texts/en_US.lang` file in the resource pack (plus `texts/languages.json` containing `["en_US"]` if the pack doesn't have one):
 
 ```
 entity.tundra:frost_troll.name=Frost Troll

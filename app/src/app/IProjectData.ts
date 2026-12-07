@@ -51,6 +51,11 @@ export default interface IProjectData {
   dataType: ProjectDataType;
   storageBasePath: string;
   name: string;
+  /**
+   * The name the project's storage (its saved settings file and storage folder) was created under. Only set once
+   * the project is renamed; until then it's the same as `name`. See Project.storageName.
+   */
+  storageName?: string;
   title: string;
   shortName?: string;
   creator?: string;

@@ -10,6 +10,7 @@ import MinecraftUtilities from "../minecraft/MinecraftUtilities";
 import { PackType } from "../minecraft/Pack";
 import ResourceManifestDefinition from "../minecraft/ResourceManifestDefinition";
 import SkinManifestDefinition from "../minecraft/SkinManifestDefinition";
+import IFile from "../storage/IFile";
 import IFolder from "../storage/IFolder";
 import StorageUtilities from "../storage/StorageUtilities";
 import { ProjectRole } from "./IProjectData";
@@ -214,16 +215,31 @@ export default class ProjectItemInference {
           if (obj) {
             let modules = obj["modules"];
 
-            if (modules) {
+            if (Array.isArray(modules)) {
               for (const module of modules) {
-                if (module.type === "resources") {
+                if (module?.type === "resources") {
                   folderContext = FolderContext.resourcePack;
-                } else if (module.type === "script") {
+                } else if (module?.type === "script") {
                   folderContext = FolderContext.behaviorPack;
                 }
               }
+
+              // A data module decides only when no resources or script module did.
+              if (folderContext === FolderContext.unknown && modules.some((module) => module?.type === "data")) {
+                folderContext = FolderContext.behaviorPack;
+              }
             }
           }
+        }
+
+        // A pack with only blocks/ or items/ (common for a single-block or single-item add-on) has no
+        // stronger hint. Checked after the manifest because resource packs can also have an items/ folder.
+        if (
+          folderContext === FolderContext.unknown &&
+          manifestFile &&
+          (folder.folders["blocks"] || folder.folders["items"])
+        ) {
+          folderContext = FolderContext.behaviorPack;
         }
       }
     }
@@ -240,6 +256,31 @@ export default class ProjectItemInference {
       if (folder.parentFolder && !project.worldContainer) {
         project.worldContainer = folder.parentFolder;
       }
+    }
+
+    // A pack's manifest says what kind of pack it is; folder names are only hints, and creators name folders
+    // freely (a resource pack called "visual_bp_assets" or "designer_furniture"). The hints above run again for
+    // every folder, so the enclosing pack's module types decide here, for the pack and everything in it. Item
+    // types, the default packs, and export then agree with Project.getPackFolderContext.
+    if (
+      folderContext === FolderContext.behaviorPack ||
+      folderContext === FolderContext.resourcePack ||
+      folderContext === FolderContext.designPack
+    ) {
+      const packManifest = ProjectItemInference.getEnclosingPackManifest(folder, rootFolder);
+      const manifestContext = packManifest ? await Project.getManifestPackContext(packManifest) : undefined;
+
+      if (manifestContext === FolderContext.behaviorPack || manifestContext === FolderContext.resourcePack) {
+        folderContext = manifestContext;
+      }
+    }
+
+    // A rename may move the folder while its manifest is read above. The context worked out here is
+    // from its old path, so its files are left for the next pass to find where they are now.
+    if (
+      StorageUtilities.canonicalizePath(StorageUtilities.getFolderPath(folder.storageRelativePath)) !== folderPathCanon
+    ) {
+      return;
     }
 
     // Vibrant Visuals settings folders (water/, pbr/, lighting/, ...) only have meaning at the root of a
@@ -280,6 +321,28 @@ export default class ProjectItemInference {
           }
 
           if ((pi === undefined || pi === null) && projectPath !== undefined) {
+            // A rename may move the file while inference awaits its content. The move re-keys the
+            // items it has, but not one inference hasn't made yet, so a file that moved is left for
+            // the next pass to find where it is now.
+            const pathBeforeAwaits = projectPath;
+            const hasMoved = () => {
+              // Deleted, or replaced by another file of the same name.
+              if (
+                candidateFile.parentFolder.files[StorageUtilities.canonicalizeName(candidateFile.name)] !==
+                candidateFile
+              ) {
+                return true;
+              }
+
+              if (fileSystemPrefix.length > 0) {
+                return fileSystemPrefix + candidateFile.fullPath !== pathBeforeAwaits;
+              }
+
+              const currentPath = candidateFile.getFolderRelativePath(rootFolder);
+
+              return currentPath === undefined || StorageUtilities.canonicalizePath(currentPath) !== pathBeforeAwaits;
+            };
+
             const fileExtension = candidateFile.type ? candidateFile.type.toLowerCase() : candidateFile.type;
             const baseName = StorageUtilities.getBaseFromName(candidateFile.name);
             const folderPath = StorageUtilities.canonicalizePath(StorageUtilities.getFolderPath(projectPath));
@@ -329,14 +392,30 @@ export default class ProjectItemInference {
               ) {
                 if (newPiType === ProjectItemType.behaviorPackManifestJson) {
                   const bpManifest = await BehaviorManifestDefinition.ensureOnFile(candidateFile);
-                  if (bpManifest && bpManifest.id) {
+                  if (
+                    bpManifest &&
+                    bpManifest.id &&
+                    (await ProjectItemInference.isPackagedCopy(
+                      project,
+                      folder,
+                      () => project.defaultBehaviorPackFolder,
+                      FolderContext.behaviorPack
+                    ))
+                  ) {
+                    project.ensurePackByFolder(folder, PackType.behavior, isInWorld);
+                    await ProjectItemInference.ensureDefaultPackIdentity(project, "behavior");
+                  } else if (bpManifest && bpManifest.id) {
                     project.defaultBehaviorPackUniqueId = bpManifest.id;
 
-                    if (bpManifest.name && !Utilities.isLikelyLocalizationKey(bpManifest.name)) {
+                    // The manifest isn't validated yet (CHKMANIF reports bad fields), so check types here.
+                    if (typeof bpManifest.name === "string" && !Utilities.isLikelyLocalizationKey(bpManifest.name)) {
                       project.title = bpManifest.name;
                     }
 
-                    if (bpManifest.description && !Utilities.isLikelyLocalizationKey(bpManifest.description)) {
+                    if (
+                      typeof bpManifest.description === "string" &&
+                      !Utilities.isLikelyLocalizationKey(bpManifest.description)
+                    ) {
                       project.description = bpManifest.description;
                     }
 
@@ -368,14 +447,29 @@ export default class ProjectItemInference {
                   }
                 } else if (newPiType === ProjectItemType.resourcePackManifestJson) {
                   const rpManifest = await ResourceManifestDefinition.ensureOnFile(candidateFile);
-                  if (rpManifest && rpManifest.id) {
+                  if (
+                    rpManifest &&
+                    rpManifest.id &&
+                    (await ProjectItemInference.isPackagedCopy(
+                      project,
+                      folder,
+                      () => project.defaultResourcePackFolder,
+                      FolderContext.resourcePack
+                    ))
+                  ) {
+                    project.ensurePackByFolder(folder, PackType.resource, isInWorld);
+                    await ProjectItemInference.ensureDefaultPackIdentity(project, "resource");
+                  } else if (rpManifest && rpManifest.id) {
                     project.defaultResourcePackUniqueId = rpManifest.id;
 
-                    if (rpManifest.name && !Utilities.isLikelyLocalizationKey(rpManifest.name)) {
+                    if (typeof rpManifest.name === "string" && !Utilities.isLikelyLocalizationKey(rpManifest.name)) {
                       project.title = rpManifest.name;
                     }
 
-                    if (rpManifest.description && !Utilities.isLikelyLocalizationKey(rpManifest.description)) {
+                    if (
+                      typeof rpManifest.description === "string" &&
+                      !Utilities.isLikelyLocalizationKey(rpManifest.description)
+                    ) {
                       project.description = rpManifest.description;
                     }
 
@@ -457,6 +551,10 @@ export default class ProjectItemInference {
                 }
               }
 
+              if (hasMoved()) {
+                continue;
+              }
+
               // Log.assert(newPiType !== ProjectItemType.unknown, "Unknown manifest.json file found.");
               project.ensureItemByProjectPath(
                 projectPath,
@@ -470,7 +568,10 @@ export default class ProjectItemInference {
                 tag,
                 isInWorld
               );
-            } else if (projectPathLower.endsWith("/scripts/index.js")) {
+            } else if (
+              projectPathLower.endsWith("/scripts/index.js") &&
+              ProjectItemInference.isCatalogIndexPath(project, projectPath)
+            ) {
               if (!candidateFile.isContentLoaded) {
                 await candidateFile.loadContent();
               }
@@ -484,6 +585,10 @@ export default class ProjectItemInference {
                   candidateFile.content.indexOf(AUTOGENERATED_CONTENT_TOKEN) >= 0)
               ) {
                 creationType = ProjectItemCreationType.generated;
+              }
+
+              if (hasMoved()) {
+                continue;
               }
 
               project.ensureItemByTag(
@@ -1273,6 +1378,10 @@ export default class ProjectItemInference {
                 }
               }
 
+              if (hasMoved()) {
+                continue;
+              }
+
               project.ensureItemByProjectPath(
                 projectPath,
                 ProjectItemStorageType.singleFile,
@@ -1289,6 +1398,12 @@ export default class ProjectItemInference {
               project.addUnknownFile(candidateFile);
             }
           } else if (pi && projectPath !== undefined) {
+            // The catalog index once lost its world membership when created (Project.ensureItemByTag didn't store it),
+            // so a saved one is brought in line with where the file is now.
+            if (pi.itemType === ProjectItemType.catalogIndexJs && pi.isInWorld !== isInWorld) {
+              pi.isInWorld = isInWorld;
+            }
+
             if (
               pi.itemType === ProjectItemType.MCWorld ||
               pi.itemType === ProjectItemType.MCProject ||
@@ -1310,11 +1425,17 @@ export default class ProjectItemInference {
       if (childFolder && !childFolder.errorStatus) {
         const name = StorageUtilities.canonicalizeName(folderName);
 
+        // Build output folders aren't scanned for items (see BUILD FOLDERS in Project.ts).
         if (name === "build" || name === "out" || name === "dist") {
-          project.distBuildFolder = folder;
-        } else if (name === "lib") {
-          project.libFolder = folder;
-        } else if (name === "project_item_data" && folderContext === FolderContext.designPack) {
+          project.folderWithBuildOutput = folder;
+          continue;
+        }
+
+        if (name === "lib") {
+          continue;
+        }
+
+        if (name === "project_item_data" && folderContext === FolderContext.designPack) {
           if (!project.projectItemAccessoryFolder) {
             project.projectItemAccessoryFolder = childFolder;
           }
@@ -1344,6 +1465,107 @@ export default class ProjectItemInference {
         }
       }
     }
+  }
+
+  /**
+   * Whether a pack folder is in an archive saved in the project (a packaged copy, such as
+   * dist/packages/x.mcaddon) while the project has a pack of that type of its own. Such a pack is still
+   * registered, but it never takes the default slot that tools write into and export packages.
+   */
+  static async isPackagedCopy(
+    project: Project,
+    packFolder: IFolder,
+    currentDefault: () => IFolder | null,
+    slot: FolderContext
+  ): Promise<boolean> {
+    const projectStorage = project.projectFolder?.storage;
+
+    if (packFolder.storage === projectStorage) {
+      return false;
+    }
+
+    // Inference doesn't make every pack of the project's own a default (it skips version-suffixed folders such
+    // as demo_1.20.50), so the folder walk, which does, runs first: an archive may only fill a slot it left empty.
+    await project.ensureFolderStructureLoaded();
+    const loadedDefault = currentDefault();
+
+    if (loadedDefault === null || loadedDefault.storage !== projectStorage) {
+      return false;
+    }
+
+    // The folder walk makes a project that's itself a pack the default behavior pack whatever its manifest
+    // says, so a resource pack there isn't the project's own behavior pack.
+    await loadedDefault.load();
+    const manifest = loadedDefault.files["manifest.json"] ?? loadedDefault.files["pack_manifest.json"];
+    const manifestContext = manifest ? await Project.getManifestPackContext(manifest) : undefined;
+
+    return manifestContext === undefined || manifestContext === slot;
+  }
+
+  /**
+   * Sets the default pack's UUID and version from its own manifest, as inference does for a pack it makes the
+   * default. Called when a packaged copy is kept out of the slot: the default can then be one the folder walk
+   * picked, such as a version-suffixed folder (demo_1.20.50) that inference skips, whose UUID was never set (a
+   * new project starts with a random one), and world export references the default pack by its UUID and version.
+   */
+  static async ensureDefaultPackIdentity(project: Project, packType: "behavior" | "resource") {
+    const isBehavior = packType === "behavior";
+    const folder = isBehavior ? project.defaultBehaviorPackFolder : project.defaultResourcePackFolder;
+    const manifestFile = folder?.files["manifest.json"] ?? folder?.files["pack_manifest.json"];
+
+    if (!manifestFile) {
+      return;
+    }
+
+    const manifest = isBehavior
+      ? await BehaviorManifestDefinition.ensureOnFile(manifestFile)
+      : await ResourceManifestDefinition.ensureOnFile(manifestFile);
+
+    if (!manifest?.id) {
+      return;
+    }
+
+    const version = manifest.version ? SemanticVersion.from(manifest.version)?.asArray() : undefined;
+
+    if (isBehavior) {
+      project.defaultBehaviorPackUniqueId = manifest.id;
+      if (version) {
+        project.defaultBehaviorPackVersion = version;
+      }
+    } else {
+      project.defaultResourcePackUniqueId = manifest.id;
+      if (version) {
+        project.defaultResourcePackVersion = version;
+      }
+    }
+  }
+
+  /**
+   * The manifest of the pack a folder is in: the nearest manifest at or above it, below rootFolder. A manifest
+   * at rootFolder itself (a project or archive that's one pack) doesn't count, so folders in such a project keep
+   * their name-based types, as Project.getPackFolderContext keeps a root pack's long-standing default.
+   */
+  static getEnclosingPackManifest(folder: IFolder, rootFolder: IFolder): IFile | undefined {
+    for (let current: IFolder | null = folder; current && current !== rootFolder; current = current.parentFolder) {
+      const manifest = current.files["manifest.json"] ?? current.files["pack_manifest.json"];
+
+      if (manifest) {
+        return manifest;
+      }
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Whether a scripts/index.js file is the project's catalog index, the one item tagged "jsindex" that autogeneration
+   * can rewrite. Only the first index.js inferred is. Any other, such as one in another behavior pack or a version
+   * slice, is inferred as an ordinary script, so it stays in the project (a version slice folds into its base copy).
+   */
+  private static isCatalogIndexPath(project: Project, projectPath: string): boolean {
+    const catalogIndex = project.getItemByTag("jsindex");
+
+    return !catalogIndex?.projectPath || catalogIndex.projectPath.toLowerCase() === projectPath.toLowerCase();
   }
 
   /**

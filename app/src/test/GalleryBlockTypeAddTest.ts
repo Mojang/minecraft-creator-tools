@@ -293,6 +293,23 @@ describe("gallery block type add", async () => {
     assertBlockResolvesTexture(crateItem, crateTextureIds, "first block (crate) after second add");
   });
 
+  it("adds only the new block's entries, without the sample's other blocks, named after the new block", async () => {
+    const project = await createEmptyProject(RESULT_FOLDER_NAME + "OwnEntries");
+    project.defaultNamespace = "tho";
+
+    await addBlock(project, basicUnitCubeBlockGalleryItem, "moongate");
+
+    const rpFolder = await project.ensureDefaultResourcePackFolder();
+    const langFile = must(await rpFolder.getFileFromRelativePath("/texts/en_US.lang"), "en_US.lang should exist");
+    await langFile.loadContent(true);
+
+    expect(Object.keys(await readRpJson(project, "/blocks.json"))).to.have.members(["format_version", "tho:moongate"]);
+    expect(Object.keys((await readRpJson(project, "/textures/terrain_texture.json")).texture_data)).to.deep.equal([
+      "moongate",
+    ]);
+    expect((langFile.content as string).trim()).to.equal("tile.tho:moongate.name=Moongate");
+  });
+
   it("survives a reload of the project from disk", async () => {
     if (!creatorTools) {
       assert.fail("Not properly initialized");
@@ -431,18 +448,21 @@ describe("gallery block type add into an existing pack", async () => {
   });
 
   it("replaces only the re-added block's own entries when a name is reused", async () => {
+    const rpFolder = await project.ensureDefaultResourcePackFolder();
+    const langFile = must(await rpFolder.getFileFromRelativePath("/texts/en_US.lang"), "en_US.lang should exist");
+    await langFile.loadContent(true);
+    langFile.setContent((langFile.content as string).replace("crateblock.name=Crateblock", "crateblock.name=Old"));
+    await langFile.saveContent();
+
     await addBlock(project, sushiRollBlockGalleryItem, "crateblock");
 
     const blocks = await readRpJson(project, "/blocks.json");
     expect(blocks["tho:crateblock"].sound).to.equal("mud");
 
-    const rpFolder = await project.ensureDefaultResourcePackFolder();
-    const langFile = must(await rpFolder.getFileFromRelativePath("/texts/en_US.lang"), "en_US.lang should exist");
     await langFile.loadContent(true);
     const lang = langFile.content as string;
 
-    expect(lang).to.contain("tile.tho:crateblock.name=Salmon Roll");
-    expect(lang).not.to.contain("tile.tho:crateblock.name=Crate");
+    expect(lang.match(/^tile\.tho:crateblock\.name=.*$/gm)).to.deep.equal(["tile.tho:crateblock.name=Crateblock"]);
     expect(lang).to.contain("tile.tho:lamp.name=Lamp");
     expect((await readRpJson(project, "/textures/terrain_texture.json")).padding).to.equal(4);
   });

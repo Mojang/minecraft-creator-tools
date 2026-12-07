@@ -38,6 +38,7 @@ import Database from "../../minecraft/Database";
 import IProjectSeed from "../../app/IProjectSeed";
 import ImportFromUrl from "../io/ImportFromUrl";
 import ProjectCreateManager from "../../app/ProjectCreateManager";
+import ProjectBackup, { BackupRestoreError } from "../../app/ProjectBackup";
 import telemetryService from "../../analytics/Telemetry";
 import { TelemetryEvents, TelemetryProperties, TelemetrySeverity } from "../../analytics/TelemetryConstants";
 import ErrorService from "../../core/ErrorService";
@@ -187,7 +188,8 @@ export default class AppMain extends Component<AppProps, AppState> {
 
   public async _saveAll() {
     if (this.state.activeProject) {
-      await this.state.activeProject.save();
+      // The host's Save All is the user's save command, so it saves what form fields show (see FieldEditCommits.ts).
+      await this.state.activeProject.save(undefined, { commitStagedEdits: true });
     }
   }
 
@@ -296,11 +298,12 @@ export default class AppMain extends Component<AppProps, AppState> {
 
   /**
    * Updates the URL hash to encode the current project identity.
-   * Format: #project/<encodedProjectName> or #project/<encodedProjectName>/<filePath>
+   * Format: #project/<encodedStorageName> or #project/<encodedStorageName>/<filePath>. Uses the project's
+   * storageName, not its name, so the link keeps working after the creator renames the project.
    * Uses replaceState to avoid polluting browser back-button history.
    */
   private _setProjectHash(project: Project, filePath?: string) {
-    const encodedName = encodeURIComponent(project.name);
+    const encodedName = encodeURIComponent(project.storageName);
     let hash = "project/" + encodedName;
     if (filePath) {
       hash += "/" + filePath;
@@ -627,9 +630,9 @@ export default class AppMain extends Component<AppProps, AppState> {
           if (segments.length >= 1) {
             const projectName = decodeURIComponent(segments[0]);
 
-            // Look up the project by name from CreatorTools
+            // Look up the project by its storage name from CreatorTools
             const ct = CreatorToolsHost.getCreatorTools();
-            const existingProject = ct?.getProjectByName(projectName);
+            const existingProject = ct?.getProjectByStorageName(projectName);
 
             if (existingProject) {
               // Reconstruct remaining path segments as the initial focus path
@@ -1199,6 +1202,10 @@ export default class AppMain extends Component<AppProps, AppState> {
     }
 
     try {
+      if (picked.length === 1 && (await this._restoreBackup(picked[0]))) {
+        return;
+      }
+
       await this._handleNewProject(
         {
           name: fileName,
@@ -1211,10 +1218,85 @@ export default class AppMain extends Component<AppProps, AppState> {
       );
     } catch (e) {
       Log.error("Failed to create project from submitted files: " + (e instanceof Error ? e.message : String(e)));
+
+      if (e instanceof BackupRestoreError) {
+        // Restoring again would add the projects already restored a second time, so don't suggest it.
+        let message: string;
+
+        if (e.failedCount === 0) {
+          message =
+            "Restored the " +
+            e.projectCount +
+            " projects in '" +
+            files[0].name +
+            "', but " +
+            e.causeMessage +
+            ", so they might not be listed after you reload.";
+        } else {
+          message =
+            (e.restoredCount > 0
+              ? "Restored " + e.restoredCount + " of the " + e.projectCount + " projects in '" + files[0].name + "'. "
+              : "") +
+            (e.failedCount === 1 ? "One project" : e.failedCount + " projects") +
+            " couldn't be fully restored (" +
+            e.causeMessage +
+            "). Any part that was restored is in your project list, but may be incomplete.";
+        }
+
+        this.setHomeWithError(message);
+        return;
+      }
+
       this.setHomeWithError(
         this._describeImportFileError(e, files.length === 1 ? files[0].name : undefined, { fileWasRead: true })
       );
     }
+  }
+
+  /**
+   * Restores a home page backup zip as one project per project in it (see ProjectBackup).
+   * Opens the project when there's one, or shows the project list when there are more.
+   * Returns false, having changed nothing, when the file isn't a backup.
+   */
+  private async _restoreBackup(picked: IPickedFileContent) {
+    const ct = CreatorToolsHost.getCreatorTools();
+
+    if (!ct || !ct.isLoaded) {
+      return false;
+    }
+
+    const projects = await ProjectBackup.tryRestoreBackupZip(ct, picked.content, picked.file.name);
+
+    if (!projects) {
+      return false;
+    }
+
+    telemetryService.trackEvent({
+      name: TelemetryEvents.PROJECT_IMPORTED,
+      properties: {
+        [TelemetryProperties.FILE_FORMAT]: "zip",
+        [TelemetryProperties.OPEN_METHOD]: "restoreBackup",
+        [TelemetryProperties.ACTION_SOURCE]: "newProjectWithFiles",
+      },
+    });
+
+    if (projects.length === 1) {
+      this._setProject(projects[0]);
+      return true;
+    }
+
+    await ct.notifyStatusUpdate("Restored " + projects.length + " projects from '" + picked.file.name + "'.");
+
+    if (this.state && this._isMountedInternal) {
+      this.setState((prevState) => ({
+        ...prevState,
+        mode: AppMode.home,
+        activeProject: null,
+        errorMessage: undefined,
+      }));
+    }
+
+    return true;
   }
 
   private async _handleNewProject(

@@ -109,10 +109,10 @@ const TRANSCRIPT_STEPS: ITranscriptStep[] = [
   { id: "export-addon", args: ["export", "addon", "-i", "simple", "-o", "exported"] },
   {
     id: "exportaddon",
-    args: ["--json", "-q", "exportaddon", "-i", "simple", "-o", "exported"],
+    args: ["--json", "exportaddon", "-i", "simple", "-o", "exported"],
     note:
-      "exportaddon is a deprecated name for `export addon`: it prints the same --json record on stdout, and a " +
-      "deprecation warning on stderr, even with -q.",
+      "The one-word exportaddon command was removed; scripts that still call it get this error, which names " +
+      "`export addon`, with nothing on stdout even with --json.",
   },
 
   { id: "deploy-folder", args: ["deploy", "folder", "-i", "simple", "-o", "deployed"] },

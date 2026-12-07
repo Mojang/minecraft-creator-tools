@@ -13,6 +13,7 @@
  */
 
 import { z } from "zod";
+import { CONTENT_NAMESPACE_PATTERN, CONTENT_NAMESPACE_RULE } from "./IContentMetaSchema";
 
 // ============================================================================
 // TEXTURE AND GEOMETRY SCHEMAS (reusing existing patterns)
@@ -386,10 +387,19 @@ export const EntityTypeSchema = z
     appearance: EntityAppearanceSchema.optional().describe("Appearance specification"),
     families: z.array(z.string()).optional().describe("Entity type families"),
 
-    hostile: z.boolean().optional().describe("Is hostile to players?"),
-    tameable: z.union([z.boolean(), TameableConfigSchema]).optional().describe("Can be tamed"),
-    rideable: z.union([z.boolean(), RideableConfigSchema]).optional().describe("Can be ridden"),
-    breedable: z.union([z.boolean(), BreedableConfigSchema]).optional().describe("Can be bred"),
+    hostile: z.boolean().optional().describe("Is hostile to players? Only applied through the 'hostile' trait."),
+    tameable: z
+      .union([z.boolean(), TameableConfigSchema])
+      .optional()
+      .describe("Can be tamed. Only applied through the 'tameable' trait, which uses its own defaults."),
+    rideable: z
+      .union([z.boolean(), RideableConfigSchema])
+      .optional()
+      .describe("Can be ridden. Only applied through the 'rideable' trait, which uses its own defaults."),
+    breedable: z
+      .union([z.boolean(), BreedableConfigSchema])
+      .optional()
+      .describe("Can be bred. Only applied through the 'breedable' trait, which uses its own defaults."),
 
     // Native components (full control)
     components: z.record(z.any()).optional().describe("Native Minecraft components (override traits)"),
@@ -397,9 +407,15 @@ export const EntityTypeSchema = z
     events: z.record(z.any()).optional().describe("Events for component group changes"),
 
     // Resources
-    geometry: GeometrySpecSchema.optional().describe("Custom geometry"),
-    texture: TextureSpecSchema.optional().describe("Custom texture"),
-    sounds: EntitySoundsSchema.optional().describe("Sound definitions"),
+    geometry: GeometrySpecSchema.optional().describe(
+      "Custom geometry. Not generated yet: the tool ignores it with a warning. Use appearance.bodyType or designModel."
+    ),
+    texture: TextureSpecSchema.optional().describe(
+      "Custom texture. Not generated yet: the tool ignores it with a warning. Use appearance colors and textureStyle."
+    ),
+    sounds: EntitySoundsSchema.optional().describe(
+      "Sound definitions. Not generated yet: the tool ignores it with a warning."
+    ),
 
     // Spawning
     spawning: SpawnConfigSchema.optional().describe("Inline spawn rule"),
@@ -504,19 +520,28 @@ export const BlockTypeSchema = z
       .describe(
         "Map color (hex). Also used as the fallback color for the auto-generated placeholder texture when 'texture' is not provided."
       ),
-    shape: BlockShapeSchema.optional().describe("Block shape"),
+    shape: BlockShapeSchema.optional().describe(
+      "Block shape. Not generated yet: the tool ignores it with a warning. Use a shape trait such as slab or stairs."
+    ),
     drops: z.array(DropSchema).optional().describe("What drops when mined"),
 
     texture: BlockTextureSchema.optional().describe(
       "Texture specification. If omitted, a placeholder is generated from mapColor."
     ),
-    geometry: GeometrySpecSchema.optional().describe("Custom geometry"),
+    geometry: GeometrySpecSchema.optional().describe(
+      "Custom geometry. Not generated yet: the tool ignores it with a warning. Name a model's identifier in components['minecraft:geometry']."
+    ),
     sounds: BlockSoundSchema.optional().describe("Sound set"),
 
     components: z.record(z.unknown()).optional().describe("Native Minecraft components"),
     permutations: z.array(z.record(z.unknown())).optional().describe("Block state permutations"),
     states: z.record(z.union([z.array(z.boolean()), z.array(z.number()), z.array(z.string())])).optional(),
-    events: z.record(z.unknown()).optional(),
+    events: z
+      .record(z.unknown())
+      .optional()
+      .describe(
+        "Block events no longer run in Minecraft; the tool ignores them with a warning. Use a script custom component."
+      ),
   })
   .describe("Block type definition");
 
@@ -564,17 +589,32 @@ export const FoodEffectSchema = z.object({
  */
 export const FoodPropertiesSchema = z.object({
   nutrition: z.number().int().describe("Hunger points restored"),
-  saturation: z.number().optional().describe("Saturation modifier"),
+  saturation: z.number().optional().describe("Saturation modifier. Default: 0.6"),
   canAlwaysEat: z.boolean().optional().describe("Can eat when full"),
-  effects: z.array(FoodEffectSchema).optional().describe("Status effects when eaten"),
+  effects: z
+    .array(FoodEffectSchema)
+    .optional()
+    .describe(
+      "Status effects when eaten. Written to minecraft:food, but current item formats don't apply them there (the tool warns); apply them from a script with an onConsume custom component."
+    ),
 });
 
 /**
  * Tool properties.
  */
 export const ToolPropertiesSchema = z.object({
-  miningSpeed: z.number().optional().describe("Mining speed multiplier"),
-  miningLevel: z.enum(["wood", "stone", "iron", "diamond", "netherite"]).optional(),
+  miningSpeed: z
+    .number()
+    .optional()
+    .describe(
+      "Mining speed multiplier. Not generated yet: the tool ignores it with a warning. Set minecraft:digger in components."
+    ),
+  miningLevel: z
+    .enum(["wood", "stone", "iron", "diamond", "netherite"])
+    .optional()
+    .describe(
+      "Mining tier. Not generated yet: the tool ignores it with a warning. Add a tier tag such as minecraft:iron_tier in components."
+    ),
   durability: z.number().int().describe("Tool durability"),
 });
 
@@ -583,9 +623,12 @@ export const ToolPropertiesSchema = z.object({
  */
 export const WeaponPropertiesSchema = z.object({
   damage: z.number().describe("Attack damage"),
-  attackSpeed: z.number().optional().describe("Attacks per second"),
+  attackSpeed: z
+    .number()
+    .optional()
+    .describe("Attacks per second. Not generated yet: the tool ignores it with a warning."),
   durability: z.number().int().optional().describe("Weapon durability"),
-  knockback: z.number().optional().describe("Knockback amount"),
+  knockback: z.number().optional().describe("Knockback amount. Not generated yet: the tool ignores it with a warning."),
 });
 
 /**
@@ -595,7 +638,7 @@ export const ArmorPropertiesSchema = z.object({
   defense: z.number().int().describe("Defense points"),
   slot: z.enum(["helmet", "chestplate", "leggings", "boots"]).describe("Armor slot"),
   durability: z.number().int().describe("Armor durability"),
-  toughness: z.number().optional().describe("Armor toughness"),
+  toughness: z.number().optional().describe("Armor toughness. Not generated yet: the tool ignores it with a warning."),
 });
 
 /**
@@ -657,10 +700,17 @@ export const ItemTypeSchema = z
           "(2) ITextureSpec with 'file' = same as (1); (3) ITextureSpec with 'generate' and/or 'pixelArt' = procedurally generated placeholder. " +
           "If this field is omitted entirely, a placeholder is auto-generated from 'traits' + 'color'."
       ),
-    geometry: GeometrySpecSchema.optional().describe("3D model when held"),
+    geometry: GeometrySpecSchema.optional().describe(
+      "3D model when held. Not generated yet: the tool ignores it with a warning. Add an attachable yourself."
+    ),
 
     components: z.record(z.any()).optional().describe("Native Minecraft components"),
-    events: z.record(z.any()).optional(),
+    events: z
+      .record(z.any())
+      .optional()
+      .describe(
+        "Item events no longer run in Minecraft; the tool ignores them with a warning. Use a script custom component."
+      ),
   })
   .describe("Item type definition");
 
@@ -984,9 +1034,19 @@ export const RecipeSchema = z
       .string()
       .optional()
       .describe("Input item for type='furnace' / 'brewing' / 'smithing'. Ignored for shaped/shapeless."),
-    experience: z.number().optional().describe("XP reward for type='furnace'. Ignored for other types."),
-    cookTime: z.number().int().optional().describe("Cook time (ticks) for type='furnace'. Ignored for other types."),
-    unlocksWith: z.array(z.string()).optional().describe("Items that unlock recipe in the recipe book."),
+    experience: z
+      .number()
+      .optional()
+      .describe("XP reward for type='furnace'. Not generated yet: the tool ignores it with a warning."),
+    cookTime: z
+      .number()
+      .int()
+      .optional()
+      .describe("Cook time (ticks) for type='furnace'. Not generated yet: the tool ignores it with a warning."),
+    unlocksWith: z
+      .array(z.string())
+      .optional()
+      .describe("Items that unlock the recipe in the recipe book. Written for shaped and shapeless recipes."),
   })
   .describe("Recipe definition. See the RecipeSchema comment for which fields apply to each `type`.");
 
@@ -1074,6 +1134,7 @@ export const MinecraftContentSchema = z
     schemaVersion: z.literal("1.0.0").describe("Schema version"),
     namespace: z
       .string()
+      .regex(CONTENT_NAMESPACE_PATTERN, `A namespace must ${CONTENT_NAMESPACE_RULE}`)
       .optional()
       .describe("Namespace for all content (e.g., 'orc_dungeon'). Optional if adding to existing project"),
     displayName: z.string().optional().describe("Human-readable pack name"),
@@ -1108,3 +1169,34 @@ export type Feature = z.infer<typeof FeatureSchema>;
 export type LootTable = z.infer<typeof LootTableSchema>;
 export type Recipe = z.infer<typeof RecipeSchema>;
 export type SpawnRule = z.infer<typeof SpawnRuleSchema>;
+
+/**
+ * A copy of `schema` whose objects keep keys they don't define instead of dropping them. The MCP server
+ * registers this copy for createMinecraftContent, so the tool still sees fields it doesn't know and can warn
+ * about them; it then parses with the schema itself. Descriptions and constraints are kept, so agents see the
+ * same documentation.
+ */
+export function keepUnknownKeys(schema: z.ZodTypeAny): z.ZodTypeAny {
+  if (schema instanceof z.ZodObject) {
+    const shape = Object.fromEntries(
+      Object.entries(schema.shape as z.ZodRawShape).map(([key, value]) => [key, keepUnknownKeys(value)])
+    );
+    return new z.ZodObject({ ...schema._def, shape: () => shape, unknownKeys: "passthrough" });
+  }
+  if (schema instanceof z.ZodArray) {
+    return new z.ZodArray({ ...schema._def, type: keepUnknownKeys(schema.element) });
+  }
+  if (schema instanceof z.ZodOptional) {
+    return new z.ZodOptional({ ...schema._def, innerType: keepUnknownKeys(schema.unwrap()) });
+  }
+  if (schema instanceof z.ZodNullable) {
+    return new z.ZodNullable({ ...schema._def, innerType: keepUnknownKeys(schema.unwrap()) });
+  }
+  if (schema instanceof z.ZodUnion) {
+    return new z.ZodUnion({ ...schema._def, options: schema.options.map(keepUnknownKeys) });
+  }
+  if (schema instanceof z.ZodRecord) {
+    return new z.ZodRecord({ ...schema._def, valueType: keepUnknownKeys(schema.valueSchema) });
+  }
+  return schema;
+}

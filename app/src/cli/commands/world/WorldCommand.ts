@@ -1,6 +1,7 @@
 import { Command as Commander, Option } from "commander";
 import { ICommand, ICommandMetadata, CommandBase } from "../../core/ICommand";
 import { ICommandContext, ErrorCodes } from "../../core/ICommandContext";
+import { JsonProjectResults } from "../../core/JsonProjectResults";
 import { TaskType } from "../../ClUtils";
 import MCWorld from "../../../minecraft/MCWorld";
 import StorageUtilities from "../../../storage/StorageUtilities";
@@ -82,24 +83,28 @@ export class WorldCommand extends CommandBase implements ICommand {
     const { projects, log } = context;
     const isEnsure = context.mode === "set";
 
-    for (const project of projects) {
-      const itemsCopy = project.getItemsCopy();
-      let foundWorld = false;
+    // One record per world; a project with two worlds, or two projects, get one envelope.
+    const results = new JsonProjectResults(context, "world", { perRecord: true });
+    try {
+      for (const project of projects) {
+        const itemsCopy = project.getItemsCopy();
+        let foundWorld = false;
 
-      for (const item of itemsCopy) {
-        if (item.isWorld) {
-          await this.processWorld(item, context, log, isEnsure);
-          foundWorld = true;
+        for (const item of itemsCopy) {
+          if (item.isWorld) {
+            await results.track(project.name, () => this.processWorld(item, context, log, results, isEnsure));
+            foundWorld = true;
+          }
+        }
+
+        // If mode is "set" and no world was found, create a new one
+        if (isEnsure && !foundWorld && context.outputFolder) {
+          await results.track(project.name, () => this.createAndProcessNewWorld(project, context, log, results));
         }
       }
-
-      // If mode is "set" and no world was found, create a new one
-      if (isEnsure && !foundWorld && context.outputFolder) {
-        await this.createAndProcessNewWorld(project, context, log);
-      }
+    } finally {
+      results.emit();
     }
-
-    return;
   }
 
   /**
@@ -108,7 +113,8 @@ export class WorldCommand extends CommandBase implements ICommand {
   private async createAndProcessNewWorld(
     project: any, // Using any to avoid circular dependency issues
     context: ICommandContext,
-    log: { info: (msg: string) => void; error: (msg: string) => void }
+    log: { info: (msg: string) => void; error: (msg: string) => void },
+    results: JsonProjectResults
   ): Promise<void> {
     const wcf = await project.ensureWorldContainer();
 
@@ -160,7 +166,7 @@ export class WorldCommand extends CommandBase implements ICommand {
         await pi.loadContent();
       }
 
-      await this.processWorld(pi, context, log, true);
+      await this.processWorld(pi, context, log, results, true);
     }
   }
 
@@ -168,6 +174,7 @@ export class WorldCommand extends CommandBase implements ICommand {
     item: ProjectItem,
     context: ICommandContext,
     log: { info: (msg: string) => void; error: (msg: string) => void },
+    results: JsonProjectResults,
     isSettable: boolean = false
   ): Promise<void> {
     const mcworld: MCWorld | undefined = await item.getManager();
@@ -204,18 +211,17 @@ export class WorldCommand extends CommandBase implements ICommand {
 
     if (context.json) {
       // CI/automation friendly: emit world metadata as structured JSON.
-      context.log.data(
-        JSON.stringify({
-          schemaVersion: "1.0.0",
-          command: "world",
-          world: {
-            name: mcworld.name,
-            path: item.projectPath,
-            betaApis: mcworld.betaApisExperiment ?? null,
-            dataDrivenItems: mcworld.levelData?.dataDrivenItemsExperiment ?? null,
-          },
-        })
-      );
+      const record = {
+        schemaVersion: "1.0.0",
+        command: "world",
+        world: {
+          name: mcworld.name,
+          path: item.projectPath,
+          betaApis: mcworld.betaApisExperiment ?? null,
+          dataDrivenItems: mcworld.levelData?.dataDrivenItemsExperiment ?? null,
+        },
+      };
+      results.add(record, { inEnvelope: { ...record, project: item.project.name } });
       return;
     }
 

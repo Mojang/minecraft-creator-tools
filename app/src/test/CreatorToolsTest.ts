@@ -16,7 +16,11 @@ import ProjectItem from "../app/ProjectItem";
 import { ProjectItemType, ProjectItemStorageType } from "../app/IProjectItemData";
 import ProjectUtilities from "../app/ProjectUtilities";
 import ProjectItemUtilities from "../app/ProjectItemUtilities";
-import { defaultValidationReportExcludedTestIds, ensureReportJsonMatchesScenario, folderMatches } from "./TestUtilities";
+import {
+  defaultValidationReportExcludedTestIds,
+  ensureReportJsonMatchesScenario,
+  folderMatches,
+} from "./TestUtilities";
 import TestPaths, { ITestEnvironment } from "./TestPaths";
 import ProjectInfoSet from "../info/ProjectInfoSet";
 import { ProjectInfoSuite } from "../info/IProjectInfoData";
@@ -2558,7 +2562,8 @@ describe("JsonUtilities - Comment Preservation", () => {
 
     const jsonWithTrailingComma = `{
   // comment
-  "items": ["a", "b", ],
+  "items": ["a", "b", /* last */ ],
+  "separator": "[ ,]",
   "name": "test",
 }`;
 
@@ -2569,6 +2574,7 @@ describe("JsonUtilities - Comment Preservation", () => {
     const parsed = JsonUtilities.parseJsonWithComments(fixed);
 
     expect(parsed).to.have.property("name", "test");
+    expect(parsed).to.have.property("separator", "[ ,]");
     expect((parsed as any).items).to.deep.equal(["a", "b"]);
 
     // Should preserve comments

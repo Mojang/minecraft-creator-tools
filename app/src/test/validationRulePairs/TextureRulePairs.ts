@@ -109,6 +109,7 @@ const overrideCountFor = (percent: number) => Math.ceil(percent * vanillaEntryCo
 // ---------------------------------------------------------------------------
 
 const LoosePath = `${RpRoot}/textures/environment/harness_env.png`;
+const SubpackLoosePath = `${RpRoot}/subpacks/sub_a/textures/environment/harness_env.png`;
 const AtlasTexturePath = `${RpRoot}/textures/blocks/harness_big.png`;
 
 /** terrain_texture.json that makes textures/blocks/harness_big block-related (atlassed). */
@@ -226,13 +227,14 @@ const textureImagePairs: ValidationRuleCoveragePair[] = [
     acceptingDescription:
       "Add-on with total texture memory exactly at the 150 MiB base budget; TEXTUREIMAGE:403 must stay quiet.",
     acceptingFiles: { [LoosePath]: atBudgetPng(150) },
-    rejectingDescription: "Add-on with total texture memory over the 150 MiB base budget; TEXTUREIMAGE:403 must flag it.",
+    rejectingDescription:
+      "Add-on with total texture memory over the 150 MiB base budget; TEXTUREIMAGE:403 must flag it.",
     rejectingFiles: { [LoosePath]: overBudgetPng(150) },
     expectation: {
       severity: InfoItemType.error,
       count: 1,
       message: "not using subpacks to target specific tiers",
-      data: (dimensionsForMiB[150][0] * (dimensionsForMiB[150][1] + 1)) * 4,
+      data: dimensionsForMiB[150][0] * (dimensionsForMiB[150][1] + 1) * 4,
     },
   }),
 
@@ -396,6 +398,29 @@ const textureImagePairs: ValidationRuleCoveragePair[] = [
     })
   ),
 
+  // The game clamps a memory_performance_tier above 5 to tier 5, so a subpack at tier 6 is checked
+  // against the tier 5 budget. Its texture overrides a tiny base texture, so only the subpack can
+  // exceed the budget.
+  texImagePair({
+    ruleIndex: 425,
+    slug: "tier-6-clamped",
+    baseFiles: {
+      ...minimalBpFiles(bpManifest(addOnPackOptions)),
+      [RpManifestPath]: addOnRpManifestWithSubpackTier(6),
+      [LoosePath]: tinyPng,
+    },
+    acceptingDescription:
+      "Tier 6 subpack texture at exactly the 800 MiB tier 5 budget; TEXTUREIMAGE:425 must stay quiet.",
+    acceptingFiles: { [SubpackLoosePath]: atBudgetPng(800) },
+    rejectingDescription: "Tier 6 subpack texture over the tier 5 budget; TEXTUREIMAGE:425 must flag it.",
+    rejectingFiles: { [SubpackLoosePath]: overBudgetPng(800) },
+    expectation: {
+      severity: InfoItemType.error,
+      count: 1,
+      message: "at tier 5",
+    },
+  }),
+
   // Tier budget warnings (440+tier): texture-pack-shaped content whose total
   // memory crosses each tier's budget.
   ...TexturePackTierBudgetsMiB.map((budgetMiB, tier) =>
@@ -423,8 +448,7 @@ const textureImagePairs: ValidationRuleCoveragePair[] = [
     ruleIndex: 460,
     slug: "vanilla-override-gap",
     baseFiles: { ...minimalRpFiles(), ...overrideFiles(overrideKeys.slice(0, overrideKeys.length - 1)) },
-    acceptingDescription:
-      "Texture pack overriding every vanilla game texture; TEXTUREIMAGE:460 must stay quiet.",
+    acceptingDescription: "Texture pack overriding every vanilla game texture; TEXTUREIMAGE:460 must stay quiet.",
     acceptingFiles: overrideFiles(overrideKeys.slice(overrideKeys.length - 1)),
     rejectingDescription:
       "Texture pack overriding all but one vanilla game texture; TEXTUREIMAGE:460 must warn about the gap.",

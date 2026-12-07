@@ -6,7 +6,7 @@
  *   - ProjectUtilities.ensureGeneratedWith stamps behavior and resource pack manifests in every
  *     edit mode, keeps comments and existing metadata, and doesn't rewrite a manifest twice.
  *   - Each tool command scope maps to the right tool name.
- *   - The MCP createMinecraftContent manifest writer stamps `mctoolsmcp` and keeps existing metadata.
+ *   - The MCP createMinecraftContent manifest merge stamps `mctoolsmcp` and keeps the existing manifest.
  */
 
 import { assert } from "chai";
@@ -17,7 +17,8 @@ import Project, { ProjectAutoDeploymentMode } from "../app/Project";
 import ProjectUtilities from "../app/ProjectUtilities";
 import { ProjectEditPreference } from "../app/IProjectData";
 import { GeneratedWithTools } from "../minecraft/ManifestGeneratedWith";
-import MinecraftMcpServer from "../local/MinecraftMcpServer";
+import { mergeManifest } from "../local/GeneratedContentFolderWriter";
+import { parseJsonWithComments, stringifyJsonWithComments } from "../core/JsonUtilities";
 import StorageUtilities from "../storage/StorageUtilities";
 import { constants } from "../core/Constants";
 import TestPaths, { ITestEnvironment } from "./TestPaths";
@@ -251,58 +252,43 @@ describe("ProjectUtilities.getGeneratedWithToolForScope", () => {
   }
 });
 
-describe("MinecraftMcpServer._writeManifestPreservingUuids", () => {
-  // TypeScript-private; reach into it for targeted testing.
-  const writeManifest = (packBasePath: string, content: object) => {
-    const filesWritten: string[] = [];
-    (MinecraftMcpServer as any)._writeManifestPreservingUuids(
-      packBasePath,
-      { path: "manifest.json", pack: "behavior", type: "json", content },
-      filesWritten
-    );
-    return JSON.parse(fs.readFileSync(path.join(packBasePath, "manifest.json"), "utf-8"));
-  };
-
+describe("createMinecraftContent's manifest merge (GeneratedContentFolderWriter.mergeManifest)", () => {
   const generatedManifest = () => ({
-    format_version: 2,
-    header: { name: "Gen", uuid: "new-header-uuid", version: [1, 0, 0] },
-    modules: [{ type: "data", uuid: "new-module-uuid", version: [1, 0, 0] }],
+    path: "manifest.json",
+    pack: "behavior" as const,
+    type: "json" as const,
+    content: {
+      format_version: 2,
+      header: { name: "Gen", uuid: "new-header-uuid", version: [1, 0, 0] },
+      modules: [{ type: "data", uuid: "new-module-uuid", version: [1, 0, 0] }],
+    },
   });
 
   it("stamps mctoolsmcp on a new manifest", () => {
-    const folder = freshFolder("mcp-new");
-    const written = writeManifest(folder, generatedManifest());
+    const written = mergeManifest(undefined, generatedManifest());
+    assert.equal(written.header.uuid, "new-header-uuid");
     assert.deepEqual(written.metadata, { generated_with: { mctoolsmcp: [constants.version] } });
   });
 
-  it("keeps existing metadata and adds mctoolsmcp", () => {
-    const folder = freshFolder("mcp-existing");
-    fs.writeFileSync(
-      path.join(folder, "manifest.json"),
-      JSON.stringify({
-        format_version: 2,
-        header: { name: "Old", uuid: "old-header-uuid", version: [1, 2, 3] },
-        modules: [{ type: "data", uuid: "old-module-uuid", version: [1, 0, 0] }],
-        metadata: { authors: ["Test Author"], generated_with: { mctoolscli: ["0.0.1"] } },
-      }),
-      "utf-8"
-    );
+  it("adds a module a format 3 manifest lacks with a string version", () => {
+    const existing = {
+      format_version: 3,
+      header: { name: "Scripts", uuid: "old-header-uuid", version: "1.0.0" },
+      modules: [{ type: "script", uuid: "old-module-uuid", version: "1.0.0", entry: "scripts/main.js" }],
+    };
 
-    const written = writeManifest(folder, generatedManifest());
-    assert.equal(written.header.uuid, "old-header-uuid");
-    assert.equal(written.modules[0].uuid, "old-module-uuid");
-    assert.deepEqual(written.metadata.authors, ["Test Author"]);
-    assert.deepEqual(written.metadata.generated_with, {
-      mctoolscli: ["0.0.1"],
-      mctoolsmcp: [constants.version],
-    });
+    const written = mergeManifest(existing, generatedManifest());
+    assert.deepEqual(
+      written.modules.map((m: any) => [m.type, m.version]),
+      [
+        ["script", "1.0.0"],
+        ["data", "1.0.0"],
+      ]
+    );
   });
 
-  it("reads an existing manifest that has comments and keeps its identifiers and metadata", () => {
-    const folder = freshFolder("mcp-existing-commented");
-    fs.writeFileSync(
-      path.join(folder, "manifest.json"),
-      `{
+  it("keeps an existing manifest, comments included, and adds mctoolsmcp to its metadata", () => {
+    const existing = parseJsonWithComments(`{
   // root comment
   "format_version": 2,
   "header": {
@@ -318,27 +304,18 @@ describe("MinecraftMcpServer._writeManifestPreservingUuids", () => {
     "license": "MIT",
     "generated_with": { "blockbench": ["4.8.0"] },
   }
-}`,
-      "utf-8"
-    );
+}`);
 
-    const written = writeManifest(folder, generatedManifest());
-    assert.equal(written.header.uuid, "old-header-uuid");
-    assert.deepEqual(written.header.version, [1, 2, 3]);
-    assert.equal(written.modules[0].uuid, "old-module-uuid");
+    const text = stringifyJsonWithComments(mergeManifest(existing, generatedManifest()));
+    const written = JSON.parse(JSON.stringify(parseJsonWithComments(text)));
+
+    assert.include(text, "// header comment");
+    assert.deepEqual(written.header, { name: "Old", uuid: "old-header-uuid", version: [1, 2, 3] });
+    assert.deepEqual(written.modules, [{ type: "data", uuid: "old-module-uuid", version: [1, 0, 0] }]);
     assert.deepEqual(written.metadata, {
       authors: ["Test Author"],
       license: "MIT",
       generated_with: { blockbench: ["4.8.0"], mctoolsmcp: [constants.version] },
     });
-  });
-
-  it("writes a fresh stamped manifest when the existing one isn't valid JSON", () => {
-    const folder = freshFolder("mcp-existing-malformed");
-    fs.writeFileSync(path.join(folder, "manifest.json"), `{ "header": { "uuid": `, "utf-8");
-
-    const written = writeManifest(folder, generatedManifest());
-    assert.equal(written.header.uuid, "new-header-uuid");
-    assert.deepEqual(written.metadata, { generated_with: { mctoolsmcp: [constants.version] } });
   });
 });

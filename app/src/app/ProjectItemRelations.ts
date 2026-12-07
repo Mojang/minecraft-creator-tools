@@ -27,6 +27,7 @@ import SpawnRulesBehaviorDefinition from "../minecraft/SpawnRulesBehaviorDefinit
 import TerrainTextureCatalogDefinition from "../minecraft/TerrainTextureCatalogDefinition";
 import TextureDefinition from "../minecraft/TextureDefinition";
 import TextureSetDefinition from "../minecraft/TextureSetDefinition";
+import TypeScriptDefinition from "../minecraft/TypeScriptDefinition";
 import { ProjectItemType } from "./IProjectItemData";
 import Project from "./Project";
 import ProjectItem from "./ProjectItem";
@@ -39,34 +40,45 @@ interface IDefinitionHandler {
 
 type EnsureOnFileMethod<T> = (file: any) => Promise<T | undefined>;
 
-const ITEM_TYPE_CONFIG = new Map<ProjectItemType, { ensureOnFile: EnsureOnFileMethod<IDefinitionHandler> }>([
-  [ProjectItemType.entityTypeBehavior, EntityTypeDefinition],
-  [ProjectItemType.itemTypeBehavior, ItemTypeDefinition],
-  [ProjectItemType.blockTypeBehavior, BlockTypeDefinition],
-  [ProjectItemType.entityTypeResource, EntityTypeResourceDefinition],
-  [ProjectItemType.skinCatalogJson, SkinCatalogDefinition],
-  [ProjectItemType.lootTableBehavior, LootTableBehaviorDefinition],
-  [ProjectItemType.particleJson, ParticleEffectResourceDefinition],
-  [ProjectItemType.uiJson, JsonUIResourceDefinition],
-  [ProjectItemType.attachableResourceJson, AttachableResourceDefinition],
-  [ProjectItemType.itemTextureJson, ItemTextureCatalogDefinition],
-  [ProjectItemType.terrainTextureCatalogResourceJson, TerrainTextureCatalogDefinition],
-  [ProjectItemType.soundDefinitionCatalog, SoundDefinitionCatalogDefinition],
-  [ProjectItemType.musicDefinitionJson, MusicDefinitionCatalogDefinition],
-  [ProjectItemType.soundCatalog, SoundCatalogDefinition],
-  [ProjectItemType.recipeBehavior, RecipeBehaviorDefinition],
-  [ProjectItemType.spawnRuleBehavior, SpawnRulesBehaviorDefinition],
-  [ProjectItemType.jigsawStructureSet, JigsawStructureSetDefinition],
-  [ProjectItemType.jigsawStructure, JigsawStructureDefinition],
-  [ProjectItemType.jigsawTemplatePool, JigsawTemplatePoolDefinition],
-  [ProjectItemType.jigsawProcessorList, JigsawProcessorListDefinition],
-  [ProjectItemType.flipbookTexturesJson, FlipbookTextureCatalogDefinition],
-  [ProjectItemType.textureSetJson, TextureSetDefinition],
-  [ProjectItemType.texture, TextureDefinition],
-  [ProjectItemType.biomeBehavior, BiomeBehaviorDefinition],
-  [ProjectItemType.featureBehavior, FeatureDefinition],
-  [ProjectItemType.featureRuleBehavior, FeatureRuleDefinition],
-]);
+type DefinitionClass = { ensureOnFile: EnsureOnFileMethod<IDefinitionHandler> };
+type ItemTypeConfig = Map<ProjectItemType, DefinitionClass>;
+
+let itemTypeConfig: ItemTypeConfig | undefined;
+
+// Built on first use rather than at import: a definition that imports app modules (TypeScriptDefinition does) can
+// still be loading when this module runs, and a map built then would hold undefined for it.
+const getItemTypeConfig = (): ItemTypeConfig =>
+  (itemTypeConfig ??= new Map<ProjectItemType, DefinitionClass>([
+    [ProjectItemType.entityTypeBehavior, EntityTypeDefinition],
+    [ProjectItemType.itemTypeBehavior, ItemTypeDefinition],
+    [ProjectItemType.blockTypeBehavior, BlockTypeDefinition],
+    [ProjectItemType.entityTypeResource, EntityTypeResourceDefinition],
+    [ProjectItemType.skinCatalogJson, SkinCatalogDefinition],
+    [ProjectItemType.lootTableBehavior, LootTableBehaviorDefinition],
+    [ProjectItemType.particleJson, ParticleEffectResourceDefinition],
+    [ProjectItemType.uiJson, JsonUIResourceDefinition],
+    [ProjectItemType.attachableResourceJson, AttachableResourceDefinition],
+    [ProjectItemType.itemTextureJson, ItemTextureCatalogDefinition],
+    [ProjectItemType.terrainTextureCatalogResourceJson, TerrainTextureCatalogDefinition],
+    [ProjectItemType.soundDefinitionCatalog, SoundDefinitionCatalogDefinition],
+    [ProjectItemType.musicDefinitionJson, MusicDefinitionCatalogDefinition],
+    [ProjectItemType.soundCatalog, SoundCatalogDefinition],
+    [ProjectItemType.recipeBehavior, RecipeBehaviorDefinition],
+    [ProjectItemType.spawnRuleBehavior, SpawnRulesBehaviorDefinition],
+    [ProjectItemType.jigsawStructureSet, JigsawStructureSetDefinition],
+    [ProjectItemType.jigsawStructure, JigsawStructureDefinition],
+    [ProjectItemType.jigsawTemplatePool, JigsawTemplatePoolDefinition],
+    [ProjectItemType.jigsawProcessorList, JigsawProcessorListDefinition],
+    [ProjectItemType.flipbookTexturesJson, FlipbookTextureCatalogDefinition],
+    [ProjectItemType.textureSetJson, TextureSetDefinition],
+    [ProjectItemType.texture, TextureDefinition],
+    [ProjectItemType.biomeBehavior, BiomeBehaviorDefinition],
+    [ProjectItemType.featureBehavior, FeatureDefinition],
+    [ProjectItemType.featureRuleBehavior, FeatureRuleDefinition],
+    [ProjectItemType.ts, TypeScriptDefinition],
+    [ProjectItemType.js, TypeScriptDefinition],
+    [ProjectItemType.catalogIndexJs, TypeScriptDefinition],
+  ]));
 
 export type RelationsProgressCallback = (message: string, percent?: number) => void;
 
@@ -93,7 +105,7 @@ export default class ProjectItemRelations {
     }
 
     // Only process items that have relation handlers - skip the rest
-    const itemsToProcess = items.filter((item) => ITEM_TYPE_CONFIG.has(item.itemType));
+    const itemsToProcess = items.filter((item) => getItemTypeConfig().has(item.itemType));
     const totalItems = itemsToProcess.length;
 
     if (totalItems === 0) {
@@ -140,7 +152,7 @@ export default class ProjectItemRelations {
 
   static async calculateForItems(items: ProjectItem[], onProgress?: RelationsProgressCallback) {
     // Only process items that have relation handlers
-    const itemsToProcess = items.filter((item) => ITEM_TYPE_CONFIG.has(item.itemType));
+    const itemsToProcess = items.filter((item) => getItemTypeConfig().has(item.itemType));
     const totalItems = itemsToProcess.length;
 
     if (totalItems === 0) {
@@ -179,7 +191,7 @@ export default class ProjectItemRelations {
   static async calculateForItem(item: ProjectItem, index?: RelationsIndex) {
     const project = item.project;
 
-    const handlerClass = ITEM_TYPE_CONFIG.get(item.itemType);
+    const handlerClass = getItemTypeConfig().get(item.itemType);
 
     if (handlerClass) {
       await item.ensureStorage();

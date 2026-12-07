@@ -156,7 +156,7 @@ export default class ToolCommandRequestGuard {
         return `The server API doesn't accept file or folder paths. Leave out the "${name}" argument.`;
       }
 
-      const problem = isWriteCommand ? ToolCommandRequestGuard._nameProblem(request.args[i]) : undefined;
+      const problem = isWriteCommand ? ToolCommandRequestGuard.nameProblem(request.args[i]) : undefined;
 
       if (problem) {
         return ToolCommandRequestGuard._nameError(`"${name}"`, problem);
@@ -184,7 +184,7 @@ export default class ToolCommandRequestGuard {
         const texts = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
 
         for (const text of texts) {
-          const problem = ToolCommandRequestGuard._nameProblem(text);
+          const problem = ToolCommandRequestGuard.nameProblem(text);
 
           if (problem) {
             return ToolCommandRequestGuard._nameError(`the "${flag.name}" flag`, problem);
@@ -196,8 +196,11 @@ export default class ToolCommandRequestGuard {
     return undefined;
   }
 
-  /** Why text can't be a file or folder name (see the file header), or undefined when it can. */
-  private static _nameProblem(text: string): string | undefined {
+  /**
+   * Why text can't be a file or folder name (see the file header), or undefined when it can. The MCP project tools
+   * use it too, for names they turn into files (MinecraftMcpServer._resolveProjectFolder).
+   */
+  static nameProblem(text: string): string | undefined {
     if (PATH_CHARACTERS.test(text)) {
       return "contain /, \\, :, <, or >";
     }

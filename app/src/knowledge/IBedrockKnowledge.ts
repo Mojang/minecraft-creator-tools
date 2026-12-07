@@ -39,6 +39,35 @@ export interface IBedrockKnowledge {
   commandEnums: { [enumName: string]: IKnowledgeCommandEnum };
   molang: IKnowledgeMolang;
   vanilla: IKnowledgeVanillaData;
+  /**
+   * Components that the engine's JSON schemas (bedrock-samples metadata/json_schemas) mark deprecated.
+   * Absent from snapshots built before this field existed, and from sources without JSON schemas.
+   */
+  deprecatedComponents?: IKnowledgeDeprecatedComponents;
+}
+
+/** Definition kinds whose components the knowledge tracks deprecations for. */
+export const DEPRECATION_DEFINITION_KINDS = ["block", "entity", "item"] as const;
+
+export type KnowledgeDefinitionKind = (typeof DEPRECATION_DEFINITION_KINDS)[number];
+
+export type IKnowledgeDeprecatedComponents = { [K in KnowledgeDefinitionKind]: IKnowledgeDeprecatedComponent[] };
+
+export interface IKnowledgeDeprecatedComponent {
+  /** Component name, e.g. "minecraft:on_interact". */
+  name: string;
+  /**
+   * The oldest format_version whose engine schema marks the component deprecated, after the newest one
+   * that lists it as current. The engine only publishes schemas for recent versions, so a component
+   * deprecated long ago is dated from the oldest published schema: it's deprecated from this version at
+   * the latest, and may have been deprecated earlier.
+   */
+  sinceFormatVersion: string;
+  /**
+   * The newest format_version whose engine schema lists the component as current, when one does. Then
+   * sinceFormatVersion is exact; without it, sinceFormatVersion is only the oldest published schema.
+   */
+  currentUntilFormatVersion?: string;
 }
 
 export interface IKnowledgeCommandEnum {

@@ -1,21 +1,21 @@
-$ mct --json -q exportaddon -i simple -o exported
+$ mct --json exportaddon -i simple -o exported
 cwd: <work>
-exit code: 0
-note: exportaddon is a deprecated name for `export addon`: it prints the same --json record on stdout, and a deprecation warning on stderr, even with -q.
+exit code: 1
+note: The one-word exportaddon command was removed; scripts that still call it get this error, which names `export addon`, with nothing on stdout even with --json.
 
-stdout:
-{"schemaVersion":"2.0.0","command":"export addon","project":"simple","success":true,"outputPath":"<work>/exported/simple.mcpack","format":"mcpack","extension":".mcpack","bytes":10571}
+stdout: (empty)
 
 stderr:
-Warning: `mct exportaddon` is deprecated and will be removed in Creator Tools 0.23.0. Use `mct export addon` instead.
+error: unknown command "exportaddon" for "mct"
 
-files under <work>:
-  created exported/simple.mcpack
+The `exportaddon` command was removed. Use `mct export addon` instead, with the same arguments and flags.
 
-files under <data-dir>:
-  created cli/
-  created server/envprefs/
-  created server/packCache/
-  created worlds/
+Usage:  mct export addon [flags]
+
+Run `mct help export addon` for more information.
+
+files under <work>: (none)
+
+files under <data-dir>: (none)
 
 network requests: (none)

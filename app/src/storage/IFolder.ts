@@ -42,6 +42,19 @@ export default interface IFolder extends IStorageObject {
    */
   loadFailed?: boolean;
 
+  /**
+   * Names of entries the last listing left out because they're symbolic links (NodeStorage.skipSymbolicLinks), so a
+   * check can tell "not there" from "there, but not followed". Only NodeFolder sets it.
+   */
+  linkedEntryNames?: string[];
+
+  /**
+   * Whether saving the folder's listing keeps entries that other writers (such as other browser
+   * tabs) added since this folder loaded, instead of replacing them with this copy's entries. Set it
+   * on listings that several tabs add to, such as the project list. Only BrowserFolder uses it.
+   */
+  mergesListingOnSave?: boolean;
+
   onFolderMoved: IEvent<IFolder, IFolderMove>;
   onChildFolderMoved: IEvent<IFolder, IFolderMove>;
 

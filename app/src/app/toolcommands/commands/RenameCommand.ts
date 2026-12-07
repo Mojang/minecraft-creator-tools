@@ -8,6 +8,7 @@
  * and cascading the rename to related files:
  *   - Entity behavior → resource entity, spawn rules
  *   - Entity resource → (file + identifier only)
+ *   - Block → blocks.json, textures, and translation (done by ProjectItem.rename; see BlockTypeRenamer)
  */
 
 import type { IToolCommandMetadata, IToolCommandResult } from "../IToolCommand";
@@ -18,8 +19,10 @@ import { ProjectItemType } from "../../IProjectItemData";
 import EntityTypeDefinition from "../../../minecraft/EntityTypeDefinition";
 import EntityTypeResourceDefinition from "../../../minecraft/EntityTypeResourceDefinition";
 import SpawnRulesBehaviorDefinition from "../../../minecraft/SpawnRulesBehaviorDefinition";
+import StorageUtilities from "../../../storage/StorageUtilities";
 import type Project from "../../Project";
 import type ProjectItem from "../../ProjectItem";
+import { FileNotMovedError } from "../../ProjectItem";
 
 export class RenameCommand extends ToolCommandBase {
   readonly metadata: IToolCommandMetadata = {
@@ -76,31 +79,50 @@ export class RenameCommand extends ToolCommandBase {
     try {
       const renamedFiles: string[] = [originalName];
 
+      // Save pending edits, such as an open editor's, first: saved afterward, they could put back what the
+      // rename changed.
+      await context.project.save();
+
       if (item.itemType === ProjectItemType.entityTypeBehavior) {
         await this._cascadeEntityBehaviorRename(context.project, item, newName, renamedFiles);
       } else if (item.itemType === ProjectItemType.entityTypeResource) {
         await this._cascadeEntityResourceRename(item, newName);
       }
 
-      // Rename the primary item's file
+      // Rename the primary item's file. A block's name is normalized, so report the name it ended up with.
       await item.rename(newName);
+
+      const resultName = StorageUtilities.getBaseFromName(item.name);
 
       await context.project.save();
 
       if (renamedFiles.length > 1) {
         context.output.success(
-          `Renamed '${originalName}' to '${newName}' (also updated: ${renamedFiles.slice(1).join(", ")})`
+          `Renamed '${originalName}' to '${resultName}' (also updated: ${renamedFiles.slice(1).join(", ")})`
         );
       } else {
-        context.output.success(`Renamed '${originalName}' to '${newName}'`);
+        context.output.success(`Renamed '${originalName}' to '${resultName}'`);
       }
-      return this.success(`Renamed ${originalName} to ${newName}`, {
+      return this.success(`Renamed ${originalName} to ${resultName}`, {
         oldName: originalName,
-        newName,
+        newName: resultName,
+        requestedName: newName,
         renamedFiles,
       });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
+      let message = error instanceof Error ? error.message : String(error);
+
+      // A block rename whose file couldn't be moved keeps its other changes, so save them. A refused rename changed
+      // nothing.
+      if (error instanceof FileNotMovedError) {
+        try {
+          await context.project.save();
+        } catch (saveError: unknown) {
+          message +=
+            " Couldn't save the changes either: " + (saveError instanceof Error ? saveError.message : saveError);
+        }
+      }
+
       return this.error("RENAME_ERROR", `Failed to rename item: ${message}`);
     }
   }

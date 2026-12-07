@@ -111,13 +111,13 @@ async function executeViaRegistry(options: any): Promise<void> {
     runOnce: options.once,
     timeout: capturedState.commandOptions.timeout,
     forceInk: capturedState.commandOptions.forceInk,
-    mcpRequireAuth: capturedState.commandOptions.mcpRequireAuth,
     logFile: capturedState.commandOptions.logFile,
     // Server passcodes
     updatepc: options.updatePasscode,
     adminpc: options.adminPasscode,
     displaypc: options.displayPasscode,
-    fullpc: options.fullReadOnlyPasscode,
+    // Commander names --full-readonly-passcode's value fullReadonlyPasscode.
+    fullpc: options.fullReadonlyPasscode,
     // Server features from captured args
     features: capturedState.args.features,
     title: capturedState.args.title,
@@ -426,11 +426,11 @@ if (!errorLevel) {
       // Set passcodes if provided via command line. A dry run doesn't save them.
       if (
         !options.dryRun &&
-        (options.displayPasscode || options.updatePasscode || options.adminPasscode || options.fullReadOnlyPasscode)
+        (options.displayPasscode || options.updatePasscode || options.adminPasscode || options.fullReadonlyPasscode)
       ) {
         await setPasscode(
           options.displayPasscode,
-          options.fullReadOnlyPasscode,
+          options.fullReadonlyPasscode,
           options.updatePasscode,
           options.adminPasscode
         );

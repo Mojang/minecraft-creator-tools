@@ -558,6 +558,8 @@
   "_project_editor.status.saved.comment": "Status message shown after a project has been saved. {projectName} is the name of the project.",
   "project_editor.status.saved_with_export_tip": "Saved ''{projectName}''. Tip: Export to download a copy you can keep or share.",
   "_project_editor.status.saved_with_export_tip.comment": "Status message shown after saving when storage is not persisted, suggesting the user export to keep a copy. {projectName} is the name of the project.",
+  "project_editor.status.save_failed": "Couldn't save ''{projectName}'': {error}",
+  "_project_editor.status.save_failed.comment": "Status message shown when saving a project fails; the project still has unsaved changes. {projectName} is the name of the project. {error} is the reason, in English.",
 
   "project_editor.export_menu.shareable_link": "Shareable Link",
   "_project_editor.export_menu.shareable_link.comment": "Export menu item to generate a sharing URL for the project",
@@ -1007,6 +1009,8 @@
   "_project_editor.props.name.comment": "Field label for the project name",
   "project_editor.props.name_placeholder": "project name",
   "_project_editor.props.name_placeholder.comment": "Placeholder text for the project name input field",
+  "project_editor.props.name_from_folder": "This project is named after its folder. Rename the folder to rename the project.",
+  "_project_editor.props.name_from_folder.comment": "Note under the disabled project name field, for a project opened from a folder that has no Creator Tools settings file to save a new name in",
   "project_editor.props.short_name": "Short Name",
   "_project_editor.props.short_name.comment": "Field label for the project short name identifier",
   "project_editor.props.namespace": "Namespace",

@@ -34,7 +34,7 @@ Pass `outputPath` as an absolute path:
 - **New project:** the project folder itself; don't add a subfolder. Use a folder that doesn't exist yet or is empty, and not one inside another project: the tool writes into a parent folder that has `behavior_packs/`, `resource_packs/`, or `package.json`. Check the `projectRoot` it returns.
 - **The project already has packs:** a new scratch folder that doesn't exist yet, such as `<project>/.mct/scratch/<id>-1` (choose another number if it exists), never the project folder. If `<project>/.mct` or `<project>/.mct/scratch` is a symbolic link, use a new folder outside the project instead. Generating into an existing project rewrites the `manifest.json` of the first behavior pack and the first resource pack it finds: it drops extra modules (such as a `script` module) and dependencies (such as `@minecraft/server`), and resets `header.name`, `format_version`, and `min_engine_version`. Then merge the new files as "Adding to an existing project" describes.
 
-The tool returns the `projectRoot` it used and the `filesWritten`; check them before you continue. Put items in `itemTypes` (each with an `icon`, step 6) and recipes in `recipes`:
+The tool returns the `projectRoot` it used and the `filesWritten`; check them before you continue. Put items in `itemTypes` and recipes in `recipes`. Give each item an `icon` as step 6 describes; this example leaves them out to stay short:
 
 ```json
 {
@@ -72,9 +72,9 @@ Pick traits by what the item does: `sword`, `pickaxe`, `axe`, `shovel`, `hoe`, `
 
 Open `behavior_packs/<pack>/items/<id>.json` and compare it with the request. Known gaps as of Creator Tools 0.18:
 
-- **Unknown fields are silently dropped.** A top-level `"damage": 9` is ignored, and the trait default is used instead. Fix the component in the generated file directly; running the tool again won't update a file that already exists.
+- **Unknown fields are ignored.** A top-level `"damage": 9` is ignored, and the trait default is used instead; the tool's warnings name each ignored field, so read them. Fix the component in the generated file directly; running the tool again won't update a file that already exists.
 - **Weapons and tools get no type tag, and tool tiers aren't applied.** Add `"minecraft:tags": { "tags": ["minecraft:is_shovel"] }` (or `is_sword`, `is_axe`, `is_pickaxe`, `is_hoe`) so the game treats the item as one. Mining tools also need a tier tag (such as `minecraft:iron_tier`) and a `minecraft:digger` speed that fits it (roughly wood 2, stone 4, iron 6, diamond 8, netherite 9); `tool.miningLevel` is ignored. Ask the user to confirm in game that blocks needing that tier (such as diamond ore for iron) drop their items.
-- **Food status effects don't work in JSON.** The generator puts `effects` in `minecraft:food`, which current item formats don't support, and sets `saturation_modifier` to a string. Remove `effects`, set `saturation_modifier` to a number (0.6 is typical), and apply the effect with an `onConsume` custom component from the add-script skill; if you don't, tell the user the effect isn't in yet.
+- **Food status effects don't work in JSON.** The generator puts `effects` in `minecraft:food`, which current item formats don't support. Remove `effects` and apply the effect with an `onConsume` custom component from the add-script skill; if you don't, tell the user the effect isn't in yet.
 - **Bows and crossbows don't shoot as generated.** The generator writes the deprecated `minecraft:use_duration`, and with `projectile` also a `minecraft:shooter` with a `projectiles` list and a `minecraft:chargeable` component, which current item formats don't use. In the item file, remove whichever of those it has and add the native components, using arrows as ammunition (any other ammunition item needs a `minecraft:projectile` component):
 
   ```json
@@ -91,9 +91,9 @@ Open `behavior_packs/<pack>/items/<id>.json` and compare it with the request. Kn
 - **Armor is invisible when worn.** The item gets `minecraft:wearable`, but nothing draws it on the player. Add an attachable and armor textures as described in `references/armor.md`. Validation doesn't catch this.
 - **A recipe that uses one of your own blocks** can show an `UNLINK` "item type not found" warning on older Creator Tools versions. That's fine; blocks can be crafting ingredients, and the debug-addon summary script files it under likely noise.
 
-## 5. Give it a readable name
+## 5. Check its name
 
-Creator Tools doesn't create localization, so the item shows a raw key in game. In a new project, run the debug-addon skill's names script; it adds a `minecraft:display_name` component to each item that lacks one. `<debug-addon-skill-folder>` is the debug-addon skill's folder, next to this skill's folder; if it's missing, install the debug-addon skill too.
+`createMinecraftContent` gives each item a `minecraft:display_name` that names a key in `resource_packs/<pack>/texts/en_US.lang` (`item.<namespace>:<id>.name=<displayName>`). Check that both are there. If an item has neither (Creator Tools 0.22 and earlier didn't write them, and items you made by hand won't have one), it shows a raw key in game. In a new project, run the debug-addon skill's names script; it adds a `minecraft:display_name` component to each item that lacks one. `<debug-addon-skill-folder>` is the debug-addon skill's folder, next to this skill's folder; if it's missing, install the debug-addon skill too.
 
 ```bash
 node "<debug-addon-skill-folder>/scripts/add-missing-names.mjs" "<project-folder>" --name "tinker:quartz_shovel=Quartz Shovel"
@@ -103,7 +103,13 @@ In a project with other content, add `"minecraft:display_name": { "value": "Quar
 
 ## 6. Icon
 
-Without `icon`, the generator draws a generic shape for the item's traits, so similar items look alike. Draw a real 16x16 icon for every new item instead: give it `icon` with a transparent background and one pixel-art layer (`"scaleMode": "exact"`). It needs no image permission; `references/icons.md` has the format, drawing tips, and an example.
+Without `icon`, the generator draws a placeholder: a recolored stock shape for swords, pickaxes, axes, shovels, armor, and food, and a checkerboard for anything else. Draw a real icon for every new item instead: give it `icon` with a transparent background and one pixel-art layer (`"scaleMode": "exact"`). It needs no image permission. **Read `references/icons.md` before you draw**: it has the format and two examples to adapt, a round object and a diagonal sword. Every skill that adds an item follows these rules:
+
+- **16x16, transparent background, one centered silhouette** that fills most of the canvas, with no more than a 1 or 2 pixel margin along its longer side.
+- **The object itself, recognizable from its shape alone.** A sword has a blade, a crossguard, and a handle, and runs diagonally with the handle at the bottom left. Draw the item, not its theme: a flame sword is a sword in flame colors, not a flame. Never use a block texture, tiling pattern, gradient, or checkerboard as an icon.
+- **A dark outline and three or four shades of the main material** (shadow, base, highlight), lit from the top left. Pick the palette first, so there are at least four colors in all. Draw every part inside the outline, never as a bare one-pixel line: blades at least two pixels wide, handles and rods at least one.
+
+Then preview it: call `renderProjectContent` with `contentType` `"item"` and the item's identifier as `name`, and look at the image. If the response doesn't name your new PNG, fix the item's `minecraft:icon` or its `item_texture.json` entry rather than the art. If someone seeing only the icon couldn't name the item, or a rule above doesn't hold, redraw it ("Redrawing an icon" in `references/icons.md`). The preview sits on an inventory slot, so check transparency in the PNG itself.
 
 To restyle an existing icon or replace a generated placeholder (running the tool again won't replace it), follow "Redrawing an icon" in `references/icons.md` or design-model step 5: create a 16x16 image at an **unused filename**, such as `resource_packs/<pack>/textures/items/<id>_custom_1.png`. The image tools never overwrite existing files.
 

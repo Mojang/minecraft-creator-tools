@@ -11,8 +11,9 @@
  *   (cross-site request) gets 403 for every method, including OPTIONS, whether it sends a valid
  *   passcode, an invalid one, or none. The request never reaches the MCP handler, which is
  *   what creates the MCP server and runs tools.
- * - Requests from a CORS origin, rather than the server's own, must send a passcode even over
- *   loopback. Local clients without an Origin don't need one.
+ * - Requests must send the update or admin passcode, even over loopback, because any local
+ *   process can connect from 127.0.0.1. Read-only passcodes get 403. A passcode is accepted the
+ *   way users type it, in any case and with a dash.
  *
  * The MCP handler is replaced with a probe, so these tests check routing without starting MCP.
  * McpHttpIntegrationTest connects a real MCP client to `mct serve`. LocalEnvironment uses a
@@ -36,6 +37,8 @@ import ServerManager, { ServerManagerFeatures } from "../local/ServerManager";
 
 const DATA_DIR_ENV = "MCTOOLS_DATA_DIR";
 const PASSCODE = "mcproute";
+const UPDATE_PASSCODE = "mcpupdt1";
+const READ_ONLY_PASSCODES = { display: "mcpdisp1", full: "mcpfull1" };
 const WRONG_PASSCODE = "wrongpc1";
 /** A configured CORS origin, written the way a user might: mixed case, trailing slash. */
 const CONFIGURED_CORS_ORIGIN_SETTING = "https://Studio.Example/";
@@ -74,13 +77,18 @@ function defaultHeaders(method: string): http.OutgoingHttpHeaders {
 }
 
 /** Sends a request to /mcp with an initialize body for POST, as an MCP client would. */
-function requestMcp(port: number, method: string, headers: http.OutgoingHttpHeaders): Promise<IMcpResponse> {
+function requestMcp(
+  port: number,
+  method: string,
+  headers: http.OutgoingHttpHeaders,
+  requestPath = "/mcp"
+): Promise<IMcpResponse> {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
         host: "127.0.0.1",
         port,
-        path: "/mcp",
+        path: requestPath,
         method,
         agent: false,
         headers: { ...defaultHeaders(method), ...headers },
@@ -100,6 +108,25 @@ function requestMcp(port: number, method: string, headers: http.OutgoingHttpHead
     }
 
     req.end();
+  });
+}
+
+/** Signs in with a passcode the way the web UI does, and returns its session token and cookie. */
+function signIn(port: number, passcode: string): Promise<{ token: string; cookie: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, path: "/api/auth", method: "POST", agent: false }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => (body += chunk));
+      res.on("end", () => {
+        const auth = JSON.parse(body);
+        const cookie = String(res.headers["set-cookie"]?.[0] ?? "").split(";")[0];
+        resolve({ token: `${auth.token}|${auth.iv}|${auth.authTag}`, cookie });
+      });
+    });
+
+    req.on("error", reject);
+    req.end("passcode=" + passcode);
   });
 }
 
@@ -178,6 +205,9 @@ describe("HttpServer MCP endpoint routing", function () {
 
     const localEnv = new LocalEnvironment(false);
     localEnv.setAdminPasscodeAndRandomizeComplement(PASSCODE);
+    localEnv.setUpdateStatePasscodeAndRandomizeComplement(UPDATE_PASSCODE);
+    localEnv.setDisplayReadOnlyPasscodeAndRandomizeComplement(READ_ONLY_PASSCODES.display);
+    localEnv.setFullReadOnlyPasscodeAndRandomizeComplement(READ_ONLY_PASSCODES.full);
     localEnv.serverHostPort = port;
     localEnv.allowedCorsOrigins = [CONFIGURED_CORS_ORIGIN_SETTING];
 
@@ -245,16 +275,38 @@ describe("HttpServer MCP endpoint routing", function () {
       httpServer.setMcpEnabled(true);
     });
 
-    afterEach(function () {
-      httpServer.setMcpRequireAuth(false);
-    });
-
+    // Any local process, or another user on the machine, connects over loopback too.
     for (const method of MCP_METHODS) {
-      it(`hands ${method} from a local client without an Origin to MCP`, async function () {
+      it(`asks ${method} from a local client without a passcode for one`, async function () {
         const response = await requestMcp(port, method, { host: local });
 
+        expect(response.status).to.equal(401);
+        expect(response.body).to.contain("mctpc");
+        expect(handledMethods).to.deep.equal([]);
+      });
+    }
+
+    const passcodeCases = [
+      { name: "the admin passcode", passcode: PASSCODE },
+      { name: "the update passcode", passcode: UPDATE_PASSCODE },
+      { name: "the update passcode typed in capitals with a dash", passcode: "MCPU-PDT1" },
+    ];
+
+    for (const passcodeCase of passcodeCases) {
+      it(`hands a local client with ${passcodeCase.name} to MCP`, async function () {
+        const response = await requestMcp(port, "POST", { host: local, mctpc: passcodeCase.passcode });
+
         expect(response.status).to.equal(200);
-        expect(handledMethods).to.deep.equal([method]);
+        expect(handledMethods).to.deep.equal(["POST"]);
+      });
+    }
+
+    for (const [name, passcode] of Object.entries(READ_ONLY_PASSCODES)) {
+      it(`refuses the ${name} read-only passcode, because MCP tools write`, async function () {
+        const response = await requestMcp(port, "POST", { host: local, mctpc: passcode });
+
+        expect(response.status).to.equal(403);
+        expect(handledMethods).to.deep.equal([]);
       });
     }
 
@@ -272,8 +324,11 @@ describe("HttpServer MCP endpoint routing", function () {
     });
 
     const allowedCases: { name: string; headers: () => http.OutgoingHttpHeaders }[] = [
-      { name: "the 127.0.0.1 host", headers: () => ({ host: "127.0.0.1:" + port }) },
-      { name: "the server's own origin", headers: () => ({ host: local, origin: "http://" + local }) },
+      { name: "the 127.0.0.1 host", headers: () => ({ host: "127.0.0.1:" + port, mctpc: PASSCODE }) },
+      {
+        name: "the server's own origin",
+        headers: () => ({ host: local, origin: "http://" + local, mctpc: PASSCODE }),
+      },
     ];
 
     for (const allowedCase of allowedCases) {
@@ -349,38 +404,83 @@ describe("HttpServer MCP endpoint routing", function () {
       }
     }
 
-    it("rejects a local client with an invalid passcode", async function () {
-      const response = await requestMcp(port, "POST", { host: local, mctpc: WRONG_PASSCODE });
+    // "" and "---" are sent but normalize to nothing, so they're invalid passcodes, not missing ones.
+    for (const invalidPasscode of [WRONG_PASSCODE, "", "---"]) {
+      it(`rejects a local client with the invalid passcode ${JSON.stringify(invalidPasscode)}`, async function () {
+        const response = await requestMcp(port, "POST", { host: local, mctpc: invalidPasscode });
 
-      expect(response.status).to.equal(401);
-      expect(handledMethods).to.deep.equal([]);
-    });
+        expect(response.status).to.equal(401);
+        expect(handledMethods).to.deep.equal([]);
+      });
+    }
 
-    it("rejects a foreign Origin before asking for a passcode when --mcp-require-auth is set", async function () {
-      httpServer.setMcpRequireAuth(true);
-
-      const response = await requestMcp(port, "POST", { host: local, origin: "https://attacker.example" });
-
-      expect(response.status).to.equal(403);
-      expect(handledMethods).to.deep.equal([]);
-    });
-
-    it("asks a local client for a passcode when --mcp-require-auth is set", async function () {
-      httpServer.setMcpRequireAuth(true);
-
-      const response = await requestMcp(port, "POST", { host: local });
-
-      expect(response.status).to.equal(401);
-      expect(handledMethods).to.deep.equal([]);
-    });
-
-    it("hands a local client with a passcode to MCP when --mcp-require-auth is set", async function () {
-      httpServer.setMcpRequireAuth(true);
-
-      const response = await requestMcp(port, "POST", { host: local, mctpc: PASSCODE });
+    // /mcp is routed before cookies are read, so a cookie that can't be decoded doesn't affect it.
+    it("hands a request with a passcode and a malformed cookie to MCP", async function () {
+      const response = await requestMcp(port, "POST", { host: local, mctpc: PASSCODE, cookie: "mctauth=%E0%A4%A" });
 
       expect(response.status).to.equal(200);
       expect(handledMethods).to.deep.equal(["POST"]);
+    });
+
+    it("treats /mcp with a query as the MCP endpoint", async function () {
+      const response = await requestMcp(port, "POST", { host: local }, "/mcp?probe=1");
+
+      expect(response.status).to.equal(401);
+      expect(response.body).to.contain("mctpc");
+    });
+
+    describe("with a session token from signing in with the update passcode", function () {
+      let session: { token: string; cookie: string };
+
+      before(async function () {
+        session = await signIn(port, UPDATE_PASSCODE);
+      });
+
+      // A browser sends the web UI's cookie on its own, and the cookie also reaches other services on
+      // localhost, which could replay it as a bearer token. So /mcp takes the mctpc header only.
+      it("doesn't accept the token as a bearer token or a cookie", async function () {
+        expect(session.cookie).to.match(/^mctauth=/);
+
+        for (const headers of [{ authorization: "Bearer mctauth=" + session.token }, { cookie: session.cookie }]) {
+          const response = await requestMcp(port, "POST", { host: local, ...headers });
+
+          expect(response.status).to.equal(401);
+        }
+        expect(handledMethods).to.deep.equal([]);
+      });
+    });
+
+    it("doesn't end a `serve --once` run when it rejects a request", async function () {
+      const shutdowns: string[] = [];
+      const manager = serverManager as ServerManager;
+      const originalShutdown = manager.shutdown;
+      manager.runOnce = true;
+      manager.shutdown = async (reason: string) => {
+        shutdowns.push(reason);
+      };
+
+      try {
+        const response = await requestMcp(port, "POST", { host: local, mctpc: WRONG_PASSCODE });
+
+        expect(response.status).to.equal(401);
+        expect(shutdowns).to.deep.equal([]);
+      } finally {
+        manager.runOnce = false;
+        manager.shutdown = originalShutdown;
+      }
+    });
+
+    // Printed URLs and browser launches use clientUrl. localhost can resolve to the other address family, where
+    // another program could own the same port, so it names the bound loopback address, or a specific other host.
+    it("gives clients the loopback address it's bound to, or the specific host", function () {
+      expect(httpServer.clientUrl).to.equal("http://127.0.0.1:" + port);
+
+      httpServer.host = "192.168.1.50";
+      try {
+        expect(httpServer.clientUrl).to.equal("http://192.168.1.50:" + port);
+      } finally {
+        httpServer.host = "localhost";
+      }
     });
 
     describe("over a remote connection", function () {

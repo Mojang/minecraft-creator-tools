@@ -1788,6 +1788,7 @@ describe("ProjectContentRenderer and renderProjectContent", function () {
         expected: "allViews must be true or false",
       },
       { args: { projectPath: "x", contentType: "entity", size: 300.5 }, expected: "size must be a whole number" },
+      { args: { projectPath: "x", contentType: "entity", save: "no" }, expected: "save must be true or false" },
       // path.normalize would turn this into "b", so the check has to read the raw text.
       { args: { projectPath: "a/../b", contentType: "entity" }, expected: "directory traversal sequences" },
       ...(process.platform === "win32"
@@ -1970,8 +1971,20 @@ describe("ProjectContentRenderer and renderProjectContent", function () {
       const folder = makeTempFolder("saved");
       folders.push(folder);
 
-      const first = MinecraftMcpServer.savePreviewImage(folder, "entity", "demo:goblin", solidPng(2, 2, RED), 1000);
-      const second = MinecraftMcpServer.savePreviewImage(folder, "entity", "demo:goblin", solidPng(2, 2, BLUE), 1000);
+      const first = MinecraftMcpServer.savePreviewImage(
+        folder,
+        "render-entity",
+        "demo:goblin",
+        solidPng(2, 2, RED),
+        1000
+      );
+      const second = MinecraftMcpServer.savePreviewImage(
+        folder,
+        "render-entity",
+        "demo:goblin",
+        solidPng(2, 2, BLUE),
+        1000
+      );
 
       expect(first).to.not.equal(second);
       expect(path.basename(first)).to.match(/^render-entity-demo_goblin-1000-[0-9a-f]{8}\.png$/);
@@ -2189,8 +2202,11 @@ describe("ProjectContentRenderer and renderProjectContent", function () {
         "view",
         "allViews",
         "size",
+        "save",
       ]);
       expect(tool?.inputSchema.required).to.deep.equal(["projectPath", "contentType"]);
+      // It removes its own older previews, so it isn't additive-only.
+      expect(tool?.annotations?.destructiveHint).to.equal(true);
     });
 
     it("says the Minecraft session tools need Bedrock Dedicated Server on Windows or Linux", async function () {
