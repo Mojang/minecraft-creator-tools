@@ -6,6 +6,7 @@ import { ICommandMetadata, CommandBase } from "../../core/ICommand";
 import { ICommandContext, ErrorCodes } from "../../core/ICommandContext";
 import { TaskType } from "../../ClUtils";
 import ProjectSetup from "../../../app/ProjectSetup";
+import { JsonProjectResults } from "../../core/JsonProjectResults";
 
 const GREEN = "\x1b[32m";
 const YELLOW = "\x1b[33m";
@@ -43,60 +44,65 @@ export class SetupCommand extends CommandBase {
       return;
     }
 
-    for (const project of context.projects) {
-      if (context.dryRun) {
-        context.log.info("Dry run: would set up project at: " + (project.localFolderPath || project.name));
-        continue;
-      }
-
-      if (!context.quiet) {
-        context.log.info("Setting up project: " + (project.localFolderPath || project.name));
-      }
-
-      const results = await ProjectSetup.setup(project, context.log);
-
-      let packageJsonUpdated = false;
-      let packageJsonContent: string | undefined;
-
-      for (const result of results) {
-        if (result.status === "unchanged") {
-          context.log.info(`${GREEN}  ✅ ${result.filePath}${RESET}`);
-        } else if (result.status === "updated") {
-          context.log.info(`${YELLOW}  📝 ${result.filePath} — updated${RESET}`);
-        } else if (result.status === "created") {
-          context.log.info(`${YELLOW}  📝 ${result.filePath} — created${RESET}`);
+    const results = new JsonProjectResults(context, "setup");
+    try {
+      for (const project of context.projects) {
+        const projectPath = project.localFolderPath || project.name;
+        if (context.dryRun) {
+          context.log.info("Dry run: would set up project at: " + projectPath);
+          results.add({ schemaVersion: "1.0.0", command: "setup", projectPath, dryRun: true }, { envelopeOnly: true });
+          continue;
         }
 
-        if (result.filePath === "package.json" && result.status !== "unchanged") {
-          packageJsonUpdated = true;
-          packageJsonContent = result.packageJsonContent;
-        }
-      }
+        await results.track(project.name, async () => {
+          if (!context.quiet) {
+            context.log.info("Setting up project: " + (project.localFolderPath || project.name));
+          }
 
-      if (packageJsonUpdated && packageJsonContent) {
-        context.log.info("");
-        context.log.info("Updated package.json:");
-        context.log.info(packageJsonContent);
-        context.log.info("");
-        context.log.info(
-          "Please review the updated package.json file. When you are ready, run 'npm install' to update any packages needed for this project."
-        );
-      }
+          const setupResults = await ProjectSetup.setup(project, context.log);
 
-      if (context.json) {
-        context.log.data(
-          JSON.stringify({
+          let packageJsonUpdated = false;
+          let packageJsonContent: string | undefined;
+
+          for (const result of setupResults) {
+            if (result.status === "unchanged") {
+              context.log.info(`${GREEN}  ✅ ${result.filePath}${RESET}`);
+            } else if (result.status === "updated") {
+              context.log.info(`${YELLOW}  📝 ${result.filePath} — updated${RESET}`);
+            } else if (result.status === "created") {
+              context.log.info(`${YELLOW}  📝 ${result.filePath} — created${RESET}`);
+            }
+
+            if (result.filePath === "package.json" && result.status !== "unchanged") {
+              packageJsonUpdated = true;
+              packageJsonContent = result.packageJsonContent;
+            }
+          }
+
+          if (packageJsonUpdated && packageJsonContent) {
+            context.log.info("");
+            context.log.info("Updated package.json:");
+            context.log.info(packageJsonContent);
+            context.log.info("");
+            context.log.info(
+              "Please review the updated package.json file. When you are ready, run 'npm install' to update any packages needed for this project."
+            );
+          }
+
+          results.add({
             schemaVersion: "1.0.0",
             command: "setup",
-            results,
-            projectPath: project.localFolderPath || project.name,
-          })
-        );
-      }
+            results: setupResults,
+            projectPath,
+          });
 
-      if (!context.quiet && !packageJsonUpdated) {
-        context.log.success("Project setup complete.");
+          if (!context.quiet && !packageJsonUpdated) {
+            context.log.success("Project setup complete.");
+          }
+        });
       }
+    } finally {
+      results.emit();
     }
 
     this.logComplete(context);

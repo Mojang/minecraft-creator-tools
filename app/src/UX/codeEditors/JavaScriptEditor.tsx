@@ -33,6 +33,9 @@ import IProjectTheme from "../types/IProjectTheme";
 import type { IProjectItemEditorNavigationTarget } from "../project/ProjectItemEditor";
 import { WithLocalizationProps, withLocalization } from "../withLocalization";
 import MonacoErrorBoundary from "./MonacoErrorBoundary";
+import { getMonacoUriForFile } from "./TypeScriptEmitter";
+import TypeScriptLibCompiler, { TypeScriptLibCompileStatus } from "./TypeScriptLibCompiler";
+import { StatusTopic } from "../../app/Status";
 export { ScriptEditorRole };
 
 interface IJavaScriptEditorProps extends IAppProps, WithLocalizationProps {
@@ -81,6 +84,7 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
    *  changes (e.g. setValue, line-ending normalization) from marking the file
    *  as edited. */
   _suppressOnChange: boolean = false;
+  _libCompiler = new TypeScriptLibCompiler();
 
   constructor(props: IJavaScriptEditorProps) {
     super(props);
@@ -277,6 +281,10 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
   componentWillUnmount() {
     this._isMounted = false;
 
+    // A compile still running could otherwise write after this editor is gone, for example
+    // once another project's script has taken over its Monaco model.
+    this._libCompiler.cancelAll();
+
     if (this._editorOpenerDisposable) {
       this._editorOpenerDisposable.dispose();
       this._editorOpenerDisposable = undefined;
@@ -286,14 +294,17 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
       this._trackingUpdates = false;
 
       this._scriptsFolder.storage.onFileAdded.unsubscribe(this._handleFileStateAdded);
+      this._scriptsFolder.storage.onFileContentsUpdated.unsubscribe(this._handleFileStateChanged);
       this._scriptsFolder.storage.onFileRemoved.unsubscribe(this._handleFileStateRemoved);
     }
   }
 
   async _ensureModels(monacoInstance: any) {
+    // Loads below stop changing models if the editor closes or switches to another project.
+    const project = this.props.project;
     let typeDefs: ITypeDefCatalog | null = null;
 
-    if (this.props.project && this.props.project.scriptVersion === ProjectScriptVersion.stable10) {
+    if (project && project.scriptVersion === ProjectScriptVersion.stable10) {
       await Database.loadStable10ScriptTypes();
       typeDefs = Database.stable10TypeDefs;
     } else {
@@ -308,37 +319,38 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
       return;
     }
 
-    if (this.props.project) {
-      const mainScriptsFolder = await this.props.project.getMainScriptsFolder();
+    if (project) {
+      const mainScriptsFolder = await project.getMainScriptsFolder();
       let scriptsFolder = undefined;
 
       if (mainScriptsFolder) {
         scriptsFolder = mainScriptsFolder;
-      } else if (this.props.project.projectFolder === null) {
+      } else if (project.projectFolder === null) {
         // The project's folder structure isn't available yet (e.g. the editor mounted while the
         // project is still loading or is being reloaded). Bail gracefully rather than calling the
         // ensure-style fallbacks below, which would throw "could not create project folder". A
         // later file/folder event (or remount) will re-run _ensureModels once the folder exists.
         return;
       } else {
-        const bpScriptsFolder = await this.props.project.getBehaviorPackScriptsFolder();
+        const bpScriptsFolder = await project.getBehaviorPackScriptsFolder();
 
         if (bpScriptsFolder !== undefined) {
           scriptsFolder = bpScriptsFolder;
-        } else if (this.props.project.projectFolder !== null) {
-          scriptsFolder = this.props.project.projectFolder;
+        } else if (project.projectFolder !== null) {
+          scriptsFolder = project.projectFolder;
         } else {
           return;
         }
       }
 
       try {
-        await this._loadModelsFromFolder(monacoInstance, scriptsFolder);
+        await this._loadModelsFromFolder(monacoInstance, scriptsFolder, project);
       } catch (e) {
         Log.debugAlert("Error loading TS/JS models from folder: " + e);
       }
 
-      if (!this._trackingUpdates) {
+      // The editor can close while models load; subscribing then would leak this instance.
+      if (!this._trackingUpdates && this._isLoadCurrent(project)) {
         this._trackingUpdates = true;
 
         this._scriptsFolder = scriptsFolder;
@@ -382,7 +394,7 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
   }
 
   _updateFiles(path: string) {
-    if (this._monaco === undefined) {
+    if (!this._monaco || !this._isMounted) {
       return;
     }
 
@@ -402,7 +414,7 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
   }
 
   _updateModels() {
-    if (this._monaco === undefined || !this._modelReloadPending) {
+    if (!this._monaco || !this._isMounted || !this._modelReloadPending) {
       return;
     }
 
@@ -413,30 +425,50 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
     });
   }
 
-  async _loadModelsFromFolder(monacoInstance: any, folder: IFolder) {
+  /** Whether a model load started for `project` should still change models: the editor is open on that project. */
+  _isLoadCurrent(project: Project | undefined) {
+    return this._isMounted && this.props.project === project;
+  }
+
+  async _loadModelsFromFolder(monacoInstance: any, folder: IFolder, project: Project | undefined) {
     if (!folder.isLoaded) {
       await folder.load();
     }
 
     for (const fileName in folder.files) {
+      if (!this._isLoadCurrent(project)) {
+        return;
+      }
+
       const childFile = folder.files[fileName];
 
       if (childFile !== undefined) {
         const type = StorageUtilities.getTypeFromName(childFile.name);
         if (type === "js" || type === "ts") {
-          await this._ensureModelForFile(monacoInstance, folder, childFile);
+          try {
+            await this._ensureModelForFile(monacoInstance, folder, childFile, project);
+          } catch (e) {
+            // Keep going, so one unreadable script doesn't stop the others loading. For a
+            // TypeScript file, compiling it below reports the failure.
+            Log.debug("JavaScriptEditor: could not load " + childFile.storageRelativePath + ": " + e);
+          }
+
+          if (!this._isLoadCurrent(project)) {
+            return;
+          }
 
           // if we come across a TS file and we haven't yet compiled it into JS, compile it.
           if (type === "ts") {
             if (this.props.file) {
-              this.compileTsToJs(childFile, true);
+              // compileTsToJs never rejects, so running it in the background is safe.
+              void this.compileTsToJs(childFile, true);
             }
           }
         } else if (StorageUtilities.isFileStorageItem(childFile)) {
           const folder = await StorageUtilities.getFileStorageFolder(childFile);
 
           if (folder && typeof folder !== "string") {
-            await this._loadModelsFromFolder(monacoInstance, folder);
+            await this._loadModelsFromFolder(monacoInstance, folder, project);
           }
         }
       }
@@ -446,27 +478,20 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
       const childFolder = folder.folders[folderName];
 
       if (childFolder !== undefined) {
-        await this._loadModelsFromFolder(monacoInstance, childFolder);
+        await this._loadModelsFromFolder(monacoInstance, childFolder, project);
       }
     }
   }
 
   static getUriForFile(file: IFile, preferredLanguage: ProjectScriptLanguage) {
-    let baseUri = "file://fs" + StorageUtilities.ensureStartsWithDelimiter(file.storageRelativePath);
-
-    baseUri = baseUri.replace(/ /gi, "__");
-
-    baseUri = encodeURI(baseUri);
-
-    return baseUri;
+    return getMonacoUriForFile(file);
   }
 
   getEditorInstanceId() {
     return "JavaScriptEditor|" + (this.props.file ? this.props.file.extendedPath : "noFile");
   }
 
-  async _ensureModelForFile(monacoInstance: any, parentFolder: IFolder, file: IFile) {
-    const baseUri = JavaScriptEditor.getUriForFile(file, this.props.scriptLanguage);
+  async _ensureModelForFile(monacoInstance: any, parentFolder: IFolder, file: IFile, project: Project | undefined) {
     let lang = "javascript";
     let content = "";
 
@@ -481,6 +506,10 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
 
       if (!tsFile.isContentLoaded) {
         await tsFile.loadContent();
+      }
+
+      if (!this._isLoadCurrent(project)) {
+        return;
       }
 
       if (
@@ -499,8 +528,15 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
       content = file.content as string;
     }
 
+    // Models are shared by path, so once this editor is gone, or shows another project, it
+    // mustn't change a model another file may now use.
+    if (!this._isLoadCurrent(project)) {
+      return;
+    }
+
     if (file.content !== undefined && typeof file.content === "string") {
-      const modelUri = monacoInstance.Uri.parse(baseUri);
+      // Build the URI after the loads above, so a file renamed meanwhile gets a model at its new path.
+      const modelUri = monacoInstance.Uri.parse(JavaScriptEditor.getUriForFile(file, this.props.scriptLanguage));
 
       // Track URI -> storage path so cross-file Go to Definition can map a target
       // model back to a project item.
@@ -621,6 +657,10 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
   }
 
   componentDidUpdate(prevProps: IJavaScriptEditorProps, prevState: IJavaScriptEditorState) {
+    if (prevProps.project !== this.props.project) {
+      this._libCompiler.cancelAll();
+    }
+
     // When file changes, ensure the new file's content is loaded
     if (prevProps.file !== this.props.file) {
       this._ensureContentLoaded();
@@ -822,48 +862,43 @@ class JavaScriptEditor extends Component<IJavaScriptEditorProps, IJavaScriptEdit
     return didPersist;
   }
 
-  async compileTsToJs(file: IFile, doSave?: boolean) {
-    if (StorageUtilities.getTypeFromName(file.name) === "ts" && this.props.project) {
-      const uri = JavaScriptEditor.getUriForFile(file, ProjectScriptLanguage.typeScript);
+  /**
+   * Compiles a TypeScript file into its JavaScript twin under lib/scripts. Never rejects: it often
+   * runs in the background, so a failure is reported in the status area instead, because the
+   * compiled script is now out of date.
+   */
+  async compileTsToJs(file: IFile, doSave?: boolean): Promise<boolean> {
+    const project = this.props.project;
 
-      const scriptsFolder = await this.props.project.ensureDefaultScriptsFolder();
+    if (StorageUtilities.getTypeFromName(file.name) !== "ts" || !project || !this._monaco) {
+      return false;
+    }
 
-      let relativePath = file.getFolderRelativePath(scriptsFolder);
+    const result = await this._libCompiler.compile(this._monaco, project, file, {
+      save: doSave === true,
+      sourceId: this.getEditorInstanceId(),
+    });
 
-      if (relativePath) {
-        if (relativePath.toLowerCase().endsWith(".ts")) {
-          relativePath = relativePath.substring(0, relativePath.length - 3) + ".js";
-        }
+    if (result.status === TypeScriptLibCompileStatus.failed) {
+      await this._reportCompileFailure(file, result.error);
+    }
 
-        const libScriptsFolder = await this.props.project.ensureLibScriptsFolder();
+    return result.status === TypeScriptLibCompileStatus.written;
+  }
 
-        const jsFile = await libScriptsFolder.ensureFileFromRelativePath(relativePath);
+  private async _reportCompileFailure(file: IFile, error: string | undefined) {
+    Log.debug("JavaScriptEditor: could not compile " + file.storageRelativePath + ": " + error);
 
-        if (!this._monaco) {
-          return;
-        }
-
-        const worker = await this._monaco.languages.typescript.getTypeScriptWorker();
-
-        const monacoUri = this._monaco.Uri.parse(uri.toString());
-        const client = await worker(monacoUri);
-
-        const result = await client.getEmitOutput(monacoUri.toString());
-
-        if (result.outputFiles.length > 0) {
-          const jsContent = result.outputFiles[0].text;
-
-          jsFile.setContentIfSemanticallyDifferent(
-            jsContent,
-            FileUpdateType.versionlessEdit,
-            this.getEditorInstanceId()
-          );
-
-          if (doSave) {
-            jsFile.saveContent();
-          }
-        }
-      }
+    try {
+      await this.props.creatorTools.notifyStatusUpdate(
+        "Could not compile '" +
+          file.name +
+          "' to JavaScript, so its compiled script in lib/scripts may be out of date." +
+          (error ? " (" + error + ")" : ""),
+        StatusTopic.scriptBuild
+      );
+    } catch (e) {
+      Log.debug("JavaScriptEditor: could not report a compile failure: " + e);
     }
   }
 

@@ -254,10 +254,65 @@ export function decodeScriptString(text: string, arg: IScriptStringArgument): ID
   return { value, offsets };
 }
 
+/**
+ * The static value of every string and template literal in the code, decoded with a map back to the source. Comments
+ * hold no literals. An unterminated literal is skipped, and so is a template literal with a substitution, though
+ * literals inside the substitution count on their own. So is an operand of "+", such as the literal in
+ * `"textures/items/gem" + tier`, because it's only part of a value built at run time.
+ */
+export function findStaticScriptLiterals(text: string, scan: IScriptScan): IDecodedScriptString[] {
+  const results: IDecodedScriptString[] = [];
+  for (const [open, end] of scan.literalEnds) {
+    if (text[end] !== text[open]) continue;
+    if (isConcatenationOperand(scan.code, open, end)) continue;
+    const decoded = decodeScriptString(text, { value: text.substring(open + 1, end), start: open + 1 });
+    if (decoded) results.push(decoded);
+  }
+  return results;
+}
+
 /** The first character at or after offset in the code view that isn't whitespace (comments are blank there). */
 function nextCodeChar(code: string, offset: number): string {
   while (offset < code.length && /\s/.test(code[offset])) offset++;
   return code[offset] ?? "";
+}
+
+/** The offset of the last character at or before offset in the code view that isn't whitespace, or -1. */
+function previousCodeIndex(code: string, offset: number): number {
+  while (offset >= 0 && /\s/.test(code[offset])) offset--;
+  return offset;
+}
+
+/**
+ * Whether the literal from open to end (its quotes) is joined to other text with "+" or "+=", which an increment
+ * ("++") beside it isn't. Grouping parentheses around it, as in `("a") + b`, are looked through; a call's argument list
+ * isn't, so in `f("a") + b` the literal is only f's argument.
+ */
+function isConcatenationOperand(code: string, open: number, end: number): boolean {
+  let before = previousCodeIndex(code, open - 1);
+  let after = nextCodeIndex(code, end + 1);
+  while (code[before] === "(" && code[after] === ")") {
+    const callee = previousCodeIndex(code, before - 1);
+    if (/[\w$)\]]/.test(code[callee] ?? "") && !REGEX_PRECEDING_WORDS.has(wordEndingAt(code, callee))) break;
+    before = previousCodeIndex(code, before - 1);
+    after = nextCodeIndex(code, after + 1);
+  }
+  if (code[after] === "+" && code[after + 1] !== "+") return true;
+  if (code[before] === "=" && code[before - 1] === "+") return true;
+  return code[before] === "+" && code[before - 1] !== "+";
+}
+
+/** The offset of the first character at or after offset in the code view that isn't whitespace. */
+function nextCodeIndex(code: string, offset: number): number {
+  while (offset < code.length && /\s/.test(code[offset])) offset++;
+  return offset;
+}
+
+/** The identifier or keyword that ends at offset, or "". */
+function wordEndingAt(code: string, offset: number): string {
+  let start = offset + 1;
+  while (start > 0 && /[\w$]/.test(code[start - 1])) start--;
+  return code.substring(start, offset + 1);
 }
 
 /** Script API runCommand and runCommandAsync calls, matched against the code view. */

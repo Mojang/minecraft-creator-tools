@@ -30,6 +30,7 @@ export default abstract class FolderBase implements IFolder {
 
   errorStatus?: FolderErrorStatus;
   loadFailed?: boolean;
+  linkedEntryNames?: string[];
 
   public get onFolderMoved() {
     return this.#onFolderMoved.asEvent();

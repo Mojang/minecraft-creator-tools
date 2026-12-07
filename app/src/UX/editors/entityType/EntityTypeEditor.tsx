@@ -187,7 +187,9 @@ class EntityTypeEditor extends Component<IEntityTypeEditorProps, IEntityTypeEdit
         {
           fileToEdit: this.props.file,
           isLoaded: false,
-          selectedItem: this.state.selectedItem,
+          // The selection belongs to the previous file's entity; keeping it would edit that entity's components
+          // under this one's name.
+          selectedItem: undefined,
         },
         () => {
           this._updateManager();

@@ -172,7 +172,7 @@ async function waitForServerStartup(
   timeoutMs: number = SERVER_STARTUP_TIMEOUT_MS
 ): Promise<void> {
   const start = Date.now();
-  const expectedHostPort = `localhost:${port}`;
+  const expectedHostPort = `127.0.0.1:${port}`;
 
   while (Date.now() - start < timeoutMs) {
     const hasStartupSignal = stdoutLines.some(

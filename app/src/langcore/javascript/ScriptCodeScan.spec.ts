@@ -2,7 +2,7 @@
 // Licensed under the MIT License.
 
 import { expect } from "chai";
-import { findStaticScriptStrings, scanScript, SCRIPT_COMMAND_CALL } from "./ScriptCodeScan";
+import { findStaticScriptLiterals, findStaticScriptStrings, scanScript, SCRIPT_COMMAND_CALL } from "./ScriptCodeScan";
 
 describe("ScriptCodeScan", () => {
   it("blanks regex literals after control conditions but keeps division as code", () => {
@@ -30,6 +30,21 @@ describe("ScriptCodeScan", () => {
     // A call cut off at the end of the file isn't a whole argument.
     const truncated = 'd.runCommand("tag @s add z"';
     expect(findStaticScriptStrings(truncated, scanScript(truncated), SCRIPT_COMMAND_CALL)).to.deep.equal([]);
+  });
+
+  it("leaves out literals that are only part of a concatenated value", () => {
+    const script = [
+      'a = "one" + x;',
+      'b += "two";',
+      'c = x + ( /* note */ ("three"));',
+      'd = f("four") + x;',
+      'e = ("five");',
+      'g = "six"',
+      "++n;",
+      "h = `seven${x}`;",
+    ].join("\n");
+    const values = findStaticScriptLiterals(script, scanScript(script)).map((literal) => literal.value);
+    expect(values).to.deep.equal(["four", "five", "six"]);
   });
 
   it("scans a large call-dense script in linear time", () => {

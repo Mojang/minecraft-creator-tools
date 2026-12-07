@@ -37,7 +37,9 @@ export interface StubProjectItemOptions {
    */
   getPack?: () => Promise<Pack | null>;
   /** Override item.getPackRelativePath() — used by generators that match canonical pack locations. */
-  getPackRelativePath?: () => Promise<string | undefined>; /** Override item.getCommunitySchemaPath() — used by CommunitySchemaItemInfoGenerator. */
+  getPackRelativePath?: () => Promise<
+    string | undefined
+  >; /** Override item.getCommunitySchemaPath() — used by CommunitySchemaItemInfoGenerator. */
   getCommunitySchemaPath?: () =>
     | string
     | null
@@ -55,6 +57,8 @@ export interface StubProjectItemOptions {
   stringContent?: string;
   /** Override item.ensureStorage() — used by generators that call it before accessing primaryFile. Defaults to a no-op. */
   ensureStorage?: () => Promise<void>;
+  /** Variants returned by getVariantList() (for example, version slices); none by default. */
+  variants?: { label: string; file: IFile | null; projectPath?: string }[];
 }
 
 /**
@@ -85,5 +89,6 @@ export function createStubProjectItem(options: StubProjectItemOptions = {}): Pro
     unfulfilledRelationships: options.unfulfilledRelationships,
     getStringContent: async () => options.stringContent,
     ensureStorage: options.ensureStorage ?? (async () => {}),
+    getVariantList: () => options.variants ?? [],
   } as unknown as ProjectItem;
 }

@@ -72,13 +72,13 @@ The tool returns the `projectRoot` it used and the `filesWritten`; check them be
 
 Useful traits: `solid`, `transparent`, `leaves`, `log`, `slab`, `stairs`, `fence`, `wall`, `door`, `trapdoor`, `container`, `workstation`, `light_source`, `gravity`, `button`, `lever`, `pressure_plate`, `redstone_signal`. `transparent` only lets light through; see-through blocks also need step 6. Use `states` and `permutations` for blocks that change (growth stages, on/off); those take native Minecraft JSON. `references/placement-and-worldgen.md` covers facing and world generation; `references/custom-shapes.md` covers custom geometry. `spread` only works for ores; plants, trees, and other placements need raw feature JSON.
 
-Add `drops` only for something other than the block itself, like the ore above. Without `drops` or `minecraft:loot`, a block drops itself, so a `drops` entry that only gives back the block adds nothing.
+Add `drops` only for something other than the block itself, like the ore above. Without `drops` or `minecraft:loot`, a block drops itself, so a `drops` entry that only gives back the block adds nothing. The example's `itemTypes` entry is shortened: with only a `color`, the generator draws a placeholder icon. Give every new item an `icon`, a 16x16 pixel-art silhouette of the object on a transparent background, with a dark outline and at least four colors, following the create-item skill's step 6, "Icon" (`getSkill` with `create-item`, or `mct skills create-item`), and preview it with `renderProjectContent`.
 
 ## 4. Check what was generated
 
 Open `behavior_packs/<pack>/blocks/<id>.json` and compare it with the request. Known gaps as of Creator Tools 0.17:
 
-- **Unknown fields are silently dropped, even in `features`.** A feature with the wrong shape is counted in the summary but produces no files. Confirm `features/` and `feature_rules/` files exist for each feature. Fix blocks by editing the generated file; running the tool again won't update a file that already exists.
+- **Unknown fields are ignored, even in `features`; the tool's warnings name them.** A feature with the wrong shape is counted in the summary but produces no files. Confirm `features/` and `feature_rules/` files exist for each feature. Fix blocks by editing the generated file; running the tool again won't update a file that already exists.
 - **Only ore world generation is complete.** Other placements and scatter fixes need `references/placement-and-worldgen.md`.
 - **Drops aren't wired up.** For a block with `drops`, a loot table is written to `loot_tables/blocks/<id>.json`, but the block doesn't point to it, so it still drops itself. Add to the block's `components`:
 
@@ -88,9 +88,9 @@ Open `behavior_packs/<pack>/blocks/<id>.json` and compare it with the request. K
 
 - **Sounds** live in `resource_packs/<pack>/blocks.json`, not the behavior file. That's expected.
 
-## 5. Give it a readable name
+## 5. Check its name
 
-Creator Tools doesn't create localization, so the block shows as `tile.<namespace>:<id>.name`. Run the debug-addon skill's names script with the display names the user asked for. `<debug-addon-skill-folder>` is the debug-addon skill's folder, next to this skill's folder; if it's missing, install the debug-addon skill too.
+`createMinecraftContent` writes each `displayName` to `resource_packs/<pack>/texts/en_US.lang` (`tile.<namespace>:<id>.name` for blocks) and points the block's and item's `minecraft:display_name` at it. Check that the entries are there. If a block has no entry (Creator Tools 0.22 and earlier didn't write them, and blocks you made by hand won't have one), it shows as `tile.<namespace>:<id>.name` in game: run the debug-addon skill's names script with the display names the user asked for. `<debug-addon-skill-folder>` is the debug-addon skill's folder, next to this skill's folder; if it's missing, install the debug-addon skill too.
 
 ```bash
 node "<debug-addon-skill-folder>/scripts/add-missing-names.mjs" "<project-folder>" --name "metals:tin_ore=Tin Ore"

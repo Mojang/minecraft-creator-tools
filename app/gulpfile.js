@@ -178,6 +178,10 @@ function compileVscWebBuild(done) {
   });
 }
 
+// Every file the web build emitted into toolbuild/jsn/web. scripts/pack-release.mjs compares the packed
+// web/ folder with it, so a file an earlier build left behind, or a missing one, fails the release.
+const jsnWebAssetsPath = "toolbuild/jsn-web-assets.json";
+
 function compileJsnWebBuild(done) {
   const config = require("./webpack.jsnweb.config.js");
   webpack(config, (err, stats) => {
@@ -190,6 +194,11 @@ function compileJsnWebBuild(done) {
       return done(new Error("Webpack compilation errors"));
     }
     console.log(stats.toString({ colors: true, chunks: false }));
+    const assetNames = stats.compilation
+      .getAssets()
+      .map((asset) => asset.name)
+      .sort();
+    fs.writeFileSync(jsnWebAssetsPath, JSON.stringify(assetNames, null, 2) + "\n");
     done();
   });
 }
@@ -303,7 +312,8 @@ const { copyVscBedrockSchemasForms, mergeLocalFormsIntoVsc } = require("./tools/
 // corrected types. Mirrors `mergeLocalFormsIntoVsc` — when upstream
 // `@minecraft/bedrock-schemas` ships a fix, delete the override file and this
 // becomes a no-op for that schema. The web app gets the same overlay applied by
-// vite.config.js's serveBedrockSchemas plugin (dev) and writeBundle (prod).
+// vite.config.js's serveBedrockSchemas plugin (dev) and writeBundle (prod), and
+// the Node package gets it from copyJsNodeLocalSchemas.
 function mergeLocalSchemasIntoVsc() {
   return gulp.src(["public_supplemental/schemas/**/*"]).pipe(gulp.dest("toolbuild/vsc/schemas/"));
 }
@@ -739,6 +749,7 @@ gulp.task(
       copyJsNodeAssets,
       copyJsNodeData,
       copyJsNodeLocalForms,
+      copyJsNodeLocalSchemas,
       copyJsNodeDocs,
       copyJsNodeSkills,
       copyJsNodeResSchemas,
@@ -782,15 +793,29 @@ gulp.task("electronbuild", gulp.series(compileElectronBuild));
 // Ship the checked-in form overrides with the Node package. `npx mct` and
 // `mct serve` resolve forms straight from @minecraft/bedrock-schemas at
 // runtime, so the overrides must travel alongside as data/local_forms/ where
-// LocalUtilities.getLocalFormOverridePath and HttpServer look first.
+// LocalUtilities.getLocalFormOverridePath and HttpServer look first. The
+// folder is cleared first so an override deleted once upstream is fixed
+// doesn't linger in incremental builds.
 function copyJsNodeLocalForms() {
-  return gulp
-    .src(["public_supplemental/data/local_forms/**/*"])
-    .pipe(newer("toolbuild/jsn/data/local_forms/"))
-    .pipe(gulp.dest("toolbuild/jsn/data/local_forms/"));
+  fs.rmSync("toolbuild/jsn/data/local_forms/", { recursive: true, force: true });
+
+  return gulp.src(["public_supplemental/data/local_forms/**/*"]).pipe(gulp.dest("toolbuild/jsn/data/local_forms/"));
 }
 
-gulp.task("copyjsnodedata", gulp.series(copyJsNodeData, copyJsNodeLocalForms));
+// Ship the checked-in JSON schema overrides (public_supplemental/schemas/) with
+// the Node package too, as data/local_schemas/, where
+// LocalUtilities.getLocalSchemaOverridePath and HttpServer look before the
+// @minecraft/bedrock-schemas copy. Without this, `mct validate`, MCP and
+// `mct serve` validate against the unpatched upstream schema while the web app
+// and the VS Code extension use the override. The folder is cleared first so an
+// override deleted once upstream is fixed doesn't linger in incremental builds.
+function copyJsNodeLocalSchemas() {
+  fs.rmSync("toolbuild/jsn/data/local_schemas/", { recursive: true, force: true });
+
+  return gulp.src(["public_supplemental/schemas/**/*"]).pipe(gulp.dest("toolbuild/jsn/data/local_schemas/"));
+}
+
+gulp.task("copyjsnodedata", gulp.series(copyJsNodeData, copyJsNodeLocalForms, copyJsNodeLocalSchemas));
 
 gulp.task(
   "copybedrockschemas",

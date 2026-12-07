@@ -86,6 +86,9 @@ interface IValidateTaskArgs {
  * ValidateCommand runs validation on projects.
  */
 export class ValidateCommand extends CommandBase {
+  /** Projects whose validation didn't produce a result, for the --json document's `failures`. */
+  private _failures: { project: string; error: string }[] = [];
+
   readonly metadata: ICommandMetadata = {
     name: "validate",
     description: "Validate the current project.",
@@ -152,6 +155,7 @@ export class ValidateCommand extends CommandBase {
   }
 
   async execute(context: ICommandContext): Promise<void> {
+    this._failures = [];
     const offerType = context.commandOptions?.offerType as string | undefined;
 
     if (offerType !== undefined && context.validation.suite !== "marketplace") {
@@ -204,11 +208,12 @@ export class ValidateCommand extends CommandBase {
         await this.saveAggregatedReports(context, projectList, aggregatedArtifacts);
         aggregationCompleted = true;
       }
-
-      if (context.json) {
+    } finally {
+      // With several projects, the results are printed even when saving the aggregated reports fails; that
+      // error still ends the run. One project prints nothing then, as before.
+      if (context.json && (aggregationCompleted || context.projects.length > 1)) {
         this.outputJson(context, projectList);
       }
-    } finally {
       // Preserve the original failure/exit while reporting saves completed before aggregation failed.
       // A missing worker result is unknown provenance, not proof that no files were written.
       if (!context.json) {
@@ -252,6 +257,7 @@ export class ValidateCommand extends CommandBase {
         } else if (!result.success) {
           context.log.error(`Validation failed for ${project.name}: ${result.error}`);
           context.setExitCode(ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR);
+          this._failures.push({ project: project.name, error: result.error ?? "Validation did not return a result." });
         }
 
         // Force garbage collection if available
@@ -261,10 +267,12 @@ export class ValidateCommand extends CommandBase {
       } catch (e: unknown) {
         const message = e instanceof Error ? e.message : String(e);
         const stack = e instanceof Error ? e.stack : undefined;
-        if (!context.json) {
-          context.log.error(`Processing Error for ${project.name}: ${message}${stack ? "\n" + stack : ""}`);
-        }
+        // --json keeps stack traces off stderr, but still says which project failed and why.
+        context.log.error(
+          `Processing Error for ${project.name}: ${message}${!context.json && stack ? "\n" + stack : ""}`
+        );
         context.setExitCode(ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR);
+        this._failures.push({ project: project.name, error: message });
       }
     }
   }
@@ -306,6 +314,10 @@ export class ValidateCommand extends CommandBase {
       } else if (!result.success) {
         context.log.error(`Worker process error for ${projectStart.ctorProjectName}: ${result.error}`);
         context.setExitCode(ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR);
+        this._failures.push({
+          project: projectStart.ctorProjectName,
+          error: result.error ?? "Validation did not return a result.",
+        });
       }
     }
   }
@@ -360,9 +372,15 @@ export class ValidateCommand extends CommandBase {
     projectList: IProjectMetaState[],
     presentationResults: ValidationProjectResult[]
   ): Promise<void> {
-    if (!Array.isArray(result)) {
-      context.log.error(`${projectStart.ctorProjectName} error: ${result ?? "Validation did not return a result."}`);
+    const malformed = Array.isArray(result)
+      ? (ValidateCommand.malformedResult(result) ??
+        (context.json ? ValidateCommand.unprintableResult(result) : undefined))
+      : undefined;
+    if (!Array.isArray(result) || malformed) {
+      const error = malformed ?? (result as string | undefined) ?? "Validation did not return a result.";
+      context.log.error(`${projectStart.ctorProjectName} error: ${error}`);
       context.setExitCode(ErrorCodes.VALIDATION_INTERNALPROCESSINGERROR);
+      this._failures.push({ project: projectStart.ctorProjectName, error });
       return;
     }
 
@@ -420,25 +438,56 @@ export class ValidateCommand extends CommandBase {
   }
 
   /**
+   * Why a worker's result can't be used, such as a cached report with an item that isn't an object, or
+   * undefined when it can. A bad result is reported for its project instead of ending the whole run.
+   */
+  private static malformedResult(result: unknown[]): string | undefined {
+    for (const metaState of result) {
+      const items = (metaState as IProjectMetaState | null)?.infoSetData?.items;
+      if (!metaState || typeof metaState !== "object" || (items != null && !Array.isArray(items))) {
+        return "Validation returned a result that isn't valid.";
+      }
+      if (items?.some((item) => !item || typeof item !== "object")) {
+        return "Validation returned a result with an item that isn't valid.";
+      }
+    }
+    return undefined;
+  }
+
+  /** Why a result's --json record can't be built, such as an item whose message needs metadata that's missing. */
+  private static unprintableResult(result: IProjectMetaState[]): string | undefined {
+    try {
+      result.forEach((meta) => ValidateCommand.jsonProject(meta));
+      return undefined;
+    } catch (error) {
+      return `Validation returned a result that can't be reported: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
+  /** A project's record in the --json document. */
+  private static jsonProject(meta: IProjectMetaState) {
+    const infoSet = meta.infoSetData;
+    const items = (infoSet?.items ?? []).map((item) => ({
+      type: ValidateCommand.infoItemTypeToString(item.iTp),
+      message: ProjectInfoSet.getEffectiveMessageFromData(infoSet, item) ?? "",
+      data: item.d,
+      path: item.p ?? undefined,
+      generatorId: item.gId,
+    }));
+
+    return {
+      name: meta.projectName ?? meta.projectContainerName,
+      path: meta.projectPath ?? undefined,
+      items,
+    };
+  }
+
+  /**
    * Output structured JSON for all validation results.
    */
   private outputJson(context: ICommandContext, projectList: IProjectMetaState[]): void {
-    const projects = projectList.map((meta) => {
-      const infoSet = meta.infoSetData;
-      const items = (infoSet?.items ?? []).map((item) => ({
-        type: ValidateCommand.infoItemTypeToString(item.iTp),
-        message: ProjectInfoSet.getEffectiveMessageFromData(infoSet, item) ?? "",
-        data: item.d,
-        path: item.p ?? undefined,
-        generatorId: item.gId,
-      }));
-
-      return {
-        name: meta.projectName ?? meta.projectContainerName,
-        path: meta.projectPath ?? undefined,
-        items,
-      };
-    });
+    // Each result was checked when it arrived (see unprintableResult), so building its record doesn't throw.
+    const projects = projectList.map((meta) => ValidateCommand.jsonProject(meta));
 
     let totalErrors = 0;
     let totalWarnings = 0;
@@ -470,6 +519,9 @@ export class ValidateCommand extends CommandBase {
         errors: totalErrors,
         warnings: totalWarnings,
         recommendations: totalRecommendations,
+        // With several projects, the ones whose validation didn't finish; one project's document keeps its
+        // shape, and the exit code and stderr report it.
+        ...(context.projects.length > 1 && this._failures.length > 0 ? { failures: this._failures } : {}),
       })
     );
   }

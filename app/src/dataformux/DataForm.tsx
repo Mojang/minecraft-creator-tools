@@ -1613,7 +1613,20 @@ export default class DataForm extends Component<IDataFormProps, IDataFormState> 
               effectiveField.dataType === FieldDataType.intRange ||
               effectiveField.dataType === FieldDataType.floatRange
             ) {
-              this.addRangeComponent(effectiveField, formInterior, descriptionElements, sampleElements);
+              // A range alternate (for example an object field's intRange alternate) often has no title, default,
+              // or samples of its own; take them from the main field so the boxes and the saved shape match it.
+              // Not its sub-form: a { min, max } edit would hand the value back to the object editor mid-typing.
+              this.addRangeComponent(
+                {
+                  ...effectiveField,
+                  title: effectiveField.title ?? field.title,
+                  defaultValue: effectiveField.defaultValue ?? field.defaultValue,
+                  samples: effectiveField.samples ?? field.samples,
+                },
+                formInterior,
+                descriptionElements,
+                sampleElements
+              );
             } else if (effectiveField.dataType === FieldDataType.minecraftFilter) {
               const val = this._getProperty(effectiveField.id, {});
 
@@ -2409,7 +2422,10 @@ export default class DataForm extends Component<IDataFormProps, IDataFormState> 
     descriptionElements: JSX.Element[],
     sampleElements: JSX.Element[]
   ) {
-    const val = this._getProperty(field.id, [0, 100]);
+    // Pass the stored value only, not the field's default: Range shows a missing value's default ends but must not
+    // copy the default's shape, because generated defaults are { "min", "max" } even for fields whose content uses
+    // arrays or range_min/range_max (see dataform/RangeValue.ts).
+    const val = this._getProperty(field.id, null) ?? undefined;
     const baseKey = this._getObjectId() + "." + field.id;
     const cssConfig: ICssClassConfig = { displayNarrow: !!this.props.displayNarrow };
 
@@ -2423,7 +2439,7 @@ export default class DataForm extends Component<IDataFormProps, IDataFormState> 
         key={"rf" + baseKey}
         field={field}
         value={val}
-        defaultValue={[0, 100]}
+        defaultValue={field.defaultValue}
         baseKey={baseKey}
         theme={this.props.theme}
         readOnly={this.props.readOnly}

@@ -44,6 +44,7 @@ import DeploymentStorageMinecraft from "./DeploymentStorageMinecraft";
 import MinecraftUtilities from "../minecraft/MinecraftUtilities";
 import IGalleryItem, { GalleryItemType } from "./IGalleryItem";
 import ProjectUtilities from "./ProjectUtilities";
+import ProjectBackup from "./ProjectBackup";
 import ElectronStorage from "../electronclient/ElectronStorage";
 import Storage from "../storage/Storage";
 import Database from "../minecraft/Database";
@@ -837,7 +838,12 @@ export default class CreatorTools {
   }
 
   get prefsProjectsFolder(): IFolder {
-    return this.prefsStorage.rootFolder.ensureFolder("projects");
+    const folder = this.prefsStorage.rootFolder.ensureFolder("projects");
+
+    // Other browser tabs add projects too, so saving the project list mustn't drop theirs.
+    folder.mergesListingOnSave = true;
+
+    return folder;
   }
 
   constructor(
@@ -851,6 +857,7 @@ export default class CreatorTools {
   ) {
     this.prefsStorage = settingsStorage;
     this.projectsStorage = projectsStorage;
+    this.projectsStorage.rootFolder.mergesListingOnSave = true;
     this.deploymentStorage = deploymentsStorage;
     this.packStorage = packStorage;
     this.worldStorage = worldStorage;
@@ -1573,7 +1580,30 @@ export default class CreatorTools {
     let newProjectName = StorageUtilities.convertFolderPlaceholders(seedName);
     let counter = 0;
 
+    // Names are compared without case, because desktop file systems usually ignore it, so "Alpha"
+    // would share the folder and preferences file of an existing "alpha". A project's folder is
+    // "/<name>/" in projectsStorage, and storage treats a path that starts with its root folder's
+    // name as the root, so a project can't take that name either.
+    const takenNames = new Set<string>([this.projectsStorage.rootFolder.name.toLowerCase()]);
+
+    for (const prefsFileName in this.prefsProjectsFolder.files) {
+      if (this.prefsProjectsFolder.files[prefsFileName]) {
+        takenNames.add(StorageUtilities.getBaseFromName(prefsFileName).toLowerCase());
+      }
+    }
+
+    for (const folderName in this.projectsStorage.rootFolder.folders) {
+      if (this.projectsStorage.rootFolder.folders[folderName]) {
+        takenNames.add(folderName.toLowerCase());
+      }
+    }
+
+    for (const project of this.projects) {
+      takenNames.add(project.name.toLowerCase());
+    }
+
     while (
+      takenNames.has(newProjectName.toLowerCase()) ||
       this.prefsProjectsFolder.fileExists(newProjectName + ".json") ||
       this.projectsStorage.rootFolder.folderExists(newProjectName)
     ) {
@@ -1583,6 +1613,17 @@ export default class CreatorTools {
 
     return newProjectName;
   }
+
+  /**
+   * Runs work that picks a new project's name and folder while no other browser tab of this site
+   * does the same (Web Locks), so two tabs can't take the same name and folder. Hosts without Web
+   * Locks, such as Node.js, run it directly. Tests can replace it.
+   */
+  projectAllocationLock: <T>(work: () => Promise<T>) => Promise<T> = (work) => {
+    const locks = typeof navigator !== "undefined" ? (navigator as any).locks : undefined;
+
+    return locks?.request ? locks.request("mctools-project-allocation", work) : work();
+  };
 
   async createNewProject(
     newProjectName: string,
@@ -1597,34 +1638,49 @@ export default class CreatorTools {
       await this.load();
     }
 
-    const targetProjectName = await this.getNewProjectName(newProjectName);
+    const newProject = await this.projectAllocationLock(async () => {
+      if (!newProjectFolder) {
+        // Another browser tab may have added projects since this one listed them.
+        await this.prefsProjectsFolder.load(true);
+        await this.projectsStorage.rootFolder.load(true);
+      }
 
-    let projectPrefs;
+      const targetProjectName = await this.getNewProjectName(newProjectName);
 
-    if (newProjectFolder) {
-      projectPrefs = await newProjectFolder.ensureFileFromRelativePath("/.mct/prefs.mctp.json");
-    } else {
-      projectPrefs = await this.prefsProjectsFolder.createFile(targetProjectName + ".json");
-    }
+      let projectPrefs;
 
-    const newProject = new Project(this, targetProjectName, projectPrefs);
+      if (newProjectFolder) {
+        projectPrefs = await newProjectFolder.ensureFileFromRelativePath("/.mct/prefs.mctp.json");
+      } else {
+        projectPrefs = await this.prefsProjectsFolder.createFile(targetProjectName + ".json");
+      }
 
-    if (newProjectPath && !newProjectFolder) {
-      newProject.localFolderPath = newProjectPath;
-    }
+      const project = new Project(this, targetProjectName, projectPrefs);
 
-    if (projectLanguage) {
-      newProject.preferredScriptLanguage = projectLanguage;
-    }
+      if (newProjectPath && !newProjectFolder) {
+        project.localFolderPath = newProjectPath;
+      }
 
-    if (newProjectFolder) {
-      newProject.setProjectFolder(newProjectFolder);
-      newProject.projectFolderTitle = newProjectFolderTitle;
-    } else {
-      await newProject.ensureProjectFolder();
-    }
+      if (projectLanguage) {
+        project.preferredScriptLanguage = projectLanguage;
+      }
 
-    newProject.focus = focus;
+      if (newProjectFolder) {
+        project.setProjectFolder(newProjectFolder);
+        project.projectFolderTitle = newProjectFolderTitle;
+      } else {
+        await project.ensureProjectFolder();
+      }
+
+      project.focus = focus;
+
+      if (!newProjectFolder) {
+        // Save the preferences file before letting go of the lock, so other tabs see the name as taken.
+        await project.saveToFile();
+      }
+
+      return project;
+    });
 
     if (includeDefaultItems) {
       await ProjectUtilities.ensureDefaultItems(newProject);
@@ -1766,13 +1822,23 @@ export default class CreatorTools {
     return newProject;
   }
 
+  /** Deletes the project named `projectName`, with its saved settings and files. */
   async deleteProjectByName(projectName: string) {
+    await this.deleteMatchingProject((proj) => proj.name === projectName);
+  }
+
+  /** Like deleteProjectByName, but finds the project by its storage name, which a rename doesn't change. */
+  async deleteProjectByStorageName(storageName: string) {
+    await this.deleteMatchingProject((proj) => proj.storageName === storageName);
+  }
+
+  private async deleteMatchingProject(matches: (project: Project) => boolean) {
     let projectToDelete: Project | undefined;
 
     for (let i = 0; i < this.projects.length; i++) {
       const proj = this.projects[i];
 
-      if (proj.name === projectName) {
+      if (matches(proj)) {
         if (projectToDelete !== undefined) {
           Log.fail("Encountered multiple projects with the same name.");
           return;
@@ -1791,13 +1857,23 @@ export default class CreatorTools {
     }
   }
 
+  /** Removes the project named `projectName` from the project list and deletes its saved settings. */
   async removeProjectByName(projectName: string) {
+    await this.removeMatchingProject((proj) => proj.name === projectName, projectName);
+  }
+
+  /** Like removeProjectByName, but finds the project by its storage name, which a rename doesn't change. */
+  async removeProjectByStorageName(storageName: string) {
+    await this.removeMatchingProject((proj) => proj.storageName === storageName, storageName);
+  }
+
+  private async removeMatchingProject(matches: (project: Project) => boolean, projectName: string) {
     let projectToRemove: Project | undefined;
 
     for (let i = 0; i < this.projects.length; i++) {
       const proj = this.projects[i];
 
-      if (proj.name === projectName) {
+      if (matches(proj)) {
         if (projectToRemove !== undefined) {
           Log.fail("Encountered multiple projects with the same name.");
           return;
@@ -1844,6 +1920,22 @@ export default class CreatorTools {
     return undefined;
   }
 
+  /**
+   * Finds a project by the name its storage was created under (Project.storageName), which stays the same when the
+   * creator renames the project.
+   */
+  getProjectByStorageName(storageName: string) {
+    for (let i = 0; i < this.projects.length; i++) {
+      const proj = this.projects[i];
+
+      if (proj.storageName === storageName) {
+        return proj;
+      }
+    }
+
+    return undefined;
+  }
+
   getProjectByMainLocalFolderPath(localPath: string) {
     localPath = StorageUtilities.canonicalizePath(localPath);
 
@@ -1873,7 +1965,7 @@ export default class CreatorTools {
     );
 
     // check to see if the expected project with the expected name exists, and use that if possible.
-    const project = this.getProjectByName(desiredProjectName);
+    const project = this.getProjectByStorageName(desiredProjectName);
     const canonPath = StorageUtilities.canonicalizePath(messageProjectPath);
 
     if (project !== undefined) {
@@ -1951,7 +2043,7 @@ export default class CreatorTools {
 
     // check to see if the expected project with the expected name exists, and use that if possible.
     if (!project) {
-      project = this.getProjectByName(desiredProjectName);
+      project = this.getProjectByStorageName(desiredProjectName);
     }
 
     if (project !== undefined && !openDirect) {
@@ -1976,7 +2068,7 @@ export default class CreatorTools {
         }
 
         // check to see if the expected project with the expected name exists, and use that if possible.
-        let project = this.getProjectByName(desiredProjectName);
+        let project = this.getProjectByStorageName(desiredProjectName);
 
         if (!project) {
           break;
@@ -2028,31 +2120,11 @@ export default class CreatorTools {
   }
 
   async getExportZip() {
-    const zs = new ZipStorage();
-
-    const zipRoot = zs.rootFolder;
-
     if (!this._isLoaded) {
       await this.load();
     }
 
-    for (let i = 0; i < this.projects.length; i++) {
-      const project = this.projects[i];
-
-      await project.loadPreferencesAndFolder();
-
-      await project.ensureProjectFolder();
-
-      if (project.projectFolder) {
-        const projectTargetFolder = zipRoot.ensureFolder(project.name);
-
-        await StorageUtilities.syncFolderTo(project.projectFolder, projectTargetFolder, true, true, false);
-      }
-    }
-
-    await zipRoot.saveAll();
-
-    return zs;
+    return await ProjectBackup.createBackupZip(this);
   }
 
   async load(force?: boolean) {

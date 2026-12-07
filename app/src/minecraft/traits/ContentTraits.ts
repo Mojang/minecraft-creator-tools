@@ -178,6 +178,15 @@ export interface IBlockTraitData extends ITraitData {
   geometryFiles?: { path: string; content: object }[];
 
   /**
+   * Behavior pack scripts the trait needs, such as one that registers a custom component (path like
+   * "scripts/demo_lever.js" → JavaScript). Writers import each from the pack's script entry.
+   */
+  scriptFiles?: { path: string; content: string }[];
+
+  /** Lowest block format_version the trait's components need (custom components as components need 1.21.90). */
+  minFormatVersion?: string;
+
+  /**
    * Minecraft-native block traits to add to description.traits.
    * These are built-in Minecraft traits like minecraft:placement_position
    * and minecraft:connection that the engine handles automatically.

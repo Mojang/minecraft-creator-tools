@@ -4,7 +4,7 @@ Use this for item icons, block textures, and other flat PNGs. Mob textures come 
 
 ## What to draw
 
-- **Item icons:** 16x16 with a transparent background. Fill most of the frame, give the shape a dark outline, and use three or four shades of each material, lit from the top left. Tools and weapons usually run diagonally with the handle at the bottom left. Vanilla icons use about 7 to 11 colors; one or two flat colors look like a placeholder.
+- **Item icons:** a 16x16 pixel-art silhouette of the object on a transparent background, with a dark outline and at least four colors, following the rules in the create-item skill's step 6, "Icon".
 - **Block textures:** 16x16 with no outline. Use four or more close shades so the face has some grain, and make opposite edges continue into each other, because the face repeats across neighboring blocks. Keep every pixel opaque unless the block is meant to be see-through, such as glass, leaves, or plants (see the create-block skill for the material that shows transparency).
 - **Other sizes:** match what the file is for. Armor layers are 64x32. Mob textures use the `texture_width` and `texture_height` in the model's `.geo.json`.
 

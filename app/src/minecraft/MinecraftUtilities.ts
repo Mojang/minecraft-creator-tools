@@ -141,6 +141,44 @@ export default class MinecraftUtilities {
     return canonId;
   }
 
+  /**
+   * The display name to give new content named `name`: "moon_gate", "moon-gate", and "moon gate" all
+   * become "Moon Gate". Apart from each word's first letter, letters keep their case.
+   */
+  static getDisplayNameFromName(name: string) {
+    return name
+      .split(/[\s_-]+/)
+      .filter((word) => word.length > 0)
+      .map((word) => word.charAt(0).toUpperCase() + word.substring(1))
+      .join(" ");
+  }
+
+  /**
+   * Whether `displayName` is just `name` written out, ignoring case, spaces, underscores, and hyphens:
+   * "Simple Cube" is for simple_cube, but "Portal of the Moon" isn't for moongate. A display name that is
+   * just the name was generated from it, so it can follow the name when the name changes; any other was
+   * written by a creator and is kept.
+   */
+  static isDisplayNameFromName(displayName: string, name: string) {
+    const squash = (text: string) => text.toLowerCase().replace(/[\s_-]+/g, "");
+    const squashedDisplayName = squash(displayName);
+
+    return squashedDisplayName.length > 0 && squashedDisplayName === squash(name);
+  }
+
+  /**
+   * A test for text that names `name` (an identifier, a translation key, or a texture name) as a whole
+   * word: alone, or inside a command ("/setblock ~ ~ ~ demo:gate") or a qualified form ("demo:gate:1"),
+   * but not as part of a longer name ("demo:gate_door", "demo:gate.side", or "gate" in "demo:gate";
+   * names can have . - / and : in them).
+   */
+  static getNameMatcher(name: string): (text: string) => boolean {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp("(?<![A-Za-z0-9_.\\-/:])" + escaped + "(?![A-Za-z0-9_.\\-/])");
+
+    return (text) => text.includes(name) && pattern.test(text);
+  }
+
   static pathLooksLikeSkinPackContainerName(path: string) {
     let pathCanon = path.toLowerCase();
 
@@ -472,7 +510,8 @@ export default class MinecraftUtilities {
   }
 
   static makeNameFolderSafe(tokenName: string) {
-    tokenName = Utilities.replaceAll(tokenName, " ", "-").toLowerCase();
+    // '#' too: item paths use it to mark a file inside an archive.
+    tokenName = Utilities.replaceAll(Utilities.replaceAll(tokenName, " ", "-"), "#", "-").toLowerCase();
 
     if (tokenName.length > 16) {
       tokenName = tokenName.substring(0, 16);

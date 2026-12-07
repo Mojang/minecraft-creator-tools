@@ -366,8 +366,8 @@ const VALIDATION_NETWORK =
 
 const PREPARES_PROJECT =
   "Before building, runs the script module updater and saves the project, so @minecraft/* dependencies in " +
-  "manifest.json can move to the newest versions on npm. Projects with a scripts build also get a dist/scripts/ " +
-  "folder (seen with samplecontent/addon).";
+  "manifest.json can move to the newest versions on npm. Projects with TypeScript scripts also get the built " +
+  "bundle in dist/scripts/, such as dist/scripts/main.js (seen with samplecontent/addon).";
 
 const PREPARES_PROJECT_UNVERIFIED = "The manifest update wasn't observed: the sandbox had no network access.";
 
@@ -446,10 +446,12 @@ const TOOL_COMMANDS_UNTRACED = "What the tool commands run through /api/commands
 // serve's HTTP server also offers the MCP tools (see the mcp entry) at /mcp, so its entry includes what a client
 // can do through those tools while the server is up. Other commands' HTTP servers answer /mcp with 404.
 const MCP_CLIENT_CHANGES_FILES =
-  "A local client can call the MCP tools at /mcp, which create and change files in projects (see the mcp entry).";
+  "A client with the update or admin passcode can call the MCP tools at /mcp, which create and change files in " +
+  "projects (see the mcp entry).";
 
 const MCP_CLIENT_WRITES =
-  "Through /mcp, createProject creates a project in any folder the client passes once the EULA is accepted, " +
+  "Through /mcp, createProject and addItem write only inside -i, once the EULA is accepted, and refuse " +
+  "without -i; createMinecraftContent, designModel, and designStructure write where the client points them; " +
   "upgradeContent writes an upgraded copy to a new or empty folder outside its input, and image tools write " +
   "where a .mct/mcp/prefs.json near the path allows it (see the mcp entry).";
 
@@ -834,8 +836,8 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
         "server (localhost, 127.0.0.1, [::1], or the configured domain, on its port), except on remote " +
         "connections to a server bound to every interface, and an Origin, if sent, must be serve's own or a CORS " +
         "origin (http://localhost:6126 and http://127.0.0.1:6126 are always allowed, plus any configured ones). " +
-        "Loopback requests that pass need no passcode unless --mcp-require-auth is given or the Origin is a CORS " +
-        "origin rather than serve's own; remote requests must authenticate. " +
+        "Requests that pass must then send the update or admin passcode in an mctpc header, even over loopback; " +
+        "session tokens from signing in to the web UI aren't accepted there. " +
         MCP_CLIENT_SERVERS +
         " When it starts Bedrock Dedicated Server (see launchesProcesses): " +
         BDS_PORTS,
@@ -863,12 +865,14 @@ export const COMMAND_EFFECTS: Readonly<Record<CommandName, ICommandEffects>> = {
     ),
     changesProject: sometimes(
       "Tools such as createProject, addItem, createMinecraftContent, designModel, and designStructure write files. " +
-        "renderProjectContent saves each preview under the project's .mct/previews folder.",
+        "renderProjectContent saves each preview under the project's .mct/previews folder (unless save is false), " +
+        "and removes its own older previews there beyond the newest 20.",
       MCP_TOOLS_UNTRACED
     ),
     writesOutputFolder: never(),
     writesOtherLocations: sometimes(
-      "createProject creates a project in any folder the client passes, once the EULA is accepted. upgradeContent " +
+      "createProject creates a project in the folder the client passes, once the EULA is accepted: with -i, only " +
+        "inside that folder, and without it, anywhere. upgradeContent " +
         "writes an upgraded copy and its report to any new or empty folder outside its input, never to the input. " +
         "Image tools such as writeImageFile write only where a .mct/mcp/prefs.json in the target's folder, or up to " +
         "9 folders above it, allows it. Previews write image files.",

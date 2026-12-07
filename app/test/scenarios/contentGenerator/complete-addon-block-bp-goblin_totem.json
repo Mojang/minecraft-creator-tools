@@ -18,7 +18,8 @@
           "texture": "mymod_goblin_totem",
           "render_method": "opaque"
         }
-      }
+      },
+      "minecraft:display_name": "tile.mymod:goblin_totem.name"
     }
   }
 }

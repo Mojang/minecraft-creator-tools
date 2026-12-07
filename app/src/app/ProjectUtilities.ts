@@ -17,7 +17,7 @@ import ISnippet from "./ISnippet";
 import IGalleryItem from "./IGalleryItem";
 import IFolder from "../storage/IFolder";
 import FolderMoveError from "../storage/FolderMoveError";
-import IFile from "../storage/IFile";
+import IFile, { FileUpdateType } from "../storage/IFile";
 import ProjectItemUtilities from "./ProjectItemUtilities";
 import { PackType } from "../minecraft/Pack";
 import BlockTypeDefinition from "../minecraft/BlockTypeDefinition";
@@ -34,6 +34,9 @@ import { IBlockResource } from "../minecraft/IBlocksCatalog";
 import type { PackageJSON } from "@npm/types";
 import { GeneratedWithTool, GeneratedWithTools } from "../minecraft/ManifestGeneratedWith";
 import type { IToolCommandContext } from "./toolcommands/IToolCommandContext";
+import MCWorld from "../minecraft/MCWorld";
+import SemanticVersion from "../core/versioning/SemanticVersion";
+import { getManifestVersionValue } from "../core/versioning/MinecraftVersionRules";
 
 const behaviorPackFolderHints = ["behavior_pack", "/bp/", "/bps/"];
 
@@ -54,6 +57,23 @@ export enum ProjectMetaCategory {
   addOn = 3,
   skinPack = 4,
   persona = 5,
+}
+
+/** The default packs' UUIDs and versions as their manifests have them; see ProjectUtilities.holdManifests. */
+export interface ICommittedDefaultPacks {
+  behaviorPackUniqueId: string;
+  behaviorPackVersion: number[];
+  resourcePackUniqueId: string;
+  resourcePackVersion: number[];
+}
+
+/** A JSON file in the project, parsed for an edit; see ProjectUtilities.editProjectJsonFiles. */
+interface IEditableJsonFile {
+  itemType: ProjectItemType;
+  file: IFile;
+  projectPath: string;
+  isInWorld: boolean;
+  definition: any;
 }
 
 export default class ProjectUtilities {
@@ -1001,105 +1021,618 @@ export default class ProjectUtilities {
     });
   }
 
-  private static readonly manifestSyncQueues = new WeakMap<Project, Promise<void>>();
+  /**
+   * Renames the project. The name is what Creator Tools lists the project as and what downloads and exports are named
+   * after; it's separate from the title, which is the pack name Minecraft shows. The project's files stay where they
+   * are (see Project.storageName). Blank names are ignored, so a project always has a name. Saves the project's
+   * settings, since that's the only place the name is kept.
+   */
+  static async applyName(project: Project, newName: string) {
+    const name = newName.trim();
+
+    if (name.length === 0) {
+      return;
+    }
+
+    project.name = name;
+
+    // not queued: saving updates the settings file's text right away, so nothing that reads it sees the old name
+    await project.saveToFile();
+  }
 
   /**
-   * Runs `sync` after every manifest sync already queued for `project`. The property editor starts an apply call
-   * on each keystroke without waiting for the last one, and each call yields while it loads and saves files; run
-   * side by side, an older call could finish last and write an older value. Running them in order means the last
-   * value applied is the last one written. A failed sync rejects its own promise but doesn't stop later ones.
+   * Sets the project's version and copies it to `header.version` of the manifests in the default behavior and resource
+   * pack folders, the packs exports ship, in every edit mode, so Minecraft sees exported packs as newer than copies it
+   * already has. References to those packs that matched their old version exactly move to the new one: dependencies in
+   * any pack manifest in the project, and worlds' pack lists (world_behavior_packs.json and world_resource_packs.json),
+   * so packs and worlds still find each other. A reference to another version is left alone, and so are a world's
+   * references to its own copy of a pack (see moveToVersion). Each version keeps its format: an array stays an array
+   * and a string stays a string; a missing one follows the manifest's format_version. Other archives in the project are
+   * separate packages and aren't changed. Also saves the project's settings.
+   *
+   * The version is set and saved right away. If the change is refused or fails before any file gets its new text, the
+   * version goes back to the one the manifests have (unless a newer change follows); once the text is in the files, a
+   * file that then fails to save is saved again by the next change.
+   */
+  static async applyVersion(project: Project, major: number, minor: number, patch: number) {
+    const version = [major, minor, patch];
+
+    if (!version.every((part) => Number.isSafeInteger(part) && part >= 0)) {
+      throw new Error("A version needs three whole numbers, 0 or more: " + version.join("."));
+    }
+
+    // checked before anything changes, and again once the default pack folders are surely resolved
+    const defaultsProblem = ProjectUtilities.getDefaultPacksVersionProblem(project, [
+      project.defaultBehaviorPackFolder,
+      project.defaultResourcePackFolder,
+    ]);
+
+    if (defaultsProblem) {
+      throw new Error(defaultsProblem);
+    }
+
+    // the version the manifests have: the project's version when no change is under way, then each one whose new text
+    // reaches the files
+    const changesUnderWay = ProjectUtilities.versionChangesUnderWay.get(project) ?? 0;
+    ProjectUtilities.versionChangesUnderWay.set(project, changesUnderWay + 1);
+
+    if (changesUnderWay === 0) {
+      ProjectUtilities.appliedVersions.set(project, {
+        parts: [project.versionMajor, project.versionMinor, project.versionPatch],
+        behaviorPackVersion: project.defaultBehaviorPackVersion,
+        resourcePackVersion: project.defaultResourcePackVersion,
+      });
+    }
+
+    const request = (ProjectUtilities.versionRequests.get(project) ?? 0) + 1;
+    ProjectUtilities.versionRequests.set(project, request);
+
+    project.versionMajor = major;
+    project.versionMinor = minor;
+    project.versionPatch = patch;
+
+    // worlds that exports and deployments make refer to the default packs at these versions
+    project.defaultBehaviorPackVersion = version.slice();
+    project.defaultResourcePackVersion = version.slice();
+
+    // not queued: saving updates the settings file's text right away, so nothing that reads it sees the old version
+    const settingsSaved = project.saveToFile();
+
+    // puts back the version the manifests have, unless a later change is on its way: it'll set the version itself
+    const putBackAppliedVersion = async () => {
+      const applied = ProjectUtilities.appliedVersions.get(project);
+
+      if (applied && ProjectUtilities.versionRequests.get(project) === request) {
+        [project.versionMajor, project.versionMinor, project.versionPatch] = applied.parts;
+        project.defaultBehaviorPackVersion = applied.behaviorPackVersion;
+        project.defaultResourcePackVersion = applied.resourcePackVersion;
+
+        await project.saveToFile();
+      }
+    };
+
+    const manifestsSynced = ProjectUtilities.queueManifestSync(project, async () => {
+      // once the new text is in the files, the change has been made, even if a file then fails to save (it's saved
+      // again on the next edit); until then, a failure leaves every file as it was, so the version goes back too
+      let isStaged = false;
+
+      try {
+        // the manifests of the default pack folders, which are the packs exports ship
+        const targets: { file: IFile; itemType: ProjectItemType }[] = [];
+        const defaultFolders = [
+          { folder: await project.getDefaultBehaviorPackFolder(), itemType: ProjectItemType.behaviorPackManifestJson },
+          { folder: await project.getDefaultResourcePackFolder(), itemType: ProjectItemType.resourcePackManifestJson },
+        ];
+
+        // load the folders a world would be recognized by, in case a default pack is inside one
+        for (const { folder } of defaultFolders) {
+          await folder?.parentFolder?.parentFolder?.load();
+        }
+
+        const resolvedProblem = ProjectUtilities.getDefaultPacksVersionProblem(
+          project,
+          defaultFolders.map(({ folder }) => folder)
+        );
+
+        if (resolvedProblem) {
+          throw new Error(resolvedProblem);
+        }
+
+        for (const { folder, itemType } of defaultFolders) {
+          if (folder) {
+            await folder.load();
+
+            const manifestFile = folder.files["manifest.json"] ?? folder.files["pack_manifest.json"];
+
+            // changing only the other pack would leave this one behind once its manifest is back
+            if (!manifestFile) {
+              throw new Error("A default pack has no manifest, so its version can't be changed. Add it and try again.");
+            }
+
+            targets.push({ file: manifestFile, itemType });
+          }
+        }
+
+        const targetFiles = targets.map((target) => target.file);
+
+        await ProjectUtilities.editProjectJsonFiles(
+          project,
+          [
+            ProjectItemType.behaviorPackManifestJson,
+            ProjectItemType.resourcePackManifestJson,
+            ProjectItemType.behaviorPackListJson,
+            ProjectItemType.resourcePackListJson,
+          ],
+          (files) => {
+            ProjectUtilities.moveToVersion(files, targetFiles, version);
+            isStaged = true;
+            ProjectUtilities.appliedVersions.set(project, {
+              parts: version.slice(),
+              behaviorPackVersion: version.slice(),
+              resourcePackVersion: version.slice(),
+            });
+          },
+          targets
+        );
+      } catch (e) {
+        if (!isStaged) {
+          await putBackAppliedVersion();
+        }
+
+        throw e;
+      } finally {
+        ProjectUtilities.versionChangesUnderWay.set(
+          project,
+          (ProjectUtilities.versionChangesUnderWay.get(project) ?? 1) - 1
+        );
+      }
+    });
+
+    await Promise.all([settingsSaved, manifestsSynced]);
+  }
+
+  /**
+   * Returns why the version of the default packs in `folders` can't be changed, or undefined when it can. The default
+   * packs must be in the same package (see moveToVersion): exports ship them together, so a version change that kept
+   * a dependency of one on the other valid for one export would break it for another. A pack inside an archive in the
+   * project is its own package, and isn't changed.
+   */
+  private static getDefaultPacksVersionProblem(project: Project, folders: (IFolder | null)[]): string | undefined {
+    const worldFolders = new Set<IFolder | undefined>();
+
+    for (const folder of folders) {
+      if (!folder) {
+        continue;
+      }
+
+      if (project.projectFolder && folder.storage !== project.projectFolder.storage) {
+        return "A default pack is inside an archive in the project, so its version can't be changed.";
+      }
+
+      worldFolders.add(ProjectUtilities.getWorldFolderOfPack(folder));
+    }
+
+    return worldFolders.size > 1
+      ? "The default behavior and resource packs are in different worlds or folders, so the version can't be changed " +
+          "for both. Keep them together to change their version."
+      : undefined;
+  }
+
+  /**
+   * Returns the world folder a pack folder is embedded in (in the world's behavior_packs or resource_packs folder), or
+   * undefined for a pack that isn't in a world. A world is recognized by the same files inference uses, so the folder
+   * above the pack's parent must be loaded.
+   */
+  private static getWorldFolderOfPack(packFolder: IFolder): IFolder | undefined {
+    const packsFolder = packFolder.parentFolder;
+    const worldFolder = packsFolder?.parentFolder;
+    const packsFolderName = packsFolder?.name.toLowerCase();
+
+    if (!worldFolder || (packsFolderName !== "behavior_packs" && packsFolderName !== "resource_packs")) {
+      return undefined;
+    }
+
+    const isWorld = ["level.dat", "levelname.txt", "world_behavior_packs.json", "world_resource_packs.json"].some(
+      (fileName) => worldFolder.files[fileName] !== undefined
+    );
+
+    return isWorld ? worldFolder : undefined;
+  }
+
+  /** Returns the folder of the world a pack embedded in a world is in, from the path of a file in the pack. */
+  private static getEmbeddedPackWorldPath(projectPath: string) {
+    const packsFolderIndex = Math.max(
+      projectPath.lastIndexOf("/behavior_packs/"),
+      projectPath.lastIndexOf("/resource_packs/")
+    );
+
+    return packsFolderIndex >= 0 ? projectPath.substring(0, packsFolderIndex + 1) : undefined;
+  }
+
+  /**
+   * Sets `version` in the header of the target manifests, and updates the references that resolve to the target packs
+   * (dependencies in pack manifests, and entries in worlds' pack lists) so they still resolve to them. As in
+   * ProjectItemUtilities.isAlwaysLoadedWith, a reference matches a pack with its UUID at the referenced version or
+   * newer, and each world is its own package: a world's reference uses the world's own copy of the pack when that copy
+   * is new enough, and otherwise the project's own pack, while the project's own packs never use a world's copies. The
+   * targets are in the same package (see getDefaultPacksVersionProblem).
+   *
+   * A reference to a target at its old version moves to the new one, so the two keep matching. A reference to an older
+   * version only moves when the new version would be too old for it; a reference the target didn't satisfy is left
+   * alone.
+   */
+  private static moveToVersion(files: IEditableJsonFile[], targetFiles: IFile[], version: number[]) {
+    const isPackList = (file: IEditableJsonFile) =>
+      file.itemType === ProjectItemType.behaviorPackListJson || file.itemType === ProjectItemType.resourcePackListJson;
+
+    const manifests = files.filter(
+      (file) => !isPackList(file) && !Array.isArray(file.definition) && typeof file.definition.header?.uuid === "string"
+    );
+
+    // the world folder a file belongs to: a pack list sits at the world's root, and a world's packs in its
+    // behavior_packs or resource_packs folder. undefined means the project's own packs.
+    const getWorldPath = (file: IEditableJsonFile) => {
+      if (isPackList(file)) {
+        return StorageUtilities.getFolderPath(file.projectPath);
+      }
+
+      return file.isInWorld ? ProjectUtilities.getEmbeddedPackWorldPath(file.projectPath) : undefined;
+    };
+
+    // a target whose text doesn't parse, or has no header UUID, can't be changed: refuse before changing anything
+    if (targetFiles.some((targetFile) => !manifests.some((manifest) => manifest.file === targetFile))) {
+      throw new Error(
+        "A default pack's manifest isn't valid JSON with a header UUID, so its version can't be changed. Fix it and try " +
+          "again."
+      );
+    }
+
+    const newVersion = SemanticVersion.fromArray(version);
+    const targets: { uuid: string; worldPath: string | undefined; versionKey?: string; version?: SemanticVersion }[] =
+      [];
+
+    for (const manifest of manifests) {
+      if (!targetFiles.includes(manifest.file)) {
+        continue;
+      }
+
+      const header = manifest.definition.header;
+
+      targets.push({
+        uuid: header.uuid,
+        worldPath: getWorldPath(manifest),
+        versionKey: ProjectUtilities.getVersionKey(header.version),
+        version: ProjectUtilities.parseManifestVersion(header.version),
+      });
+
+      header.version = ProjectUtilities.formatVersionLike(manifest.definition.format_version, header.version, version);
+    }
+
+    const otherCopies = manifests
+      .filter((manifest) => !targetFiles.includes(manifest.file))
+      .map((manifest) => ({
+        uuid: manifest.definition.header.uuid as string,
+        worldPath: getWorldPath(manifest),
+        version: ProjectUtilities.parseManifestVersion(manifest.definition.header.version),
+      }));
+
+    const isNewEnough = (packVersion: SemanticVersion | undefined, referencedVersion: SemanticVersion | undefined) =>
+      !packVersion || !referencedVersion || packVersion.compareTo(referencedVersion) >= 0;
+
+    const shouldMove = (holder: IEditableJsonFile, uuid: unknown, referencedVersion: unknown) => {
+      const versionKey = ProjectUtilities.getVersionKey(referencedVersion);
+      const parsedVersion = ProjectUtilities.parseManifestVersion(referencedVersion);
+
+      if (typeof uuid !== "string" || versionKey === undefined) {
+        return false;
+      }
+
+      const worldPath = getWorldPath(holder);
+
+      let target = targets.find((t) => t.worldPath === worldPath && Utilities.uuidEqual(t.uuid, uuid));
+
+      if (
+        !target &&
+        worldPath !== undefined &&
+        !otherCopies.some(
+          (copy) =>
+            copy.worldPath === worldPath &&
+            Utilities.uuidEqual(copy.uuid, uuid) &&
+            isNewEnough(copy.version, parsedVersion)
+        )
+      ) {
+        target = targets.find((t) => t.worldPath === undefined && Utilities.uuidEqual(t.uuid, uuid));
+      }
+
+      if (!target) {
+        return false;
+      }
+
+      if (target.versionKey === versionKey) {
+        return true;
+      }
+
+      return isNewEnough(target.version, parsedVersion) && !isNewEnough(newVersion, parsedVersion);
+    };
+
+    for (const manifest of manifests) {
+      const dependencies: unknown = manifest.definition.dependencies;
+
+      if (!Array.isArray(dependencies)) {
+        continue;
+      }
+
+      for (const dependency of dependencies) {
+        if (dependency && typeof dependency === "object" && shouldMove(manifest, dependency.uuid, dependency.version)) {
+          dependency.version = ProjectUtilities.formatVersionLike(
+            manifest.definition.format_version,
+            dependency.version,
+            version
+          );
+        }
+      }
+    }
+
+    for (const packList of files) {
+      if (!isPackList(packList) || !Array.isArray(packList.definition)) {
+        continue;
+      }
+
+      for (const reference of packList.definition) {
+        if (reference && typeof reference === "object" && shouldMove(packList, reference.pack_id, reference.version)) {
+          reference.version = ProjectUtilities.formatVersionLike(undefined, reference.version, version);
+        }
+      }
+    }
+  }
+
+  /** Parses a manifest version written as an array ([1, 0, 0]) or a string ("1.0.0"). */
+  private static parseManifestVersion(value: unknown): SemanticVersion | undefined {
+    return typeof value === "string" || Array.isArray(value) ? SemanticVersion.parse(value) : undefined;
+  }
+
+  /**
+   * Returns a manifest version, written as an array ([1, 0, 0]) or a string ("1.0.0"), as a "major.minor.patch"
+   * string that keeps anything after the patch number (such as "-beta.2"), so versions can be compared exactly.
+   */
+  private static getVersionKey(value: unknown): string | undefined {
+    if (typeof value === "string") {
+      return value.trim();
+    }
+
+    if (Array.isArray(value) && value.length === 3 && value.every((part) => typeof part === "number")) {
+      return value.join(".");
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Returns `version` in the form of the value it replaces: a string for a string, otherwise what the manifest's
+   * format_version calls for (keeping comments inside a replaced array; see getManifestVersionValue).
+   */
+  private static formatVersionLike(formatVersion: unknown, existing: unknown, version: number[]): string | number[] {
+    return typeof existing === "string" ? version.join(".") : getManifestVersionValue(formatVersion, version, existing);
+  }
+
+  private static readonly manifestSyncQueues = new WeakMap<Project, Promise<void>>();
+
+  /** The version each project's manifests have, as applyVersion last changed them; see applyVersion. */
+  private static readonly appliedVersions = new WeakMap<
+    Project,
+    { parts: (number | undefined)[]; behaviorPackVersion: number[]; resourcePackVersion: number[] }
+  >();
+
+  /** How many version changes each project has had, so a failed change can tell whether a newer one follows it. */
+  private static readonly versionRequests = new WeakMap<Project, number>();
+
+  /** How many of each project's version changes haven't finished yet. */
+  private static readonly versionChangesUnderWay = new WeakMap<Project, number>();
+
+  /**
+   * Runs `sync` after every manifest or settings sync already queued for `project`. The property editor starts an
+   * apply call on each keystroke without waiting for the last one, and each call yields while it loads and saves
+   * files; run side by side, an older call could finish last and write an older value. Running them in order means
+   * the last value applied is the last one written. A failed sync rejects its own promise but doesn't stop later ones.
    */
   private static queueManifestSync(project: Project, sync: () => Promise<void>): Promise<void> {
     const previous = ProjectUtilities.manifestSyncQueues.get(project) ?? Promise.resolve();
     const next = previous.catch(() => {}).then(sync);
 
     ProjectUtilities.manifestSyncQueues.set(project, next);
+    project.addSaveParticipant(ProjectUtilities.getManifestSyncSaveParticipant(project));
 
     return next;
   }
 
-  static async applyBehaviorPackUniqueId(project: Project, newBehaviorPackId: string) {
-    const oldBehaviorPackId = project.defaultBehaviorPackUniqueId;
-
-    await project.setDefaultBehaviorPackUniqueIdAndUpdateDependencies(newBehaviorPackId);
-
-    if (project.effectiveEditPreference === ProjectEditPreference.summarized && project.defaultBehaviorPackUniqueId) {
-      let bpackCount = 0;
-
-      const itemsCopy = project.getItemsCopy();
-
-      for (const projectItem of itemsCopy) {
-        if (projectItem.itemType === ProjectItemType.behaviorPackManifestJson) {
-          bpackCount++;
-        }
-      }
-
-      for (const projectItem of itemsCopy) {
-        if (projectItem.itemType === ProjectItemType.behaviorPackManifestJson) {
-          await projectItem.loadFileContent();
-
-          if (projectItem.primaryFile) {
-            const manifestJson = await BehaviorManifestDefinition.ensureOnFile(projectItem.primaryFile);
-
-            if (
-              manifestJson &&
-              manifestJson.definition &&
-              (bpackCount <= 1 ||
-                Utilities.uuidEqual(manifestJson.definition.header.uuid, project.defaultBehaviorPackUniqueId) ||
-                Utilities.uuidEqual(manifestJson.definition.header.uuid, oldBehaviorPackId))
-            ) {
-              const header = manifestJson.ensureHeader(project.title, project.description);
-
-              header.uuid = newBehaviorPackId;
-
-              manifestJson.save();
-            }
-          }
-        }
-      }
-    }
+  /**
+   * Resolves once no manifest sync is queued for `project`, including any queued while it waits, whether they
+   * succeeded or not. Exports and deployments wait for this before they read the project's files; a save also waits
+   * for it (see below), but a save started while another save is waiting skips its participants.
+   */
+  static async whenManifestsSynced(project: Project) {
+    await ProjectUtilities.readWhenManifestsSynced(project, () => undefined);
   }
 
-  static async applyResourcePackUniqueId(project: Project, newResourcePackId: string) {
-    const oldResourcePackId = project.defaultResourcePackUniqueId;
+  /**
+   * Waits until no manifest sync is queued for `project`, then returns `read()`, called before anything else can run.
+   * A version change sets the default packs' versions as soon as it's requested and puts them back if it's refused,
+   * so code that copies them elsewhere, such as a world's pack references, reads them here: what it gets is what the
+   * manifests have, and no change can start between the check and the read.
+   */
+  static async readWhenManifestsSynced<T>(project: Project, read: () => T): Promise<T> {
+    let queue = ProjectUtilities.manifestSyncQueues.get(project);
 
-    await project.setDefaultResourcePackUniqueIdAndUpdateDependencies(newResourcePackId);
+    while (queue) {
+      await queue.catch(() => {});
 
-    if (project.effectiveEditPreference === ProjectEditPreference.summarized && project.defaultResourcePackUniqueId) {
-      let rpackCount = 0;
+      const latest = ProjectUtilities.manifestSyncQueues.get(project);
 
-      const itemsCopy = project.getItemsCopy();
-
-      for (const projectItem of itemsCopy) {
-        if (projectItem.itemType === ProjectItemType.resourcePackManifestJson) {
-          rpackCount++;
-        }
+      if (latest === queue) {
+        break;
       }
 
-      for (const projectItem of itemsCopy) {
-        if (projectItem.itemType === ProjectItemType.resourcePackManifestJson) {
-          await projectItem.loadFileContent();
+      queue = latest;
+    }
 
-          if (projectItem.primaryFile) {
-            const manifestJson = await ResourceManifestDefinition.ensureOnFile(projectItem.primaryFile);
+    return read();
+  }
 
-            if (
-              manifestJson &&
-              manifestJson.definition &&
-              (rpackCount <= 1 ||
-                Utilities.uuidEqual(manifestJson.definition.header.uuid, project.defaultResourcePackUniqueId) ||
-                Utilities.uuidEqual(manifestJson.definition.header.uuid, oldResourcePackId))
-            ) {
-              const header = manifestJson.ensureHeader(project.title, project.description);
+  /**
+   * Runs `copy` in the queue of changes to `project`'s pack manifests (see queueManifestSync): it starts once the
+   * changes queued before it have finished, and version and UUID changes requested meanwhile wait for it, so the pack
+   * files it copies stay as they are. It gets the default packs' UUIDs and versions as those manifests have them, since
+   * a version change sets the project's versions as soon as it's requested. A file a change edited but couldn't save is
+   * saved first, and if it still can't be, nothing is copied. Exports and backups copy through this.
+   *
+   * `copy` must not save the project or wait for its manifest changes (whenManifestsSynced), which would wait for `copy`
+   * itself; save first.
+   */
+  static async holdManifests<T>(project: Project, copy: (packs: ICommittedDefaultPacks) => Promise<T>): Promise<T> {
+    let result: T | undefined;
 
-              header.uuid = newResourcePackId;
+    await ProjectUtilities.queueManifestSync(project, async () => {
+      // files a change edited but couldn't save would be copied as they were before it, mixed with the others
+      for (const file of [...ProjectUtilities.getUnsavedJsonEdits(project)]) {
+        await file.saveContent(true);
+        ProjectUtilities.getUnsavedJsonEdits(project).delete(file);
+      }
 
-              manifestJson.save();
+      result = await copy(ProjectUtilities.getCommittedDefaultPacks(project));
+    });
+
+    return result as T;
+  }
+
+  /** The default packs' UUIDs and versions as their manifests have them, between queued manifest changes. */
+  private static getCommittedDefaultPacks(project: Project): ICommittedDefaultPacks {
+    // a version change still queued has set the project's versions already; the manifests have the applied ones
+    const applied =
+      (ProjectUtilities.versionChangesUnderWay.get(project) ?? 0) > 0
+        ? ProjectUtilities.appliedVersions.get(project)
+        : undefined;
+
+    return {
+      behaviorPackUniqueId: project.defaultBehaviorPackUniqueId,
+      behaviorPackVersion: (applied?.behaviorPackVersion ?? project.defaultBehaviorPackVersion).slice(),
+      resourcePackUniqueId: project.defaultResourcePackUniqueId,
+      resourcePackVersion: (applied?.resourcePackVersion ?? project.defaultResourcePackVersion).slice(),
+    };
+  }
+
+  private static readonly manifestSyncSaveParticipants = new WeakMap<Project, () => Promise<void>>();
+
+  /**
+   * Returns the save participant that makes a save of `project` wait for its queued manifest syncs, so a save, and the
+   * exports and deployments that save first, don't ship files a sync hasn't finished writing. A queued sync must never
+   * save the whole project, or it would wait for itself.
+   */
+  private static getManifestSyncSaveParticipant(project: Project) {
+    let participant = ProjectUtilities.manifestSyncSaveParticipants.get(project);
+
+    if (!participant) {
+      participant = () => ProjectUtilities.whenManifestsSynced(project);
+
+      ProjectUtilities.manifestSyncSaveParticipants.set(project, participant);
+    }
+
+    return participant;
+  }
+
+  /**
+   * Sets the default behavior pack's UUID and updates the manifests that use it. Runs in the same queue as the other
+   * changes to the default packs' manifests (such as applyVersion), so none of them sees another half done.
+   */
+  static async applyBehaviorPackUniqueId(project: Project, newBehaviorPackId: string) {
+    await ProjectUtilities.queueManifestSync(project, async () => {
+      const oldBehaviorPackId = project.defaultBehaviorPackUniqueId;
+
+      await project.setDefaultBehaviorPackUniqueIdAndUpdateDependencies(newBehaviorPackId);
+
+      if (project.effectiveEditPreference === ProjectEditPreference.summarized && project.defaultBehaviorPackUniqueId) {
+        let bpackCount = 0;
+
+        const itemsCopy = project.getItemsCopy();
+
+        for (const projectItem of itemsCopy) {
+          if (projectItem.itemType === ProjectItemType.behaviorPackManifestJson) {
+            bpackCount++;
+          }
+        }
+
+        for (const projectItem of itemsCopy) {
+          if (projectItem.itemType === ProjectItemType.behaviorPackManifestJson) {
+            await projectItem.loadFileContent();
+
+            if (projectItem.primaryFile) {
+              const manifestJson = await BehaviorManifestDefinition.ensureOnFile(projectItem.primaryFile);
+
+              if (
+                manifestJson &&
+                manifestJson.definition &&
+                (bpackCount <= 1 ||
+                  Utilities.uuidEqual(manifestJson.definition.header.uuid, project.defaultBehaviorPackUniqueId) ||
+                  Utilities.uuidEqual(manifestJson.definition.header.uuid, oldBehaviorPackId))
+              ) {
+                const header = manifestJson.ensureHeader(project.title, project.description);
+
+                header.uuid = newBehaviorPackId;
+
+                await manifestJson.save();
+              }
             }
           }
         }
       }
-    }
+    });
+  }
+
+  /**
+   * Sets the default resource pack's UUID and updates the manifests that use it. Runs in the same queue as the other
+   * changes to the default packs' manifests (such as applyVersion), so none of them sees another half done.
+   */
+  static async applyResourcePackUniqueId(project: Project, newResourcePackId: string) {
+    await ProjectUtilities.queueManifestSync(project, async () => {
+      const oldResourcePackId = project.defaultResourcePackUniqueId;
+
+      await project.setDefaultResourcePackUniqueIdAndUpdateDependencies(newResourcePackId);
+
+      if (project.effectiveEditPreference === ProjectEditPreference.summarized && project.defaultResourcePackUniqueId) {
+        let rpackCount = 0;
+
+        const itemsCopy = project.getItemsCopy();
+
+        for (const projectItem of itemsCopy) {
+          if (projectItem.itemType === ProjectItemType.resourcePackManifestJson) {
+            rpackCount++;
+          }
+        }
+
+        for (const projectItem of itemsCopy) {
+          if (projectItem.itemType === ProjectItemType.resourcePackManifestJson) {
+            await projectItem.loadFileContent();
+
+            if (projectItem.primaryFile) {
+              const manifestJson = await ResourceManifestDefinition.ensureOnFile(projectItem.primaryFile);
+
+              if (
+                manifestJson &&
+                manifestJson.definition &&
+                (rpackCount <= 1 ||
+                  Utilities.uuidEqual(manifestJson.definition.header.uuid, project.defaultResourcePackUniqueId) ||
+                  Utilities.uuidEqual(manifestJson.definition.header.uuid, oldResourcePackId))
+              ) {
+                const header = manifestJson.ensureHeader(project.title, project.description);
+
+                header.uuid = newResourcePackId;
+
+                await manifestJson.save();
+              }
+            }
+          }
+        }
+      }
+    });
   }
 
   /**
@@ -1173,6 +1706,190 @@ export default class ProjectUtilities {
         await file.saveContent(false);
       }
     }
+  }
+
+  /**
+   * Gives `edit` a fresh, comment-preserving parse of every file of the given types in the project, plus `alsoEdit`
+   * (files a project item may not stand for, such as a pack manifest inference didn't type), all at once so it can match
+   * files against each other. It then saves the files it changed, and any an earlier edit changed but couldn't save.
+   * Files inside archives in the project are left out, since an archive is a separate package (see Project), and so is
+   * text that doesn't parse to an object or array.
+   *
+   * Like editDefaultPackManifests, it works from each file's current text rather than a manager's loaded definition.
+   * Every file is loaded first, so the parse, the edit, and the new text happen together with nothing in between that
+   * could change a file. Each pack manifest's manager, and the world that has a pack list loaded, is then pointed at
+   * the edited object, so a later save through them can't write older state back over the file.
+   */
+  private static async editProjectJsonFiles(
+    project: Project,
+    itemTypes: ProjectItemType[],
+    edit: (files: IEditableJsonFile[]) => void,
+    alsoEdit: { file: IFile; itemType: ProjectItemType }[] = []
+  ) {
+    const loaded: Omit<IEditableJsonFile, "definition">[] = [];
+
+    for (const projectItem of project.getItemsCopy()) {
+      if (!itemTypes.includes(projectItem.itemType) || projectItem.isInFileContainer) {
+        continue;
+      }
+
+      await projectItem.loadFileContent();
+
+      const file = projectItem.primaryFile;
+
+      if (!file || !projectItem.projectPath) {
+        continue;
+      }
+
+      // keyed by where each file is, not the item's path: inference folds version slices (other_bp_1.0.0, or a world
+      // folder like vanilla_1.21.0) into one path, which would put files of different worlds in the same package
+      loaded.push({
+        itemType: projectItem.itemType,
+        file,
+        projectPath:
+          (project.projectFolder && file.getFolderRelativePath(project.projectFolder)) || projectItem.projectPath,
+        isInWorld: !!projectItem.isInWorld,
+      });
+
+      // a pack folded from version slices has a file in each slice, and the primary file is only the newest one's; an
+      // item can also name files that don't exist, so check
+      for (const sliceFile of await projectItem.ensureAllFiles()) {
+        if (
+          loaded.some((entry) => entry.file === sliceFile) ||
+          sliceFile.parentFolder.storage !== project.projectFolder?.storage ||
+          !(await sliceFile.exists())
+        ) {
+          continue;
+        }
+
+        if (!sliceFile.isContentLoaded) {
+          await sliceFile.loadContent();
+        }
+
+        loaded.push({
+          itemType: projectItem.itemType,
+          file: sliceFile,
+          projectPath: sliceFile.getFolderRelativePath(project.projectFolder) ?? sliceFile.storageRelativePath,
+          isInWorld: !!projectItem.isInWorld,
+        });
+      }
+    }
+
+    for (const { file, itemType } of alsoEdit) {
+      // a file in another storage than the project folder's is inside an archive
+      if (loaded.some((entry) => entry.file === file) || file.parentFolder.storage !== project.projectFolder?.storage) {
+        continue;
+      }
+
+      if (!file.isContentLoaded) {
+        await file.loadContent();
+      }
+
+      // the package a typed item would give it: the path in the project, and the world its pack is embedded in
+      loaded.push({
+        itemType,
+        file,
+        projectPath: file.getFolderRelativePath(project.projectFolder) ?? file.storageRelativePath,
+        isInWorld: ProjectUtilities.getWorldFolderOfPack(file.parentFolder) !== undefined,
+      });
+    }
+
+    for (const { itemType, file } of loaded) {
+      if (itemType === ProjectItemType.behaviorPackManifestJson) {
+        await BehaviorManifestDefinition.ensureOnFile(file);
+      } else if (itemType === ProjectItemType.resourcePackManifestJson) {
+        await ResourceManifestDefinition.ensureOnFile(file);
+      }
+    }
+
+    const files: IEditableJsonFile[] = [];
+
+    for (const entry of loaded) {
+      entry.file.commentJsonCache = undefined;
+      const definition = StorageUtilities.getJsonObjectWithComments(entry.file);
+
+      if (definition && typeof definition === "object") {
+        files.push({ ...entry, definition });
+      }
+    }
+
+    edit(files);
+
+    const filesToSave: { file: IFile; force: boolean }[] = [];
+    const rewrittenFiles: IFile[] = [];
+
+    for (const { itemType, definition, file } of files) {
+      // not one undo entry per file: undoing one of them alone would split the packs from their references
+      const changed = StorageUtilities.setJsonObjectWithComments(file, definition, FileUpdateType.versionlessEdit);
+
+      if (changed) {
+        ProjectUtilities.startUndoHistoryAfter(file);
+      }
+      const manager = file.manager;
+
+      if (manager instanceof BehaviorManifestDefinition || manager instanceof ResourceManifestDefinition) {
+        if (!Array.isArray(definition)) {
+          manager.definition = definition;
+        }
+      } else if (changed && file.parentFolder.manager instanceof MCWorld && Array.isArray(definition)) {
+        // a world keeps its own copy of its pack lists, and writes it back when it saves
+        const packList = JSON.parse(JSON.stringify(definition));
+
+        if (itemType === ProjectItemType.behaviorPackListJson) {
+          file.parentFolder.manager.worldBehaviorPacks = packList;
+        } else if (itemType === ProjectItemType.resourcePackListJson) {
+          file.parentFolder.manager.worldResourcePacks = packList;
+        }
+      }
+
+      if (changed) {
+        rewrittenFiles.push(file);
+        ProjectUtilities.getUnsavedJsonEdits(project).add(file);
+        filesToSave.push({ file, force: false });
+      } else if (ProjectUtilities.getUnsavedJsonEdits(project).has(file)) {
+        // an earlier edit changed this file but couldn't save it: write it now, though its text already matches
+        filesToSave.push({ file, force: true });
+      }
+    }
+
+    // an editor showing one of these files has the text from before, which it would write back over the change
+    project.notifyFilesRewritten(rewrittenFiles);
+
+    for (const { file, force } of filesToSave) {
+      await file.saveContent(force);
+      ProjectUtilities.getUnsavedJsonEdits(project).delete(file);
+    }
+  }
+
+  /**
+   * Makes the current text of `file` a point Undo can't go back past: drops the file's earlier snapshots from its
+   * storage's history, and the redo history a new edit replaces. Restoring an older snapshot of one file that an
+   * edit across several files changed would bring back text that no longer matches the others.
+   */
+  private static startUndoHistoryAfter(file: IFile) {
+    const storage = file.parentFolder.storage;
+
+    if (storage.currentVersionId) {
+      storage.trimAfterVersion(storage.currentVersionId);
+      storage.currentVersionId = undefined;
+    }
+
+    storage.priorVersions = storage.priorVersions.filter((priorVersion) => priorVersion.file !== file);
+    file.priorVersions = [];
+  }
+
+  /** Each project's files editProjectJsonFiles changed whose save hasn't finished yet. */
+  private static readonly unsavedJsonEdits = new WeakMap<Project, Set<IFile>>();
+
+  private static getUnsavedJsonEdits(project: Project) {
+    let files = ProjectUtilities.unsavedJsonEdits.get(project);
+
+    if (!files) {
+      files = new Set();
+      ProjectUtilities.unsavedJsonEdits.set(project, files);
+    }
+
+    return files;
   }
 
   /**
@@ -1353,6 +2070,14 @@ export default class ProjectUtilities {
       }
 
       const targetFolder = parentFolder.ensureFolder(newName);
+
+      // the folder already has the name, such as after a rename that failed partway; copying it onto itself and
+      // deleting it would lose it
+      if (targetFolder === folder) {
+        Log.debug("The " + label + " folder already has the name '" + newName + "'; not copying it.");
+        return;
+      }
+
       await targetFolder.ensureExists();
 
       await StorageUtilities.syncFolderTo(folder, targetFolder, true, true, false);

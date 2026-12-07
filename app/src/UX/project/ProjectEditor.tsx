@@ -98,7 +98,8 @@
 import React, { Component, SyntheticEvent } from "react";
 import IAppProps from "../appShell/IAppProps";
 import Project, { FolderContext, ProjectErrorState } from "../../app/Project";
-import ProjectItem, { IProjectItemContentUpdateEvent } from "../../app/ProjectItem";
+import ProjectItem, { FileNotMovedError, IProjectItemContentUpdateEvent } from "../../app/ProjectItem";
+import ProjectVariant from "../../app/ProjectVariant";
 import { ProjectItemCreationType, ProjectItemStorageType, ProjectItemType } from "../../app/IProjectItemData";
 import ProjectItemList from "./projectNavigation/ProjectItemList";
 import ProjectItemEditor from "./ProjectItemEditor";
@@ -158,6 +159,8 @@ import StorageUtilities, { EncodingType } from "../../storage/StorageUtilities";
 import StatusArea from "../appShell/StatusArea";
 import ProjectPropertyEditor from "./ProjectPropertyEditor";
 import IPersistable from "../types/IPersistable";
+import { commitFieldEdits, commitFieldEditsForSave } from "../../dataformux/FieldEditCommits";
+import type IProjectSaveContext from "../../app/IProjectSaveContext";
 import Log from "../../core/Log";
 import AppServiceProxy, { AppServiceProxyCommands } from "../../core/AppServiceProxy";
 import MinecraftToolEditor from "../shared/MinecraftToolEditor";
@@ -294,6 +297,11 @@ interface IProjectEditorState {
   displayFileView: boolean;
   visualSeed?: number;
   activeVariant?: string;
+  /**
+   * The item whose new variant the new-variant dialog's OK is creating and saving. Until that finishes, the dialog is
+   * shown, whatever else changes the open dialog, and can't be dismissed.
+   */
+  creatingVariantItem?: ProjectItem;
   viewMode: CreatorToolsEditorViewMode;
   menuState: ProjectEditorMenuState;
   effectMode?: ProjectEditorEffect;
@@ -359,6 +367,24 @@ export enum ProjectStatusAreaMode {
   hidden = 10,
 }
 
+/**
+ * A key for each project, so Settings starts afresh when the editor shows another project: the version being typed
+ * belongs to the project it was typed for, which gets it when Settings unmounts.
+ */
+const settingsKeys = new WeakMap<Project, number>();
+let nextSettingsKey = 0;
+
+function getSettingsKey(project: Project) {
+  let key = settingsKeys.get(project);
+
+  if (key === undefined) {
+    key = nextSettingsKey++;
+    settingsKeys.set(project, key);
+  }
+
+  return key;
+}
+
 class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> {
   private _authWindow: Window | null = null;
   private _activeEditorPersistable?: IPersistable;
@@ -370,6 +396,7 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
   private _toolPaneSplitterDrag: boolean = false;
   private _asyncLoadAttempts: number = 0;
   private _newItemName?: string;
+  private _isRenaming = false;
   private _nextNavigationRequestId = 1;
 
   constructor(props: IProjectEditorProps) {
@@ -389,6 +416,7 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
     this._handleExportToLocalFolderClick = this._handleExportToLocalFolderClick.bind(this);
     this._handleConvertToClick = this._handleConvertToClick.bind(this);
     this._handleConfirmRename = this._handleConfirmRename.bind(this);
+    this._handleFilesRewritten = this._handleFilesRewritten.bind(this);
     this._handleConfirmDelete = this._handleConfirmDelete.bind(this);
     this._handleDialogDataUpdated = this._handleDialogDataUpdated.bind(this);
     this._handleGetShareableLinkClick = this._handleGetShareableLinkClick.bind(this);
@@ -410,6 +438,7 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
     this._incrementVisualSeed = this._incrementVisualSeed.bind(this);
     this._handleItemContentChanged = this._handleItemContentChanged.bind(this);
     this._ensurePersisted = this._ensurePersisted.bind(this);
+    this._persistForProjectSave = this._persistForProjectSave.bind(this);
 
     this._showMinecraftClick = this._showMinecraftClick.bind(this);
     this._showSettingsClick = this._showSettingsClick.bind(this);
@@ -629,6 +658,17 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
   }
 
   _handleKeyDown(event: KeyboardEvent) {
+    // While the new-variant dialog creates its variant, it stays up and the editor stays unedited: shortcuts that would
+    // replace the dialog (Quick Open, search, help) or start other commands wait, and the browser's own (print, reload)
+    // don't run either.
+    if (this.state?.creatingVariantItem) {
+      if (event.ctrlKey || event.metaKey || event.key === "F3" || event.key === "F5") {
+        event.preventDefault();
+      }
+
+      return false;
+    }
+
     if (event.ctrlKey && event.key === "s") {
       this._handleSaveClick();
 
@@ -659,10 +699,14 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
         return false;
       }
     } else if (event.key === "F5") {
+      // A shortcut doesn't move focus out of a form field, so commit what fields show before the command starts
+      // (a click does this by blurring the field; see FieldEditCommits.ts).
+      commitFieldEdits();
       this._doDeploy();
       event.preventDefault();
       return false;
     } else if (event.key === "F3") {
+      commitFieldEdits();
       this._doExport();
       event.preventDefault();
       return false;
@@ -1093,8 +1137,9 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
     }
 
     if (prevProps !== undefined && prevProps.project !== undefined && prevProps.project !== this.props.project) {
-      prevProps.project.removeSaveParticipant(this._ensurePersisted);
-      this.props.project.addSaveParticipant(this._ensurePersisted);
+      prevProps.project.removeSaveParticipant(this._persistForProjectSave);
+      prevProps.project.onFilesRewritten.unsubscribe(this._handleFilesRewritten);
+      this.props.project.addSaveParticipant(this._persistForProjectSave);
     }
 
     this._connectToProps();
@@ -1103,6 +1148,10 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
   _connectToProps() {
     if (!this.props.project.onItemContentChanged.has(this._handleItemContentChanged)) {
       this.props.project.onItemContentChanged.subscribe(this._handleItemContentChanged);
+    }
+
+    if (!this.props.project.onFilesRewritten.has(this._handleFilesRewritten)) {
+      this.props.project.onFilesRewritten.subscribe(this._handleFilesRewritten);
     }
 
     if (
@@ -1280,6 +1329,11 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
   }
 
   private _handleDialogDone() {
+    // A rename can't be stopped once it starts, so its dialog stays open until it's done.
+    if (this._isRenaming) {
+      return;
+    }
+
     this._handleDialogDoneAndClear();
   }
 
@@ -1325,27 +1379,104 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
   }
 
   private async _handleNewVariantOK() {
-    if (this.state.dialogData && this.state.activeProjectItem) {
+    const sourceItem = this.state.activeProjectItem;
+
+    if (this.state.dialogData && sourceItem && !this.state.creatingVariantItem) {
       const newVariantSeed = this.state.dialogData as IProjectItemVariantSeed;
 
-      // The variant copies the item's file content, so what the active editor
-      // holds in memory goes into the file first.
-      await this._ensurePersisted();
+      // Until the variant is created and saved, the dialog stays up (see creatingVariantItem) and can't be dismissed,
+      // and its focus trap and backdrop keep the item's editor from being edited, so what the editor holds is
+      // committed once, here, before the copy.
+      this.setState({ creatingVariantItem: sourceItem });
 
-      await ProjectItemVariantCreateManager.createVariant(this.state.activeProjectItem, newVariantSeed);
+      try {
+        // The variant copies the item's file content, so what the active editor
+        // holds in memory goes into the file first.
+        commitFieldEdits();
+        await this._ensurePersisted();
 
-      // Save the project and set activeVariant to the newly created variant's label
-      // so the variant tab bar selects it. Also increment visualSeed to force re-render.
-      await this.props.project.save();
+        await ProjectItemVariantCreateManager.createVariant(sourceItem, newVariantSeed);
 
-      const newLabel = newVariantSeed.label;
-      this.setState({
-        visualSeed: this.state.visualSeed ? this.state.visualSeed + 1 : 1,
-        activeVariant: newLabel,
-      });
+        await this.props.project.save();
+
+        // Select the new variant in the variant tab bar, by its stored (canonical) label, if it was created. Also
+        // increment visualSeed to force re-render. Another item can be shown meanwhile (browser back, say), which
+        // the label mustn't be applied to.
+        const newLabel = newVariantSeed.label
+          ? ProjectVariant.canonicalizeVariantLabel(newVariantSeed.label)
+          : undefined;
+        const isCreated = newLabel !== undefined && sourceItem.getVariant(newLabel) !== undefined;
+
+        this.setState((prevState) =>
+          prevState.activeProjectItem === sourceItem
+            ? {
+                visualSeed: prevState.visualSeed ? prevState.visualSeed + 1 : 1,
+                activeVariant: isCreated ? newLabel : prevState.activeVariant,
+              }
+            : null
+        );
+      } finally {
+        this.setState({ creatingVariantItem: undefined });
+      }
+
+      // Another command (a shareable link finishing, say) may have opened its own dialog meanwhile; that one stays.
+      if (this.state.dialog === ProjectEditorDialog.newVariant) {
+        this._handleDialogDone();
+      }
+
+      return;
     }
 
     this._handleDialogDone();
+  }
+
+  /** The new-variant dialog for an item; while it creates the variant, it can't be cancelled or dismissed. */
+  private _renderNewVariantDialog(item: ProjectItem) {
+    const isCreating = !!this.state.creatingVariantItem;
+
+    return (
+      <Dialog open={true} onClose={isCreating ? undefined : this._handleDialogDone}>
+        <DialogTitle>
+          {this.props.intl.formatMessage(
+            { id: "project_editor.dialog.new_variant_title" },
+            { projectPath: item.projectPath }
+          )}
+        </DialogTitle>
+        <DialogContent>
+          <NewVariant
+            creatorTools={this.props.creatorTools}
+            project={this.props.project}
+            theme={this.props.theme}
+            onDialogDataChange={this._handleDialogDataUpdated}
+            projectItem={item}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={this._handleDialogDone} disabled={isCreating}>
+            Cancel
+          </Button>
+          <Button onClick={this._handleNewVariantOK} variant="contained" disabled={isCreating}>
+            {this.props.intl.formatMessage({ id: "project_editor.common.ok" })}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    );
+  }
+
+  /**
+   * The file the item editor shows for an item and variant, chosen the way ProjectItemEditor chooses it, but without
+   * adding a variant the item doesn't have.
+   */
+  private _getShownFile(item: ProjectItem, variant: string | undefined): IFile | null | undefined {
+    if (variant === undefined) {
+      return item.primaryFile;
+    }
+
+    if (variant === "") {
+      return item.defaultFile;
+    }
+
+    return item.getVariant(ProjectVariant.canonicalizeVariantLabel(variant))?.file;
   }
 
   private async _handleIntegrateItemOK() {
@@ -1392,6 +1523,13 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
   }
 
   private _handleFileDragOver(event: DragEvent) {
+    // The drop overlay would replace the new-variant dialog while it creates its variant, so it isn't shown; the page
+    // still accepts the drag, so the browser doesn't open a dropped file itself (_handleFileDrop ignores the drop).
+    if (this.state?.creatingVariantItem) {
+      event.preventDefault();
+      return;
+    }
+
     if (this.state !== undefined) {
       if (this.state.effectMode !== ProjectEditorEffect.dragOver) {
         // Only activate the overlay for actual file drags from outside the browser.
@@ -1504,7 +1642,7 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
     // on unmount (and moved on a project swap), never from the constructor,
     // so an editor that is constructed but never mounted does not stay on
     // the project.
-    this.props.project.addSaveParticipant(this._ensurePersisted);
+    this.props.project.addSaveParticipant(this._persistForProjectSave);
 
     window.setTimeout(this._doAsyncLoading, ASYNC_LOADING_TIMEOUT);
     window.setInterval(this._editorTick, EDITOR_TICK_INTERVAL);
@@ -1525,7 +1663,8 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
       document.removeEventListener("mousemove", this._handleToolPaneSplitterMouseMove as any);
       document.removeEventListener("mouseup", this._handleToolPaneSplitterMouseUp as any);
     }
-    this.props.project.removeSaveParticipant(this._ensurePersisted);
+    this.props.project.removeSaveParticipant(this._persistForProjectSave);
+    this.props.project.onFilesRewritten.unsubscribe(this._handleFilesRewritten);
     this._isMountedInternal = false;
   }
 
@@ -1695,6 +1834,12 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
     ev.preventDefault();
     ev.stopPropagation();
 
+    // A drop opens the integrate-item dialog, which would replace the new-variant dialog while it creates its variant.
+    if (this.state.creatingVariantItem) {
+      this._stopDragEffect();
+      return;
+    }
+
     if (ev == null || ev.dataTransfer == null) {
       return;
     }
@@ -1727,6 +1872,13 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
               content = await file.text();
             } else {
               content = new Uint8Array(await file.arrayBuffer());
+            }
+
+            // A drop from before a new variant's OK can finish reading while the variant is created; it mustn't replace
+            // that dialog or the item's content then.
+            if (this.state.creatingVariantItem) {
+              this._stopDragEffect();
+              return;
             }
 
             const typeData = ProjectItemUtilities.inferTypeFromContent(content, file.name);
@@ -2382,17 +2534,35 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
       return;
     }
 
+    // Commit what form fields show now, before the awaits below, and only here: Ctrl+S saves what was on screen when
+    // pressed, and input typed while the save runs is left for a later one (see FieldEditCommits.ts).
+    commitFieldEdits();
+
     const projName = await this.props.project.loc.getTokenValue(this.props.project.simplifiedName);
 
     const operId = await this.props.creatorTools.notifyOperationStarted("Saving project '" + projName + "'...");
 
-    await this._ensurePersisted();
+    try {
+      await this._ensurePersisted();
 
-    await ProjectAutogeneration.updateProjectAutogeneration(this.props.project, false);
+      await ProjectAutogeneration.updateProjectAutogeneration(this.props.project, false);
 
-    await this.props.creatorTools.save();
+      await this.props.creatorTools.save();
 
-    await this.props.project.save();
+      await this.props.project.save();
+    } catch (e) {
+      // End the operation, so the status doesn't stay on "Saving", and say why it failed where the
+      // collapsed status area shows it too.
+      const failureMessage = this.props.intl.formatMessage(
+        { id: "project_editor.status.save_failed" },
+        { projectName: projName, error: e instanceof Error ? e.message : String(e) }
+      );
+
+      await this.props.creatorTools.notifyOperationEnded(operId, failureMessage, undefined, true);
+      await this.props.creatorTools.notifyStatusUpdate(failureMessage);
+
+      throw e;
+    }
 
     if (this.props.project.projectFolder && this.props.project.projectFolder instanceof BrowserFolder) {
       const persistResult = await this.ensurePersistentBrowserStorage();
@@ -3435,6 +3605,10 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
 
   private async _handleModeChangeRequested(newMode: ProjectEditorMode) {
     try {
+      if (newMode !== this.state.mode) {
+        this._commitFieldEditsBeforeLeavingEditor();
+      }
+
       await this._ensurePersisted();
 
       // Redirect File Map to Actions in Focused/summarized mode
@@ -3504,6 +3678,30 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
     if (this._activeEditorPersistable !== undefined) {
       await this._activeEditorPersistable.persist();
     }
+  }
+
+  /**
+   * Commits form fields' typed input when a command is about to replace the active editor, before it persists that
+   * editor. The fields would otherwise commit only as they unmount, after that persist, leaving the edit out of the
+   * file. This can run after a command's awaits (a wizard that opens what it created, say): the editor goes away
+   * either way, and what its fields show then is what their unmount would commit (see FieldEditCommits.ts).
+   */
+  private _commitFieldEditsBeforeLeavingEditor() {
+    // The registry is global: a request finishing after this editor unmounted (its project was closed) would commit
+    // another editor's fields, which stay in place.
+    if (this._isMountedInternal) {
+      commitFieldEdits();
+    }
+  }
+
+  /**
+   * The project's save participant: persists the active editor, committing form fields' typed input first only for a
+   * save whose caller asked for it (the host's Save All), not for the saves operations make along the way.
+   */
+  private async _persistForProjectSave(context: IProjectSaveContext) {
+    await commitFieldEditsForSave(context);
+
+    await this._ensurePersisted();
   }
 
   private async _handleDownloadMCWorld(e: SyntheticEvent | undefined, data: any | undefined) {
@@ -3947,6 +4145,8 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
         newMode = ProjectEditorMode.activeItem;
       }
 
+      this._commitFieldEditsBeforeLeavingEditor();
+
       await this._ensurePersisted();
 
       if (this.state !== undefined && this.state.activeReference !== newReference) {
@@ -4005,6 +4205,15 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
 
         if (this.state.viewMode === CreatorToolsEditorViewMode.itemsFocus) {
           newStateViewMode = CreatorToolsEditorViewMode.mainFocus;
+        }
+
+        // Selecting clears the active variant, so with one shown the editor's file can change even for the same item.
+        if (
+          this.state.activeProjectItem !== newProjectItem ||
+          this.state.itemView !== itemView ||
+          this._getShownFile(newProjectItem, this.state.activeVariant) !== this._getShownFile(newProjectItem, undefined)
+        ) {
+          this._commitFieldEditsBeforeLeavingEditor();
         }
 
         await this._ensurePersisted();
@@ -4078,10 +4287,10 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
   _handleActionClick() {}
 
   _setHash(newHash: string) {
-    // Prefix the project name so the full hash encodes both project identity and
-    // the in-project location (file path or editor mode).
+    // Prefix the project's storage name (stable across renames) so the full hash encodes
+    // both project identity and the in-project location (file path or editor mode).
     // File paths already start with "/" so only add a separator for mode strings.
-    const encodedProjectName = encodeURIComponent(this.props.project.name);
+    const encodedProjectName = encodeURIComponent(this.props.project.storageName);
     const separator = newHash.startsWith("/") ? "" : "/";
     const fullHash = "project/" + encodedProjectName + separator + newHash;
 
@@ -4130,6 +4339,8 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
           break;
         case ProjectEditorItemAction.renameItem:
           actionType = this.props.intl.formatMessage({ id: "project_editor.common.rename" });
+          // The dialog's field starts empty, so forget a name typed into an earlier, cancelled one.
+          this._newItemName = undefined;
           this._handleDialogDoneAndClear(false, ProjectEditorDialog.renameItem, projectItem);
           break;
       }
@@ -4209,16 +4420,76 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
     );
   }
 
-  _handleConfirmRename() {
+  async _handleConfirmRename() {
     const projectItem = this._getDialogProjectItem();
 
     if (this.state === null || !projectItem || this._newItemName === undefined) {
       return;
     }
 
-    projectItem.rename(this._newItemName);
+    if (this._isRenaming) {
+      return;
+    }
 
-    this._handleDialogDoneAndClear(projectItem === this.state.activeProjectItem);
+    const newName = this._newItemName;
+
+    this._newItemName = undefined;
+    this._isRenaming = true;
+
+    try {
+      // Save what the open editor has first: afterward its text may be from before the rename. The dialog stays
+      // open, and can't be dismissed, until the rename is done, which keeps the editors from being edited meanwhile.
+      // An editor showing a file the rename rewrites is closed by _handleFilesRewritten.
+      await this._ensurePersisted();
+      await projectItem.rename(newName);
+
+      if (this.state.activeProjectItem === projectItem) {
+        this._closeActiveEditor();
+      }
+
+      await this.props.project.save();
+    } catch (e) {
+      let message = e instanceof Error ? e.message : String(e);
+
+      // A block rename whose file couldn't be moved keeps its other changes, so save them. (A refused rename changed
+      // nothing.) The message comes after the save's, so it's the one the status bar shows.
+      if (e instanceof FileNotMovedError) {
+        try {
+          await this.props.project.save();
+        } catch (saveError) {
+          message +=
+            " Couldn't save the changes either: " + (saveError instanceof Error ? saveError.message : saveError);
+        }
+      }
+
+      Log.debug("Failed to rename item: " + message);
+      await this.props.creatorTools.notifyStatusUpdate(message);
+    } finally {
+      this._isRenaming = false;
+      this._handleDialogDoneAndClear(false);
+    }
+  }
+
+  /**
+   * Closes the open editor when it shows a file that something outside it, such as renaming a block, rewrote: it
+   * holds the previous text, and would write it back.
+   */
+  private _handleFilesRewritten(project: Project, files: IFile[]) {
+    const activeItem = this.state.activeProjectItem;
+
+    if (project !== this.props.project) {
+      return;
+    }
+
+    if (activeItem && files.some((file) => file === activeItem.primaryFile || file === activeItem.defaultFile)) {
+      this._closeActiveEditor();
+    }
+  }
+
+  /** Closes the open editor without letting it write its text again. */
+  private _closeActiveEditor() {
+    this._activeEditorPersistable = undefined;
+    this.setState({ activeProjectItem: null });
   }
 
   async commitTentativeItem() {
@@ -4417,25 +4688,36 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
   }
 
   async _handleConfirmDelete() {
-    try {
-      const projectItem = this._getDialogProjectItem();
+    const projectItem = this._getDialogProjectItem();
 
-      if (this.state === null || !projectItem) {
+    if (this.state === null || !projectItem) {
+      return;
+    }
+
+    const itemWasActive = projectItem === this.state.activeProjectItem;
+    const openTabs = this.state.openTabs.filter((tab) => tab !== projectItem);
+
+    try {
+      await projectItem.deleteItem();
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      const isDeleted = !this.props.project.items.includes(projectItem);
+
+      // A failure after the item left the project (saving the item list) comes with its own
+      // explanation; the item is gone either way, so its dialog and tab close below.
+      this.props.creatorTools.notifyStatusUpdate(
+        isDeleted ? message : "Could not delete '" + projectItem.name + "': " + message
+      );
+
+      if (!isDeleted) {
         return;
       }
-
-      const itemWasActive = projectItem === this.state.activeProjectItem;
-      const openTabs = this.state.openTabs.filter((tab) => tab !== projectItem);
-
-      await projectItem.deleteItem();
-
-      this._handleDialogDoneAndClear(itemWasActive);
-      this.setState({ openTabs: openTabs });
-
-      this._incrementVisualSeed();
-    } catch (e) {
-      Log.debug("Failed to delete item: " + e);
     }
+
+    this._handleDialogDoneAndClear(itemWasActive);
+    this.setState({ openTabs: openTabs });
+
+    this._incrementVisualSeed();
   }
 
   render() {
@@ -5618,6 +5900,7 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
       } else {
         interior = (
           <ProjectPropertyEditor
+            key={getSettingsKey(this.props.project)}
             theme={this.props.theme}
             onContentUpdated={this._doUpdate}
             heightOffset={heightOffset}
@@ -5938,31 +6221,7 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
         </Dialog>
       );
     } else if (this.state.dialog === ProjectEditorDialog.newVariant && this.state.activeProjectItem) {
-      effectArea = (
-        <Dialog open={true} onClose={this._handleDialogDone}>
-          <DialogTitle>
-            {this.props.intl.formatMessage(
-              { id: "project_editor.dialog.new_variant_title" },
-              { projectPath: this.state.activeProjectItem.projectPath }
-            )}
-          </DialogTitle>
-          <DialogContent>
-            <NewVariant
-              creatorTools={this.props.creatorTools}
-              project={this.props.project}
-              theme={this.props.theme}
-              onDialogDataChange={this._handleDialogDataUpdated}
-              projectItem={this.state.activeProjectItem}
-            />
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={this._handleDialogDone}>Cancel</Button>
-            <Button onClick={this._handleNewVariantOK} variant="contained">
-              {this.props.intl.formatMessage({ id: "project_editor.common.ok" })}
-            </Button>
-          </DialogActions>
-        </Dialog>
-      );
+      effectArea = this._renderNewVariantDialog(this.state.activeProjectItem);
     } else if (this.state.dialog === ProjectEditorDialog.worldSettings) {
       const dialogContent = (
         <WorldSettingsArea
@@ -6008,6 +6267,11 @@ class ProjectEditor extends Component<IProjectEditorProps, IProjectEditorState> 
           onClose={this._handleSearchClose}
         />
       );
+    }
+
+    if (this.state.creatingVariantItem) {
+      // Whatever else changed the open dialog meanwhile, the new-variant dialog stays up until its variant is saved.
+      effectArea = this._renderNewVariantDialog(this.state.creatingVariantItem);
     }
 
     let column1 = <></>;

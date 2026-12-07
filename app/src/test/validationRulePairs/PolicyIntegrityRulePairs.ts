@@ -205,9 +205,10 @@ const expflagPairs: readonly ValidationRuleCoveragePair[] = [
 
 // ---------------------------------------------------------------------------
 // CHECKFEATUREDEPRECATION — deprecated blocks.json overrides, deprecated
-// terrain-texture entries, and deprecated block textures at the canonical
-// pack-relative textures/blocks location. The block and terrain rules anchor
-// each other's accepting fixtures so the generator stays provably applicable.
+// terrain-texture entries, deprecated block textures at the canonical
+// pack-relative textures/blocks location, and block components the engine
+// deprecates. The block and terrain rules anchor each other's accepting
+// fixtures (and the component pair's) so the generator stays provably applicable.
 // ---------------------------------------------------------------------------
 
 const BlocksJsonPath = `${RpRoot}/blocks.json`;
@@ -230,6 +231,17 @@ const blocksAnchorBase: ValidationFixtureFiles = {
   ...minimalRpFiles(),
   [BlocksJsonPath]: blocksJson("fletching_table"),
 };
+
+const LampBlockPath = `${BpRoot}/blocks/harness_lamp.json`;
+
+const lampBlockJson = (components: Record<string, unknown>) =>
+  json({
+    format_version: "1.21.100",
+    "minecraft:block": {
+      description: { identifier: "harness:lamp" },
+      components: { "minecraft:destructible_by_mining": { seconds_to_destroy: 1 }, ...components },
+    },
+  });
 
 const featureDeprecationPairs: readonly ValidationRuleCoveragePair[] = [
   coveragePairFromBase({
@@ -333,6 +345,31 @@ const featureDeprecationPairs: readonly ValidationRuleCoveragePair[] = [
       count: 1,
       projectPath: /terrain_texture\.json$/,
       message: "Failed to parse JSON for entity",
+    },
+  }),
+
+  coveragePairFromBase({
+    ruleKey: "CHECKFEATUREDEPRECATION:105",
+    category: "project",
+    suite: ProjectInfoSuite.defaultInDevelopment,
+    baseFiles: { ...terrainAnchorBase, ...minimalBpFiles() },
+    accepting: {
+      id: "harness-featuredep-component-accept",
+      description: "Block using only current components; CHECKFEATUREDEPRECATION:105 must stay quiet.",
+      files: { [LampBlockPath]: lampBlockJson({ "minecraft:light_emission": 15 }) },
+    },
+    rejecting: {
+      id: "harness-featuredep-component-reject",
+      description:
+        "Block using minecraft:on_interact, which the engine's block schema marks deprecated; CHECKFEATUREDEPRECATION:105 must warn.",
+      files: { [LampBlockPath]: lampBlockJson({ "minecraft:on_interact": { event: "harness:toggle" } }) },
+    },
+    rejectingExpectation: {
+      severity: InfoItemType.warning,
+      count: 1,
+      projectPath: /harness_lamp\.json$/,
+      message: "Block component minecraft:on_interact is deprecated",
+      data: "minecraft:on_interact",
     },
   }),
 ];

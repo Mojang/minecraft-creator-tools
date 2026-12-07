@@ -1209,6 +1209,72 @@ export default class Utilities {
   }
 
   /**
+   * Removes each comma that only whitespace and comments separate from a closing ] or }, outside strings and
+   * comments, so a string such as "[ ,]" keeps its comma.
+   */
+  private static removeTrailingCommas(json: string) {
+    // Most JSON has no comma followed only by whitespace and then a bracket or a comment.
+    if (!/,\s*[\]}/]/.test(json)) {
+      return json;
+    }
+
+    // The index just past the comment starting at `index`, or `index` when none starts there.
+    const skipComment = (index: number) => {
+      if (json.startsWith("//", index)) {
+        const end = json.indexOf("\n", index);
+
+        return end < 0 ? json.length : end;
+      }
+
+      if (json.startsWith("/*", index)) {
+        const end = json.indexOf("*/", index + 2);
+
+        return end < 0 ? json.length : end + 2;
+      }
+
+      return index;
+    };
+    let result = "";
+    let copiedTo = 0;
+    let isInsideString = false;
+
+    for (let index = 0; index < json.length; index++) {
+      const character = json[index];
+
+      if (isInsideString) {
+        if (character === "\\") {
+          index++;
+        } else if (character === '"') {
+          isInsideString = false;
+        }
+      } else if (character === '"') {
+        isInsideString = true;
+      } else if (character === "/") {
+        index = Math.max(index, skipComment(index) - 1);
+      } else if (character === ",") {
+        let next = index + 1;
+
+        while (next < json.length) {
+          if (/\s/.test(json[next])) {
+            next++;
+          } else if (skipComment(next) !== next) {
+            next = skipComment(next);
+          } else {
+            break;
+          }
+        }
+
+        if (json[next] === "]" || json[next] === "}") {
+          result += json.substring(copiedTo, index);
+          copiedTo = index + 1;
+        }
+      }
+    }
+
+    return result + json.substring(copiedTo);
+  }
+
+  /**
    * Fixes JSON content for use with comment-json parser.
    * Unlike fixJsonContent(), this function:
    * - PRESERVES comments (// and /* *\/)
@@ -1269,25 +1335,8 @@ export default class Utilities {
       }
     }
 
-    // Second pass: remove trailing commas (comment-json handles comments, but not trailing commas)
-    // Use simple patterns without nested quantifiers to avoid exponential backtracking
-    // First handle simple cases without comments between comma and bracket
-    jsonString = jsonString.replace(/,(\s*)]/g, "$1]");
-    jsonString = jsonString.replace(/,(\s*)}/g, "$1}");
-
-    // Handle cases with single-line comments between comma and bracket
-    // Use a non-capturing group with a single quantifier to avoid nested quantifier backtracking
-    // Match: comma, then any mix of whitespace/comments, then closing bracket
-    jsonString = jsonString.replace(/,(?=[\t\n ]*(?:\/\/[^\n]*\n[\t\n ]*)*])/g, "");
-    jsonString = jsonString.replace(/,(?=[\t\n ]*(?:\/\/[^\n]*\n[\t\n ]*)*})/g, "");
-
-    // Handle cases with block comments between comma and bracket
-    // Use lookahead with a block comment pattern that does not allow `*/` inside the body
-    // Pattern `(?:[^*]|\*(?!\/))*` matches any char except `*`, or `*` not followed by `/`
-    jsonString = jsonString.replace(/,(?=[\t\n ]*(?:\/\*(?:[^*]|\*(?!\/))*\*\/[\t\n ]*)*])/g, "");
-    jsonString = jsonString.replace(/,(?=[\t\n ]*(?:\/\*(?:[^*]|\*(?!\/))*\*\/[\t\n ]*)*})/g, "");
-
-    return jsonString;
+    // Second pass: remove trailing commas (comment-json handles comments, but not trailing commas).
+    return Utilities.removeTrailingCommas(jsonString);
   }
 
   static setIsDebug(boolVal: boolean) {

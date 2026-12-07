@@ -28,7 +28,25 @@
         "behavior_packs/<pack>/features/ contains a minecraft:ore_feature placing the ruby ore and replacing stone",
         "behavior_packs/<pack>/feature_rules/ contains a rule that places the feature underground in the overworld",
         "Both the block and the item have readable names",
-        "Validation reports 0 errors"
+        "Validation reports 0 errors",
+        "The ruby item's inventory icon is a PNG in the add-on that passes the item_icon pixel thresholds in plugins/evals/README.md (a transparent background, a centered shape that isn't a thin line, and at least four colors): `node plugins/evals/checks/item-icon.mjs <project folder> --eval create-block/2` exits with 0"
+      ],
+      "critical": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "checks": [
+        {
+          "expectation": 7,
+          "type": "item_icon",
+          "item": "ruby",
+          "require_project_texture": true
+        }
       ]
     },
     {

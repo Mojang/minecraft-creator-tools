@@ -30,20 +30,17 @@
  *   Commander gets a "render" group with no action and a "model" leaf beneath it.
  *   Help and pre-action guards resolve Commander objects through getForCommand(), never by
  *   leaf name alone: "model" must keep the effects and inherited options of "render model".
- * - DEPRECATED_COMMAND_NAMES adds a hidden root leaf for each old one-word name, such as
- *   "rendermodel", configured from the same ICommand as its group command, so it parses, guards,
- *   and runs exactly like "render model". A preSubcommand hook prints a deprecation warning to the
- *   program's error output (stderr) before the leaf parses, so the warning also appears with --help
- *   and usage errors. Help never lists these leaves, even with --all-commands, and help for one shows
- *   its group command's help.
  *
  * The registry enforces uniqueness:
  * - Each command name must be unique, and a two-word name must start with a known group
  * - Each TaskType can only have one command
- * - Aliases cannot conflict with command names, other aliases, or deprecated names
+ * - Aliases cannot conflict with command names or other aliases
+ * - Root names, root aliases, and group names cannot reuse a removed name (REMOVED_COMMAND_NAMES), so a
+ *   script that still calls one gets the error naming its replacement instead of running a different command
  *
  * RELATED FILES:
  * - ICommand.ts: Interface that all commands implement
+ * - RemovedCommandNames.ts: Removed root names, which no command may reuse
  * - commands/index.ts: Imports and registers all command instances
  * - index.ts: Creates Commander.js program and calls configureCommander()
  * - CommandContextFactory.ts: Creates context passed to command.execute()
@@ -64,6 +61,7 @@ import { ICommand, ICommandMetadata } from "./ICommand";
 import { TaskType } from "../ClUtils";
 import Utilities from "../../core/Utilities";
 import type { CommandHelpMetadata } from "./CommandHelpWriter";
+import { getRemovedCommandReplacement } from "./RemovedCommandNames";
 
 const COMMAND_GROUPS = {
   render: {
@@ -88,36 +86,6 @@ type CommandGroupName = keyof typeof COMMAND_GROUPS;
 
 function isCommandGroup(name: string): name is CommandGroupName {
   return Object.prototype.hasOwnProperty.call(COMMAND_GROUPS, name);
-}
-
-/**
- * The one-word names the render and export commands had before their groups existed, with the command each one runs.
- * They stay hidden, print a deprecation warning, and are removed in Creator Tools 0.23.0.
- */
-export const DEPRECATED_COMMAND_NAMES: Readonly<Record<string, string>> = {
-  rendermodel: "render model",
-  rm: "render model",
-  renderstructure: "render structure",
-  renstruct: "render structure",
-  renderst: "render structure",
-  rendervanilla: "render vanilla",
-  rv: "render vanilla",
-  renderbatch: "render batch",
-  rb: "render batch",
-  exportaddon: "export addon",
-  exportworld: "export world",
-};
-
-function isDeprecatedCommandName(name: string): boolean {
-  return Object.prototype.hasOwnProperty.call(DEPRECATED_COMMAND_NAMES, name);
-}
-
-/** The warning for running a command by a name in DEPRECATED_COMMAND_NAMES. */
-export function formatDeprecatedCommandWarning(name: string): string {
-  return (
-    `Warning: \`mct ${name}\` is deprecated and will be removed in Creator Tools 0.23.0. ` +
-    `Use \`mct ${DEPRECATED_COMMAND_NAMES[name]}\` instead.`
-  );
 }
 
 /** The words of a command name as users type them: ["validate"], or ["render", "model"] in a group. */
@@ -154,7 +122,6 @@ export class CommandRegistry {
   private commandsByTaskType: Map<TaskType, ICommand> = new Map();
   private commanderCommands = new WeakMap<Command, ICommand>();
   private commanderGroups = new WeakMap<Command, CommandHelpMetadata>();
-  private deprecatedCommanders = new WeakMap<Command, string>();
 
   /** Captured state after Commander parses and executes an action */
   private capturedState: ICapturedCommandState = {
@@ -175,14 +142,18 @@ export class CommandRegistry {
       throw new Error(`Command '${name}' must be one word, or a group from COMMAND_GROUPS and one word`);
     }
 
+    // Root words only: an alias in a group is stored with the group, so it never shadows a removed name.
+    const rootNames = path.length === 1 ? [name, ...(aliases ?? [])] : [path[0]];
+    const removedName = rootNames.find((rootName) => getRemovedCommandReplacement(rootName.toLowerCase()));
+    if (removedName) {
+      throw new Error(`Command '${name}' reuses the removed command name '${removedName}'; see REMOVED_COMMAND_NAMES`);
+    }
+
     const lowerName = name.toLowerCase();
 
     // Register by name
     if (this.commands.has(lowerName)) {
       throw new Error(`Command '${name}' is already registered`);
-    }
-    if (isDeprecatedCommandName(lowerName)) {
-      throw new Error(`Command '${name}' conflicts with a deprecated command name`);
     }
     this.commands.set(lowerName, command);
 
@@ -197,7 +168,7 @@ export class CommandRegistry {
       const prefix = path.slice(0, -1).join(" ");
       for (const alias of aliases) {
         const lowerAlias = (prefix ? `${prefix} ${alias}` : alias).toLowerCase();
-        if (this.commands.has(lowerAlias) || isDeprecatedCommandName(lowerAlias)) {
+        if (this.commands.has(lowerAlias)) {
           throw new Error(`Command alias '${alias}' conflicts with existing command`);
         }
         this.commands.set(lowerAlias, command);
@@ -240,12 +211,7 @@ export class CommandRegistry {
 
   /** Help metadata for a Commander command: a registered command's metadata, or a group's. */
   getHelpMetadata(command: Command): CommandHelpMetadata | undefined {
-    const metadata = this.getForCommand(command)?.metadata;
-    const deprecatedName = this.deprecatedCommanders.get(command);
-    if (metadata && deprecatedName) {
-      return { ...metadata, deprecatedFor: DEPRECATED_COMMAND_NAMES[deprecatedName] };
-    }
-    return metadata ?? this.commanderGroups.get(command);
+    return this.getForCommand(command)?.metadata ?? this.commanderGroups.get(command);
   }
 
   /**
@@ -322,7 +288,6 @@ export class CommandRegistry {
    * 3. Adds aliases from metadata.aliases[]
    * 4. Calls command.configure() for custom options
    * 5. Sets up action handler to capture args and taskType
-   * 6. Adds a hidden root leaf for each name in DEPRECATED_COMMAND_NAMES
    *
    * @param program The Commander.js program instance
    */
@@ -348,26 +313,6 @@ export class CommandRegistry {
 
       this.configureLeaf(cmd, command);
     }
-
-    // Hidden root leaves for the deprecated names, configured from their group command's ICommand.
-    for (const [name, target] of Object.entries(DEPRECATED_COMMAND_NAMES)) {
-      const command = this.get(target);
-      if (command) {
-        const cmd = program.command(name, { hidden: true });
-        this.deprecatedCommanders.set(cmd, name);
-        this.configureLeaf(cmd, command);
-      }
-    }
-
-    // Warn before the leaf parses, so --help and usage errors warn too. The program's error output is
-    // stderr (tests capture it), which keeps stdout clean for --json records and `render batch --stdin`
-    // frames, and still reaches scripts that pass -q.
-    program.hook("preSubcommand", (_program, subcommand) => {
-      const deprecatedName = this.deprecatedCommanders.get(subcommand);
-      if (deprecatedName) {
-        program.configureOutput().writeErr?.(formatDeprecatedCommandWarning(deprecatedName) + "\n");
-      }
-    });
   }
 
   /** The Commander command for a group, which has help but no action. */

@@ -391,7 +391,6 @@ Options:
 - `--slot <slot>`: Server slot to use (default: 0)
 - `--timeout <seconds>`: Auto-exit after N seconds (for testing)
 - `--force-ink`: Force Ink UI even if not a TTY (for testing)
-- `--mcp-require-auth`: Require authentication for MCP endpoint even from localhost.
 - `--log-file <path>`: Write all server output to a log file continuously.
 
 #### `mcp`

@@ -84,6 +84,13 @@ export default class Pack {
 
     // If the manifest file was newly created or is empty, populate it with default content
     if (this.manifest && !this.manifest.definition) {
+      // Content that's there but didn't parse is replaced in memory. Mark the file, so checks that rely on the
+      // manifest (Project.isUsableDesignPackFolder) and confined saves don't take the replacement for it.
+      const existing = this.manifestFile.content;
+      if (typeof existing === "string" ? existing.trim().length > 0 : existing !== null && existing !== undefined) {
+        this.manifestFile.loadFailed = true;
+      }
+
       this.manifest.ensureHeaderForProject(this.project);
       this.manifest.persist();
     }

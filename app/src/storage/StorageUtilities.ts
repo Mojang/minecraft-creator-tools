@@ -21,11 +21,20 @@ import Storage from "./Storage";
 import { BasicValidators } from "./BasicValidators";
 import IVersionContent from "./IVersionContent";
 import JsonUtilities from "../core/JsonUtilities";
+import SecurityUtilities from "../core/SecurityUtilities";
 export const MaxShareableContentStringLength = 65536;
 
 export const VersionCoalescingTimeThresholdMs = 10000;
 export const VersionCoalescingSizeThresholdBytes = 1024;
 export const VersionCoalescingVersionsToConsider = 100;
+
+/**
+ * A deploy refused a name that can't be a folder name (StorageUtilities.ensureSafeDeployFolderName). Its message
+ * names the content's name (escaped), not a local path, so a server can return it to whoever sent the content.
+ */
+export class UnsafeDeployNameError extends Error {
+  readonly code = "UNSAFE_DEPLOY_NAME";
+}
 
 export const PackContainerFolderHints = [
   "bps",
@@ -782,6 +791,44 @@ export default class StorageUtilities {
     }
 
     return basePathName;
+  }
+
+  /**
+   * Returns `name` when a deploy can use it as the name of a folder it writes, and throws an UnsafeDeployNameError
+   * otherwise. These names come from content (a pack's folder or archive name, the files and folders in an
+   * upload's packs folders), and getAvailableFolderName and canonicalizeName trim them, so a pack folder named
+   * " .. " passes a ZIP's path checks and still becomes "..", the folder above the packs folder. `what` names the
+   * pack or project, for the error.
+   */
+  public static ensureSafeDeployFolderName(name: string, what: string): string {
+    if (!SecurityUtilities.isSafePathSegment(name)) {
+      // The name is content's, so it's shortened, and control characters are escaped for terminals.
+      const shown = Utilities.escapeControlCharacters(name.length > 80 ? name.substring(0, 80) + "..." : name);
+
+      throw new UnsafeDeployNameError(
+        `Can't deploy ${what}: "${shown}" can't be used as a file or folder name. A name can't be "." or "..", ` +
+          'contain / \\ : < > " | ? * or control characters, end with a dot or a space, be longer than 255 bytes, ' +
+          "or be a name Windows reserves, such as CON or NUL. Rename the folder or file it comes from, and deploy again."
+      );
+    }
+
+    return name;
+  }
+
+  /**
+   * The name of the folder a pack deploys to, from the name of the pack's folder or archive
+   * (getAvailableFolderName). "" means the pack has no name of its own (it's the root of an upload), and it
+   * deploys into the packs folder itself, as it always has. Throws for any other name that isn't one safe
+   * folder name (ensureSafeDeployFolderName), including a folder whose name is only spaces.
+   */
+  public static getDeployPackFolderName(packFolder: IFolder, what: string): string {
+    const name = StorageUtilities.getAvailableFolderName(packFolder);
+
+    if (name === "" && !packFolder.parentFolder) {
+      return name;
+    }
+
+    return StorageUtilities.ensureSafeDeployFolderName(name === "" ? packFolder.name : name, what);
   }
 
   public static async getFileStorageFolder(file: IFile): Promise<IFolder | undefined | string> {
@@ -2203,7 +2250,7 @@ export default class StorageUtilities {
    * rather than its comment cache, so it sees edits made to the cached object itself, and it keeps
    * comments that only appear inside nested objects.
    */
-  public static setJsonObjectWithComments(file: IFile, value: object): boolean {
+  public static setJsonObjectWithComments(file: IFile, value: object, updateType?: FileUpdateType): boolean {
     if (typeof file.content === "string") {
       try {
         if (JsonUtilities.jsonObjectsSemanticallyEqual(JsonUtilities.parseJsonWithComments(file.content), value)) {
@@ -2214,7 +2261,7 @@ export default class StorageUtilities {
       }
     }
 
-    file.setContent(JsonUtilities.stringifyJsonWithComments(value));
+    file.setContent(JsonUtilities.stringifyJsonWithComments(value), updateType);
     file.commentJsonCache = value;
 
     return true;
@@ -2440,6 +2487,51 @@ export default class StorageUtilities {
     return result;
   }
 
+  /**
+   * Copies source's files and folders into target. Unlike syncFolderTo, it copies them even when
+   * source's own name is one that syncFolderTo leaves out (such as test/), which a project's root
+   * folder may be named. Folders inside source are filtered as syncFolderTo filters them.
+   */
+  public static async syncFolderContentsTo(
+    source: IFolder,
+    target: IFolder,
+    forceFolders: boolean,
+    forceFileUpdates: boolean
+  ): Promise<number> {
+    let modifiedFileCount = 0;
+
+    await source.load(forceFolders);
+    await target.load(forceFolders);
+
+    for (const fileName in source.files) {
+      const sourceFile = source.files[fileName];
+
+      if (sourceFile && (await this.syncFileTo(sourceFile, target.ensureFile(sourceFile.name), forceFileUpdates))) {
+        modifiedFileCount++;
+      }
+    }
+
+    for (const folderName in source.folders) {
+      const sourceChildFolder = source.folders[folderName];
+
+      if (sourceChildFolder && !StorageUtilities.isIgnorableChildFolder(source, folderName)) {
+        const targetChildFolder = target.ensureFolder(sourceChildFolder.name);
+
+        await targetChildFolder.ensureExists();
+
+        modifiedFileCount += await this.syncFolderTo(
+          sourceChildFolder,
+          targetChildFolder,
+          forceFolders,
+          forceFileUpdates,
+          false
+        );
+      }
+    }
+
+    return modifiedFileCount;
+  }
+
   public static async syncFolderTo(
     source: IFolder,
     target: IFolder,
@@ -2526,10 +2618,16 @@ export default class StorageUtilities {
             targetFiles[sourceFileName] = false;
 
             if (extractContainers && StorageUtilities.isContainerFile(sourceFile.name)) {
-              const sourceFileContainerFolder = await StorageUtilities.getFileStorageFolder(sourceFile);
+              // The archive's contents go in a folder named after it, without its extension.
+              // getBaseFromName trims whitespace first, so a name like " ...mcpack" passes the
+              // archive's path checks and still yields "..": skip names that would leave the target.
+              const extractedFolderName = StorageUtilities.getBaseFromName(sourceFile.name);
+              const sourceFileContainerFolder = SecurityUtilities.validatePath(extractedFolderName)
+                ? await StorageUtilities.getFileStorageFolder(sourceFile)
+                : undefined;
 
               if (sourceFileContainerFolder && typeof sourceFileContainerFolder !== "string") {
-                const targetExtractedFolder = target.ensureFolder(StorageUtilities.getBaseFromName(sourceFile.name));
+                const targetExtractedFolder = target.ensureFolder(extractedFolderName);
 
                 await StorageUtilities.syncFolderTo(
                   sourceFileContainerFolder,

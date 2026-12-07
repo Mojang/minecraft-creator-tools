@@ -21,6 +21,7 @@ import type { IEntityTraitJournal } from "../minecraft/EntityTraitApplier";
 import { ProjectEditPreference } from "./IProjectData";
 import MCWorld from "../minecraft/MCWorld";
 import ZipStorage from "../storage/ZipStorage";
+import HttpStorage from "../storage/HttpStorage";
 import Utilities from "../core/Utilities";
 import { IFileUpdateEvent, StorageErrorStatus } from "../storage/IStorage";
 import ProjectItemUtilities from "./ProjectItemUtilities";
@@ -34,12 +35,22 @@ import ProjectItemVariant from "./ProjectItemVariant";
 import { ProjectItemVariantType } from "./IProjectItemVariant";
 import Database from "../minecraft/Database";
 import ProjectVariant from "./ProjectVariant";
+import type { IBlockRenamePlan } from "./BlockTypeRenamer";
 import MinecraftUtilities from "../minecraft/MinecraftUtilities";
 
 export interface IProjectItemContentUpdateEvent {
   item: ProjectItem;
   fileUpdate: IFileUpdateEvent;
 }
+
+/**
+ * Thrown by ProjectItem.rename when a block was renamed but its file couldn't be moved. The other changes are made
+ * and consistent (only the file keeps its old name), so callers should save them.
+ */
+export class FileNotMovedError extends Error {}
+
+// The latest rename started in each project; ProjectItem.rename waits for it before starting another.
+const renamesInProgress = new WeakMap<Project, Promise<IFile[]>>();
 
 export default class ProjectItem {
   private _data: IProjectItemData;
@@ -289,7 +300,17 @@ export default class ProjectItem {
 
     const folderPath = ProjectItemUtilities.getAccessoryFolderPathFromFilePath(this);
 
-    this._accessoryFolder = await rootAccessoryFolder.ensureFolderFromRelativePath(folderPath);
+    const accessoryFolder = await rootAccessoryFolder.ensureFolderFromRelativePath(folderPath);
+
+    // The folder for this item is checked too: a pack the game loads could sit anywhere under project_item_data/.
+    if (!(await this.project.isUsableDesignPackFolder(accessoryFolder))) {
+      throw new Error(
+        `Design files weren't saved: ${accessoryFolder.storageRelativePath} is inside a pack the game loads, so ` +
+          "they would ship with it."
+      );
+    }
+
+    this._accessoryFolder = accessoryFolder;
 
     return this._accessoryFolder;
   }
@@ -461,30 +482,49 @@ export default class ProjectItem {
     return variant.folder;
   }
 
-  /// NOTE: ProjectItem.ensure*Storage should be called before this method.
+  /**
+   * The pack whose folder holds this item. NOTE: ProjectItem.ensure*Storage should be called first.
+   *
+   * The item's file and each pack's folder are compared by their paths relative to the project folder, which name
+   * the chain of archives they're in (see "ARCHIVES" in Project.ts). Storage-relative paths can't be compared: a pack
+   * in an archive (such as an .mcpack saved in the project) has its folder at the root of the archive's own storage,
+   * "/", which prefixes every storage-relative path, so it used to claim the project's unpacked files too. The pack's
+   * folder is used rather than its project item, whose path can be a folded one (a version slice such as
+   * test_rp_1.20.50/ is listed under test_rp/). As in Pack.getPackItems(), a pack doesn't own the contents of an
+   * archive saved inside its folder.
+   */
   async getPack() {
     if (this._pack) {
       return this._pack;
     }
 
-    let thisPath = undefined;
+    const projectFolder = this.project.projectFolder;
+    const storageObject = this._defaultFile ?? this._defaultFolder;
 
-    if (this._defaultFile) {
-      thisPath = this._defaultFile.storageRelativePath;
-    } else if (this._defaultFolder) {
-      thisPath = this._defaultFolder.storageRelativePath;
+    if (!projectFolder || !storageObject) {
+      return undefined;
     }
+
+    const thisPath = storageObject.getFolderRelativePath(projectFolder);
 
     if (thisPath === undefined) {
       return undefined;
     }
 
-    thisPath = StorageUtilities.canonicalizePath(thisPath);
+    const itemPath = StorageUtilities.canonicalizePath(thisPath);
 
     await this.project.ensurePacks();
 
     for (const pack of this.project.packs) {
-      if (thisPath.startsWith(StorageUtilities.canonicalizePath(pack.folder.storageRelativePath))) {
+      const packFolderPath = pack.folder.getFolderRelativePath(projectFolder);
+
+      if (packFolderPath === undefined) {
+        continue;
+      }
+
+      const packPath = StorageUtilities.ensureEndsWithDelimiter(StorageUtilities.canonicalizePath(packFolderPath));
+
+      if (itemPath.startsWith(packPath) && !Pack.isInNestedArchive(itemPath, packPath)) {
         this._pack = pack;
         return this._pack;
       }
@@ -525,7 +565,9 @@ export default class ProjectItem {
       return;
     }
 
-    if (ProjectItemUtilities.wouldBeCircular(childItem)) {
+    // A script's children are only textures it shows, which never lead back to a script or anything above one, so its
+    // links can't form a cycle (see ProjectItemUtilities.isRelationWalkBoundary).
+    if (!ProjectItemUtilities.isRelationWalkBoundary(this) && ProjectItemUtilities.wouldBeCircular(childItem)) {
       return;
     }
 
@@ -808,6 +850,11 @@ export default class ProjectItem {
     this._data.errorMessage = newErrorMessage;
   }
 
+  /** The item's record in the project's saved item list. */
+  get itemData(): IProjectItemData {
+    return this._data;
+  }
+
   get projectPath() {
     if (this._data.projectPath === undefined && this._data.storagePath) {
       this._data.projectPath = this._data.storagePath;
@@ -819,7 +866,13 @@ export default class ProjectItem {
   }
 
   set projectPath(newBasePath: string | undefined | null) {
+    const previousPath = this.projectPath;
+
     this._data.projectPath = newBasePath;
+
+    if (previousPath !== newBasePath) {
+      this._project.notifyItemProjectPathChanged(this, previousPath);
+    }
   }
 
   get effectiveEditPreference() {
@@ -1157,9 +1210,19 @@ export default class ProjectItem {
     return this._data.tags;
   }
 
+  /** Undoes a provisional setFile(), so the item finds its file by its path again. */
+  unbindFile(file: IFile) {
+    if (this._defaultFile === file) {
+      this._defaultFile = null;
+      this._primaryFile = undefined;
+      this._isFileContentProcessed = false;
+    }
+  }
+
   async setFile(file: IFile) {
     if (file !== this._defaultFile) {
       this._defaultFile = file;
+      this._primaryFile = undefined;
 
       this._isFileContentProcessed = false;
     }
@@ -1211,7 +1274,26 @@ export default class ProjectItem {
     }
   }
 
-  async rename(newFileBaseName: string) {
+  /**
+   * Renames the item's file to `newFileBaseName` plus its extension, and returns the files that changed. A block is
+   * also renamed inside its content and the files that use its name (see BlockTypeRenamer), and its file gets the
+   * normalized name its identifier uses. Throws, without renaming anything, when that can't be done. Renames in a
+   * project run one at a time, so two can't both check, and then both take, the same name.
+   */
+  async rename(newFileBaseName: string): Promise<IFile[]> {
+    const previous = renamesInProgress.get(this._project) ?? Promise.resolve();
+    const current = previous.catch(() => {}).then(() => this._rename(newFileBaseName));
+
+    renamesInProgress.set(this._project, current);
+
+    return current;
+  }
+
+  private async _rename(newFileBaseName: string): Promise<IFile[]> {
+    // Before loading: an out-of-date item would load, and may write, whatever file has its path now.
+    this._project.checkItemIsInProject(this);
+    this._project.checkNameIsUsable(newFileBaseName);
+
     if (!this.isContentLoaded) {
       await this.loadContent();
     }
@@ -1219,28 +1301,105 @@ export default class ProjectItem {
     await this._project.ensureProjectFolder();
 
     if (this._project.projectFolder === undefined || this._project.projectFolder === null) {
-      return;
+      return [];
     }
 
+    let blockRename: IBlockRenamePlan | undefined;
+
+    if (this._defaultFile !== null && this.itemType === ProjectItemType.blockTypeBehavior) {
+      // Archives, server storage (as mct edit uses), and read-only storage can't rename files, so a block there can't
+      // be renamed, file or content.
+      const storage = this._defaultFile.parentFolder.storage;
+
+      if (storage.readOnly || storage instanceof ZipStorage || storage instanceof HttpStorage) {
+        throw new Error(
+          `Can't rename '${this.name}' because it's inside an archive, such as a .zip or .mcpack file, or storage ` +
+            `that can't rename files.`
+        );
+      }
+
+      const { default: BlockTypeRenamer } = await import("./BlockTypeRenamer");
+
+      blockRename = await BlockTypeRenamer.plan(this, this._defaultFile, newFileBaseName);
+      newFileBaseName = blockRename.fileBaseName;
+    }
+
+    // Refused before anything changes when another item has the new path.
     if (this._defaultFile !== null) {
-      await this._defaultFile.moveTo(
-        this._defaultFile.parentFolder.storageRelativePath + newFileBaseName + "." + this._defaultFile.type
-      );
+      const newFileName = newFileBaseName + "." + this._defaultFile.type;
+      const folderProjectPath = this._defaultFile.parentFolder.getFolderRelativePath(this._project.projectFolder);
 
-      this._data.name = newFileBaseName + "." + this._defaultFile.type;
+      if (folderProjectPath !== undefined && newFileName !== this._defaultFile.name) {
+        this._project.checkItemPathIsFree(this, folderProjectPath + newFileName);
+      }
+    }
 
-      this.projectPath = this._defaultFile.getFolderRelativePath(this._project.projectFolder);
+    // The block's content changes first, in memory, straight after the plan's check that nothing it read has
+    // changed, with no await in between. Editors showing those files are told right away, before the move awaits.
+    const changedFiles = blockRename?.apply() ?? [];
+
+    this._project.notifyFilesRewritten(changedFiles);
+
+    let moveError: unknown;
+
+    if (this._defaultFile !== null) {
+      const file = this._defaultFile;
+      const newFileName = newFileBaseName + "." + file.type;
+      const previousPath = this.projectPath ?? undefined;
+
+      // moveTo refuses a path that has a file, including this one, so a rename that keeps the name (such as
+      // one that only gives a block the identifier its file already names) doesn't move it.
+      if (newFileName !== file.name) {
+        try {
+          await file.moveTo(file.parentFolder.storageRelativePath + newFileName);
+
+          if (!changedFiles.includes(file)) {
+            changedFiles.push(file);
+          }
+        } catch (e) {
+          moveError = e;
+        }
+      }
+
+      // Some storage renames the file in memory before a later step fails, so the item takes whatever name the
+      // file has now.
+      this._data.name = file.name;
+
+      this.projectPath = file.getFolderRelativePath(this._project.projectFolder);
       this.storageType = ProjectItemStorageType.singleFile;
+      this._project.followChangedFile(previousPath, this.projectPath ?? undefined);
     } else {
       this._data.name = newFileBaseName;
+    }
+
+    if (moveError !== undefined) {
+      this._onPropertyChanged.dispatch(this, "name");
+      this._project.notifyProjectItemChanged(this);
+
+      const message = moveError instanceof Error ? moveError.message : String(moveError);
+
+      if (!blockRename?.newId) {
+        throw moveError;
+      }
+
+      // A renamed block's content is consistent without the move: its file just keeps its old name.
+      throw new FileNotMovedError(
+        `Renamed the block to '${blockRename.newId}', but couldn't rename its file '${this._data.name}': ${message}`
+      );
     }
 
     this._onPropertyChanged.dispatch(this, "name");
 
     this._project.notifyProjectItemChanged(this);
+
+    await this._project.persistItemListAfter("renamed");
+
+    return changedFiles;
   }
 
   async deleteItem() {
+    this._project.checkItemIsInProject(this);
+
     if (!this.isContentLoaded) {
       await this.loadContent();
     }
@@ -1251,6 +1410,33 @@ export default class ProjectItem {
     }
 
     this._project.removeItem(this);
+
+    await this._project.persistItemListAfter("deleted");
+  }
+
+  /** Points the item at its file after the file was moved some way other than rename(). */
+  followMovedFile(file: IFile, previousFileName: string) {
+    // Bound to the moved file, so an item inference added for it while it moved is recognized as a
+    // duplicate, and a file object something created at the old path meanwhile is let go.
+    if (this._defaultFile !== file) {
+      this.setFile(file);
+    }
+
+    if (this._data.name === previousFileName) {
+      this._data.name = file.name;
+    }
+
+    if (this._project.projectFolder) {
+      const newProjectPath = file.getFolderRelativePath(this._project.projectFolder);
+
+      if (newProjectPath !== undefined) {
+        this.projectPath = newProjectPath;
+      }
+    }
+
+    this._onPropertyChanged.dispatch(this, "name");
+
+    this._project.notifyProjectItemChanged(this);
   }
 
   get imageUrl() {
@@ -1583,9 +1769,35 @@ export default class ProjectItem {
           return null;
         }
       } else {
-        this._defaultFile = await this._project.projectFolder.ensureFileFromRelativePath(this.projectPath);
+        const projectFolder = this._project.projectFolder;
+        let file: IFile | undefined;
 
-        this._isFileContentProcessed = false;
+        // Looked up again if a folder move changes the item's path meanwhile, so the item doesn't
+        // bind to, or create, a file at its old path. A missing file is created only at a path that
+        // stayed put.
+        for (;;) {
+          const projectPath: string | null | undefined = this.projectPath;
+
+          if (!projectPath) {
+            return this._defaultFile;
+          }
+
+          file = await projectFolder.getFileFromRelativePath(projectPath);
+
+          if (file === undefined && this.projectPath === projectPath) {
+            file = await projectFolder.ensureFileFromRelativePath(projectPath);
+          }
+
+          if (this.projectPath === projectPath) {
+            break;
+          }
+        }
+
+        // A move or delete may have bound the item to its file while the lookup ran; keep that.
+        if (this._defaultFile === null && file) {
+          this._defaultFile = file;
+          this._isFileContentProcessed = false;
+        }
       }
     }
 

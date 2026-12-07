@@ -19,6 +19,7 @@ import { getAllCommands, registerAllCommands } from "../cli/commands/index";
 import { addCommand } from "../cli/commands/project/AddCommand";
 import { fixCommand } from "../cli/commands/project/FixCommand";
 import { worldCommand } from "../cli/commands/world/WorldCommand";
+import ProjectUtilities from "../app/ProjectUtilities";
 import { createCliProgram } from "../cli/core/CliProgram";
 import { CommandContextFactory, ICommandArgs, IRawOptions } from "../cli/core/CommandContextFactory";
 import { parseCommandLine } from "../cli/core/CommandLineHelp";
@@ -282,6 +283,22 @@ describe("built CLI project selection", function () {
     expect(snapshotTree(sandbox.saved)).to.deep.equal(savedBefore);
   });
 
+  it("an add that fails on two projects prints one document that counts both failures", async () => {
+    const result = await runCli(["add", "notatype", "-i", sandbox.multi, "--yes", "--json"], true);
+    const output = JSON.stringify(result);
+
+    expect(result.exitCode, output).to.equal(1);
+    const document = JSON.parse(result.stdout);
+    expect(document, output).to.deep.include({ schemaVersion: "1.0.0", command: "add", projectCount: 2, failed: 2 });
+    expect(
+      document.results.map((entry: { project: string; success: boolean }) => [entry.project, entry.success])
+    ).to.have.deep.members([
+      ["alpha", false],
+      ["beta", false],
+    ]);
+    expect(snapshotTree(sandbox.multi)).to.deep.equal(inputBefore);
+  });
+
   it("a real add changes only the matching project and prints exactly its JSON result", async () => {
     const result = await runCli(
       [
@@ -307,7 +324,9 @@ describe("built CLI project selection", function () {
         .split(/\r?\n/)
         .map((line) => JSON.parse(line)),
       output
-    ).to.deep.equal([{ success: true, added: "selected_loot", type: "loot_table" }]);
+    ).to.deep.equal([
+      { schemaVersion: "1.0.0", command: "add", success: true, added: "selected_loot", type: "loot_table" },
+    ]);
     expect(changedProjects(inputBefore, sandbox.multi)).to.deep.equal(["alpha"]);
     expect(snapshotTree(path.join(sandbox.multi, "beta"))).to.deep.equal(snapshotTree(SAMPLE_PROJECT));
     expect(snapshotTree(sandbox.saved)).to.deep.equal(savedBefore);
@@ -649,6 +668,44 @@ describe("project selection in the command context", function () {
       return { log, documents };
     }
 
+    it("fix on two projects still reports what was done when the second throws, without a count for it", async () => {
+      const context = await createContext(
+        TaskType.fix,
+        { inputFolder: sandbox.multi, outputFolder: sandbox.output, json: true },
+        { subCommand: "randomizealluids" }
+      );
+      const randomizeAllUids = ProjectUtilities.randomizeAllUids;
+      ProjectUtilities.randomizeAllUids = async (project) => {
+        if (project.name === "beta") {
+          throw new Error("disk full");
+        }
+        return randomizeAllUids(project);
+      };
+      const log = new BufferedLogger();
+      let thrown: unknown;
+      try {
+        await fixCommand.execute({ ...context, log });
+      } catch (error) {
+        thrown = error;
+      } finally {
+        ProjectUtilities.randomizeAllUids = randomizeAllUids;
+      }
+
+      expect((thrown as Error).message).to.equal("disk full");
+      const documents = log.messages.filter(({ level }) => level === "data").map(({ message }) => JSON.parse(message));
+      expect(documents).to.deep.equal([
+        {
+          schemaVersion: "1.0.0",
+          command: "fix",
+          projectCount: 2,
+          fixes: [
+            { project: "alpha", fix: "randomizealluids", updatedCount: 1 },
+            { project: "beta", fix: "randomizealluids", error: "disk full" },
+          ],
+        },
+      ]);
+    });
+
     for (const filtered of [false, true]) {
       it(`fix changes ${filtered ? "only the matching project" : "every project without a selector"}`, async () => {
         const before = snapshotTree(sandbox.multi);
@@ -669,6 +726,8 @@ describe("project selection in the command context", function () {
         expect(context.exitCode).to.equal(0);
         expect(documents).to.deep.equal([
           {
+            schemaVersion: "1.0.0",
+            command: "fix",
             projectCount: projects.length,
             fixes: projects.map((project) => ({ project, fix: "randomizealluids", updatedCount: 1 })),
           },
@@ -694,11 +753,16 @@ describe("project selection in the command context", function () {
         );
         const { documents } = await execute(worldCommand, context);
 
+        // One world prints its record; two print one envelope that lists them.
         expect(context.exitCode).to.equal(0);
-        expect(documents).to.have.length(projects.length);
-
-        for (const document of documents) {
-          expect(document).to.include({ schemaVersion: "1.0.0", command: "world" });
+        expect(documents).to.have.length(1);
+        const worlds = projects.length > 1 ? (documents[0] as any).results : documents;
+        if (projects.length > 1) {
+          expect(documents[0]).to.include({ schemaVersion: "1.0.0", command: "world", projectCount: 2, failed: 0 });
+        }
+        expect(worlds).to.have.length(projects.length);
+        for (const world of worlds) {
+          expect(world).to.include({ schemaVersion: "1.0.0", command: "world" });
         }
 
         expect(changedProjects(before, sandbox.multi)).to.deep.equal(projects);
@@ -745,6 +809,8 @@ describe("project selection in the command context", function () {
         expect(path.resolve(folder.fullPath)).to.equal(sandbox.missing);
         expect(documents).to.deep.equal([
           {
+            schemaVersion: "1.0.0",
+            command: "fix",
             projectCount: 1,
             fixes: dryRun ? [] : [{ project: "missing", fix: "randomizealluids", updatedCount: 1 }],
           },

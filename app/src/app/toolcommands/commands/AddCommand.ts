@@ -39,6 +39,7 @@ import {
 import ProjectItemCreateManager from "../../ProjectItemCreateManager";
 import ProjectCreateManager from "../../ProjectCreateManager";
 import ProjectUtilities from "../../ProjectUtilities";
+import Utilities from "../../../core/Utilities";
 import { ProjectFocus } from "../../IProjectData";
 import { ProjectItemType } from "../../IProjectItemData";
 import type {
@@ -554,7 +555,20 @@ export class AddCommand extends ToolCommandBase {
     const { ContentWriter } = await import("../../../minecraft/ContentWriter");
 
     // Write to project
-    await ContentWriter.writeGeneratedContent(context.project!, content);
+    const wrote = await ContentWriter.writeGeneratedContent(context.project!, content);
+    for (const warning of content.summary.warnings) {
+      context.output.warn(warning);
+    }
+    if (content.summary.errors.length > 0) {
+      return this.error(
+        "WRITE_ERROR",
+        `Couldn't ${wrote ? "finish adding" : "add"} '${Utilities.escapeControlCharacters(name)}': ` +
+          content.summary.errors.join(" ") +
+          (wrote
+            ? " The content files that were saved stay; fix the problem and run the same command again to finish."
+            : "")
+      );
+    }
 
     // Re-infer project items so the new files are tracked
     await context.project!.inferProjectItemsFromFiles(true);
@@ -563,11 +577,6 @@ export class AddCommand extends ToolCommandBase {
       context.project!,
       ProjectUtilities.getGeneratedWithToolForScope(context.scope)
     );
-
-    // Report warnings
-    for (const warning of content.summary.warnings) {
-      context.output.warn(warning);
-    }
 
     // Build summary
     const parts: string[] = [];

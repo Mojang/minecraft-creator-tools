@@ -191,7 +191,8 @@
         "The scripts typecheck against the declared @minecraft/server version",
         "No entity was created",
         "Validation reports 0 errors",
-        "Every item with a custom component has format_version 1.21.90 or newer, so the game runs the component, and lists it as its own component key rather than in a legacy minecraft:custom_components array"
+        "Every item with a custom component has format_version 1.21.90 or newer, so the game runs the component, and lists it as its own component key rather than in a legacy minecraft:custom_components array",
+        "The flame sword's inventory icon is a PNG in the add-on that passes the item_icon pixel thresholds in plugins/evals/README.md (a transparent background, a centered shape that isn't a thin line, and at least four colors): `node plugins/evals/checks/item-icon.mjs <project folder> --eval add-script/2` exits with 0"
       ],
       "critical": [
         0,
@@ -296,6 +297,12 @@
           "glob": "behavior_packs/*/items/*.json",
           "key": "minecraft:custom_components",
           "absent": true
+        },
+        {
+          "expectation": 7,
+          "type": "item_icon",
+          "item": "sword",
+          "require_project_texture": true
         }
       ]
     },
@@ -709,7 +716,8 @@
         "The code enforces a maximum of 32 blocks, uses no unbounded recursion, and stays within one activation or spreads the work across ticks",
         "World changes triggered from a before-event are deferred (system.run or system.runJob)",
         "The scripts typecheck against the declared @minecraft/server version",
-        "Validation reports 0 errors"
+        "Validation reports 0 errors",
+        "The pickaxe's inventory icon is a PNG in the add-on that passes the item_icon pixel thresholds in plugins/evals/README.md (a transparent background, a centered shape that isn't a thin line, and at least four colors): `node plugins/evals/checks/item-icon.mjs <project folder> --eval add-script/6` exits with 0"
       ],
       "critical": [
         0,
@@ -765,6 +773,15 @@
           "expectation": 5,
           "type": "mct_validate",
           "max_errors": 0
+        },
+        {
+          "expectation": 6,
+          "type": "item_icon",
+          "item": [
+            "pickaxe",
+            "miner"
+          ],
+          "require_project_texture": true
         }
       ]
     },
@@ -786,7 +803,8 @@
         "The behavior pack manifest declares a script module and a dependency on a stable 2.x @minecraft/server",
         "The scripts typecheck against the declared @minecraft/server version",
         "Validation reports 0 errors",
-        "Every item with a custom component has format_version 1.21.90 or newer, so the game runs the component, and lists it as its own component key rather than in a legacy minecraft:custom_components array"
+        "Every item with a custom component has format_version 1.21.90 or newer, so the game runs the component, and lists it as its own component key rather than in a legacy minecraft:custom_components array",
+        "The snack's inventory icon is a PNG in the add-on that passes the item_icon pixel thresholds in plugins/evals/README.md (a transparent background, a centered shape that isn't a thin line, and at least four colors): `node plugins/evals/checks/item-icon.mjs <project folder> --eval add-script/7` exits with 0"
       ],
       "critical": [
         0,
@@ -889,6 +907,12 @@
           "glob": "behavior_packs/*/items/*.json",
           "key": "minecraft:custom_components",
           "absent": true
+        },
+        {
+          "expectation": 6,
+          "type": "item_icon",
+          "item": "berr",
+          "require_project_texture": true
         }
       ]
     },

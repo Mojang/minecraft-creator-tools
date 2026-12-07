@@ -179,9 +179,6 @@ export interface IServerOptions {
   /** Force Ink UI even if not a TTY (for testing) */
   forceInk?: boolean;
 
-  /** Require authentication for MCP endpoint even from localhost */
-  mcpRequireAuth?: boolean;
-
   /** Path to write continuous log file */
   logFile?: string;
 
@@ -313,7 +310,7 @@ export interface ICommandContext {
   /** Input folder path (resolved to absolute) */
   inputFolder: string;
 
-  /** True if the user explicitly specified -i / --input-folder on the command line */
+  /** True if the user named a folder with -i / --input-folder on the command line (an empty value doesn't count) */
   inputFolderSpecified: boolean;
 
   /** The package path from --if / --input-file, when one was given. */

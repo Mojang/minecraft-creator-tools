@@ -208,7 +208,8 @@
         "Using it spawns sparkle particles a bounded number of times",
         "Scripts typecheck and validation reports 0 errors",
         "Every block or item with a custom component in its components (or a permutation's components) is at format_version 1.21.90 or newer, since older files ignore it",
-        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true"
+        "Each custom particle ends and emits on its own: no emitter_rate_manual, no emitter_lifetime_looping, and no emitter_lifetime_expression without an expiration_expression that can become true",
+        "The wand's inventory icon is a PNG in the add-on that passes the item_icon pixel thresholds in plugins/evals/README.md (a transparent background, a centered shape that isn't a thin line, and at least four colors): `node plugins/evals/checks/item-icon.mjs <project folder> --eval particles/3` exits with 0"
       ],
       "critical": [0, 1, 2, 3, 4],
       "checks": [
@@ -282,6 +283,12 @@
           "type": "text",
           "glob": "resource_packs/*/particles/**/*.json",
           "must_not_match": "\"minecraft:emitter_rate_manual\"|\"minecraft:emitter_lifetime_looping\"|\"minecraft:emitter_lifetime_expression\"\\s*:\\s*\\{(?![^{}]*\"expiration_expression\"\\s*:(?!\\s*(?:0|0\\.0+|false|\"0(?:\\.0+)?\"|\"false\")\\s*[,}]))[^{}]*\\}"
+        },
+        {
+          "expectation": 5,
+          "type": "item_icon",
+          "item": "wand",
+          "require_project_texture": true
         }
       ]
     },

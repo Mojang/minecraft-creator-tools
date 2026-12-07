@@ -59,15 +59,18 @@ export default class LocalTools {
     await childFolder.saveAll();
   }
 
+  /** Returns false when the project couldn't be deployed, such as when its scripts didn't build. */
   static async deploy(
     creatorTools: creatorTools,
     project: Project,
     storage: IStorage,
     rootFolder: IFolder,
     name: string
-  ) {
-    await ProjectExporter.deployProject(creatorTools, project, rootFolder);
+  ): Promise<boolean> {
+    const deployed = await ProjectExporter.deployProject(creatorTools, project, rootFolder);
 
     await rootFolder.saveAll();
+
+    return deployed;
   }
 }

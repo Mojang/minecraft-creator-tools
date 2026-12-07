@@ -21,16 +21,14 @@
  *   server is listening on. The port can be left out when it's the protocol's default.
  *   Exception: when the server is bound to every interface (0.0.0.0 or ::, as in the Docker
  *   images), it can't know the names remote clients use to reach it, such as LAN addresses,
- *   DNS names, or mapped ports. Requests over non-loopback connections must authenticate
- *   anyway, so there only loopback connections, which can skip authentication, need a known
- *   Host.
+ *   DNS names, or mapped ports. So there only loopback connections, which a rebinding page
+ *   uses, need a known Host.
  * - Origin, when present, must be one of the server's own origins or an additional allowed
  *   origin (HttpServer passes its CORS origins). Requests without an Origin header, which is
  *   how MCP clients that aren't browsers connect, are allowed.
- * - check() also reports when the Origin is an additional one. HttpServer makes those requests
- *   authenticate even over a loopback connection: a browser connects from 127.0.0.1 wherever
- *   its page came from, so only clients that aren't browsers and the server's own pages get the
- *   loopback exemption.
+ *
+ * These checks don't authenticate anyone: HttpServer then requires a passcode on every /mcp
+ * request, loopback included.
  *
  * Header values are compared case-insensitively. Everything else must match exactly.
  */
@@ -54,18 +52,13 @@ export interface IMcpRequestGuardOptions {
   endpoints: IListeningEndpoint[];
   /** Origins to allow in addition to the server's own, such as configured CORS origins. */
   additionalOrigins?: string[];
-  /** True when the request didn't arrive over a loopback connection, so it must authenticate. */
+  /** True when the request didn't arrive over a loopback connection. */
   remoteConnection?: boolean;
 }
 
 export interface IMcpRequestCheckResult {
   /** Why the request must be rejected, or undefined when its Host and Origin are allowed. */
   rejection?: string;
-  /**
-   * True when the Origin is one of the additional origins rather than the server's own, so the
-   * request must authenticate even over a loopback connection.
-   */
-  fromAdditionalOrigin: boolean;
 }
 
 const DEFAULT_PORTS: { [protocol: string]: number } = { http: 80, https: 443 };
@@ -77,28 +70,28 @@ const LOOPBACK_HOST_NAMES = ["localhost", "127.0.0.1", "[::1]"];
 const WILDCARD_HOST_NAMES = ["0.0.0.0", "[::]"];
 
 export default class McpRequestGuard {
-  /** Checks a request to /mcp: whether to reject it, and whether it must authenticate. */
+  /** Checks the Host and Origin of a request to /mcp, and says why to reject it, if it must be. */
   static check(headers: IMcpRequestHeaders, options: IMcpRequestGuardOptions): IMcpRequestCheckResult {
     const hostNames = McpRequestGuard.getHostNames(options.configuredHost);
     const checksHost = !(options.remoteConnection && McpRequestGuard.isWildcardHost(options.configuredHost));
 
     const host = headers.host?.trim().toLowerCase();
     if (checksHost && (!host || !McpRequestGuard.getAllowedHosts(hostNames, options.endpoints).has(host))) {
-      return { rejection: "Forbidden: the Host header doesn't name this server.", fromAdditionalOrigin: false };
+      return { rejection: "Forbidden: the Host header doesn't name this server." };
     }
 
     // An empty value is treated like a missing header. Browsers never send one: they send a
     // serialized origin, or "null" for opaque origins such as sandboxed frames, which is rejected.
     const origin = headers.origin?.trim().toLowerCase();
-    if (!origin || McpRequestGuard.getOwnOrigins(hostNames, options.endpoints).has(origin)) {
-      return { fromAdditionalOrigin: false };
+    if (
+      !origin ||
+      McpRequestGuard.getOwnOrigins(hostNames, options.endpoints).has(origin) ||
+      McpRequestGuard.getAdditionalOrigins(options.additionalOrigins).has(origin)
+    ) {
+      return {};
     }
 
-    if (McpRequestGuard.getAdditionalOrigins(options.additionalOrigins).has(origin)) {
-      return { fromAdditionalOrigin: true };
-    }
-
-    return { rejection: "Forbidden: requests from this Origin aren't allowed.", fromAdditionalOrigin: false };
+    return { rejection: "Forbidden: requests from this Origin aren't allowed." };
   }
 
   /** Whether the configured host binds every interface (0.0.0.0 or ::) rather than naming a host. */

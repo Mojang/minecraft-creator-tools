@@ -34,6 +34,7 @@ import { faPlus } from "@fortawesome/free-solid-svg-icons";
 import EventActionDesign from "../event/EventActionDesign";
 import ManagedEventActionOrActionSet from "../../../minecraft/ManagedEventActionOrActionSet";
 import EntityTypeComponentSetEditor from "./EntityTypeComponentSetEditor";
+import { getDiagramStateKey } from "./ComponentSetFormKey";
 import EntityTypeComponentSetUtilities from "../../../minecraft/EntityTypeComponentSetUtilities";
 import EntityTypeStateEdge from "./EntityTypeStateEdge";
 import EntityTypeStateNode from "./EntityTypeStateNode";
@@ -712,6 +713,7 @@ class EntityTypeDiagramEditor extends Component<IEntityTypeDiagramEditorProps, I
             heightOffset={DIAGRAM_EDITOR_PANE_HEIGHT}
             entityTypeItem={this.props.entityType}
             componentSetItem={componentSet}
+            componentSetKey={getDiagramStateKey(this.state.selectedGroupState)}
             project={this.props.project}
             creatorTools={this.props.creatorTools}
           />
@@ -780,7 +782,9 @@ class EntityTypeDiagramEditor extends Component<IEntityTypeDiagramEditorProps, I
           <div className="etde-dropdownArea">
             <FormControl size="small">
               <Select
-                SelectDisplayProps={{ "aria-label": this.props.intl.formatMessage({ id: "project_editor.entity_diag.type_aria" }) }}
+                SelectDisplayProps={{
+                  "aria-label": this.props.intl.formatMessage({ id: "project_editor.entity_diag.type_aria" }),
+                }}
                 value={getDiagramTypeStrings(this.props.intl)[this.state.activeDiagramType ?? 0]}
                 onChange={this._handleDiagramTypeChange}
               >

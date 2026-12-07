@@ -8,12 +8,19 @@
  * bundled snapshots, so scripts and tests can use it on their own.
  */
 
-import { BEDROCK_KNOWLEDGE_FORMAT_VERSION, IBedrockKnowledge, VANILLA_LIST_CATEGORIES } from "./IBedrockKnowledge";
+import {
+  BEDROCK_KNOWLEDGE_FORMAT_VERSION,
+  DEPRECATION_DEFINITION_KINDS,
+  IBedrockKnowledge,
+  VANILLA_LIST_CATEGORIES,
+} from "./IBedrockKnowledge";
+import { compareBedrockVersions } from "./BedrockKnowledgeBuilder";
 
 type Check = (value: unknown) => boolean;
 const isString: Check = (value) => typeof value === "string";
 const isNumber: Check = (value) => typeof value === "number";
 const isBoolean: Check = (value) => typeof value === "boolean";
+const isVersion: Check = (value) => typeof value === "string" && /^\d+(\.\d+)+$/.test(value);
 const isObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const optional =
@@ -73,6 +80,18 @@ const SNAPSHOT_SECTIONS: Record<string, Check> = {
       })
     ),
   }),
+  deprecatedComponents: optional(
+    shape(
+      Object.fromEntries(
+        DEPRECATION_DEFINITION_KINDS.map((kind) => [
+          kind,
+          arrayOf(
+            shape({ name: isString, sinceFormatVersion: isVersion, currentUntilFormatVersion: optional(isVersion) })
+          ),
+        ])
+      )
+    )
+  ),
 };
 
 /**
@@ -94,6 +113,15 @@ export function getBedrockKnowledgeProblem(knowledge: unknown): string | undefin
     .map(([name]) => name);
   if (invalid.length > 0) {
     return `the snapshot is missing or has an invalid ${invalid.join(", ")} section`;
+  }
+  const deprecatedComponents = (knowledge as unknown as IBedrockKnowledge).deprecatedComponents;
+  const contradictory = DEPRECATION_DEFINITION_KINDS.flatMap((kind) => deprecatedComponents?.[kind] ?? []).find(
+    (c) =>
+      c.currentUntilFormatVersion !== undefined &&
+      compareBedrockVersions(c.currentUntilFormatVersion, c.sinceFormatVersion) >= 0
+  );
+  if (contradictory) {
+    return `the deprecated component ${contradictory.name} is current until ${contradictory.currentUntilFormatVersion}, not before it's deprecated from ${contradictory.sinceFormatVersion}`;
   }
   return undefined;
 }
@@ -129,6 +157,36 @@ export function getKnowledgeUpdateProblems(k: IBedrockKnowledge, previous?: IBed
     shrink("molang queries", previous.molang.queries.length, k.molang.queries.length);
     shrink("vanilla items", previous.vanilla.items.length, k.vanilla.items.length);
     shrink("vanilla blocks", previous.vanilla.blocks.length, k.vanilla.blocks.length);
+    // A deprecation that starts later than before, with no newer schema listing it as current, usually means
+    // the older schemas weren't read.
+    for (const kind of DEPRECATION_DEFINITION_KINDS) {
+      const previousByName = new Map((previous.deprecatedComponents?.[kind] ?? []).map((c) => [c.name, c]));
+      for (const after of k.deprecatedComponents?.[kind] ?? []) {
+        const before = previousByName.get(after.name);
+        const newerCurrent =
+          after.currentUntilFormatVersion !== undefined &&
+          (before?.currentUntilFormatVersion === undefined ||
+            compareBedrockVersions(after.currentUntilFormatVersion, before.currentUntilFormatVersion) > 0);
+        if (
+          before &&
+          compareBedrockVersions(after.sinceFormatVersion, before.sinceFormatVersion) > 0 &&
+          !newerCurrent
+        ) {
+          problems.push(
+            `The ${kind} component ${after.name} is now deprecated from ${after.sinceFormatVersion} instead of ${before.sinceFormatVersion}, but no newer schema lists it as current; check that the older component schemas were read.`
+          );
+        }
+      }
+    }
+    // A kind whose list empties out usually means its schema files moved or were renamed upstream.
+    for (const kind of DEPRECATION_DEFINITION_KINDS) {
+      const before = previous.deprecatedComponents?.[kind]?.length ?? 0;
+      if (before > 0 && !k.deprecatedComponents?.[kind]?.length) {
+        problems.push(
+          `No deprecated ${kind} components (the previous snapshot had ${before}); check that their component schemas were read.`
+        );
+      }
+    }
   }
   return problems;
 }

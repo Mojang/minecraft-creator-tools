@@ -11,11 +11,13 @@
  */
 
 import {
+  DEPRECATION_DEFINITION_KINDS,
   IBedrockKnowledge,
   IKnowledgeBlock,
   IKnowledgeBlockState,
   IKnowledgeCommand,
   IKnowledgeCommandOverload,
+  IKnowledgeDeprecatedComponent,
   IKnowledgeMolangFunction,
   IKnowledgeMolangQuery,
   IKnowledgeVersionRange,
@@ -45,6 +47,8 @@ export interface IKnowledgeDiff {
   /** Blocks present in both snapshots whose supported states changed. */
   blocks: IChangedEntry[];
   blockStates: IListDiff & { changed: IChangedEntry[] };
+  /** Components newly deprecated (added), no longer deprecated (removed), or deprecated from a different version. */
+  deprecatedComponents: { [kind: string]: IListDiff & { changed: IChangedEntry[] } };
 }
 
 function diffLists(before: Iterable<string>, after: Iterable<string>): IListDiff {
@@ -182,6 +186,22 @@ function diffBlock(before: IKnowledgeBlock, after: IKnowledgeBlock): string[] {
   return [...d.added.map((s) => `state added: ${s}`), ...d.removed.map((s) => `${BLOCK_STATE_REMOVED}: ${s}`)];
 }
 
+function diffDeprecatedComponent(
+  before: IKnowledgeDeprecatedComponent,
+  after: IKnowledgeDeprecatedComponent
+): string[] {
+  const changes: string[] = [];
+  if (before.sinceFormatVersion !== after.sinceFormatVersion) {
+    changes.push(`deprecated from: ${before.sinceFormatVersion} → ${after.sinceFormatVersion}`);
+  }
+  if (before.currentUntilFormatVersion !== after.currentUntilFormatVersion) {
+    changes.push(
+      `current until: ${before.currentUntilFormatVersion ?? "unknown"} → ${after.currentUntilFormatVersion ?? "unknown"}`
+    );
+  }
+  return changes;
+}
+
 function diffKeyed<T extends { name: string }>(
   before: T[],
   after: T[],
@@ -238,6 +258,16 @@ export function diffBedrockKnowledge(before: IBedrockKnowledge, after: IBedrockK
     vanilla,
     blocks: diffKeyed(before.vanilla.blocks, after.vanilla.blocks, diffBlock).changed,
     blockStates: diffKeyed(before.vanilla.blockStates, after.vanilla.blockStates, diffBlockState),
+    deprecatedComponents: Object.fromEntries(
+      DEPRECATION_DEFINITION_KINDS.map((kind) => [
+        kind,
+        diffKeyed(
+          before.deprecatedComponents?.[kind] ?? [],
+          after.deprecatedComponents?.[kind] ?? [],
+          diffDeprecatedComponent
+        ),
+      ])
+    ),
   };
 }
 
@@ -249,6 +279,7 @@ export function knowledgeDiffHasChanges(diff: IKnowledgeDiff): boolean {
     diff.molangMath,
     diff.blockStates,
     ...Object.values(diff.vanilla),
+    ...Object.values(diff.deprecatedComponents),
   ];
   return (
     diff.fromVersion !== diff.toVersion ||
@@ -258,7 +289,8 @@ export function knowledgeDiffHasChanges(diff: IKnowledgeDiff): boolean {
     diff.molangQueries.changed.length > 0 ||
     diff.molangMath.changed.length > 0 ||
     diff.blocks.length > 0 ||
-    diff.blockStates.changed.length > 0
+    diff.blockStates.changed.length > 0 ||
+    Object.values(diff.deprecatedComponents).some((d) => d.changed.length > 0)
   );
 }
 
@@ -307,6 +339,11 @@ export function getPotentiallyBreakingChanges(diff: IKnowledgeDiff): string[] {
     }
   }
   diff.blockStates.removed.forEach((s) => breaking.push(`Block state removed: \`${s}\``));
+  // A component that's no longer listed as deprecated stops being flagged. That's right when a schema lists it
+  // as current again, but it's also what a partly read schema looks like, so a person should confirm it.
+  for (const [kind, d] of Object.entries(diff.deprecatedComponents)) {
+    d.removed.forEach((c) => breaking.push(`Deprecated ${kind} component no longer listed: \`${c}\``));
+  }
   for (const s of diff.blockStates.changed) {
     const narrowed = s.changes.filter(
       (c) => c.startsWith(BLOCK_STATE_VALUE_REMOVED) || c.startsWith(BLOCK_STATE_TYPE_CHANGED)
@@ -383,6 +420,13 @@ export function formatKnowledgeDiffMarkdown(diff: IKnowledgeDiff, channel?: stri
     ...listSection("Block states", diff.blockStates),
     ...changedSection("Block states", diff.blockStates.changed)
   );
+  // Newly deprecated components add validation warnings, so they're listed for review but aren't breaking.
+  for (const [kind, d] of Object.entries(diff.deprecatedComponents)) {
+    body.push(
+      ...listSection(`Deprecated ${kind} components`, d),
+      ...changedSection(`Deprecated ${kind} components`, d.changed)
+    );
+  }
 
   if (body.length) {
     lines.push("#### Changes");

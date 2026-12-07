@@ -10,7 +10,7 @@
     "components": {
       "minecraft:food": {
         "nutrition": 6,
-        "saturation_modifier": "custom",
+        "saturation_modifier": 1.2,
         "can_always_eat": true,
         "effects": [
           {
@@ -27,7 +27,14 @@
           }
         ]
       },
-      "minecraft:icon": "test:magic_apple"
+      "minecraft:use_modifiers": {
+        "use_duration": 1.6
+      },
+      "minecraft:use_animation": "eat",
+      "minecraft:icon": "test:magic_apple",
+      "minecraft:display_name": {
+        "value": "item.test:magic_apple.name"
+      }
     }
   }
 }

@@ -112,6 +112,7 @@ export default abstract class FileBase implements IFile {
 
   modified: Date | null;
   modifiedAtLoad: Date | null;
+  loadFailed?: boolean;
   lastLoadedOrSaved: Date | null;
   manager?: any;
   tag?: any;

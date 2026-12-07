@@ -203,15 +203,19 @@ export default class FileExplorer extends Component<IFileExplorerProps, IFileExp
     const parentFolder = file.parentFolder;
 
     if (parentFolder) {
-      // Remove corresponding ProjectItem if one exists
-      if (this.props.project) {
-        const projectItem = this.props.project.getItemByProjectPath(file.storageRelativePath);
-        if (projectItem) {
-          this.props.project.removeItem(projectItem);
+      try {
+        // Through the project when there is one, so the file's item goes too.
+        if (this.props.project) {
+          await this.props.project.deleteFile(file);
+        } else {
+          await parentFolder.deleteFile(file.name);
         }
+      } catch (e) {
+        // Refreshed below anyway: the file may be gone even if its item list couldn't be saved.
+        this.props.creatorTools.notifyStatusUpdate(
+          "Could not delete '" + file.name + "': " + (e instanceof Error ? e.message : String(e))
+        );
       }
-
-      await parentFolder.deleteFile(file.name);
 
       // If the deleted file was selected, clear selection
       if (this.state.selectedItem === file) {
@@ -234,8 +238,22 @@ export default class FileExplorer extends Component<IFileExplorerProps, IFileExp
 
     if (parentFolder) {
       const wasSelected = this.state.selectedItem === file;
+      const originalName = file.name;
       const newPath = StorageUtilities.joinPath(parentFolder.storageRelativePath, newName);
-      await file.moveTo(newPath);
+
+      try {
+        // Through the project when there is one, so the file's item follows it.
+        if (this.props.project) {
+          await this.props.project.moveFile(file, newPath);
+        } else {
+          await file.moveTo(newPath);
+        }
+      } catch (e) {
+        // Refreshed below anyway: the file may have moved even if its item list couldn't be saved.
+        this.props.creatorTools.notifyStatusUpdate(
+          "Could not rename '" + originalName + "': " + (e instanceof Error ? e.message : String(e))
+        );
+      }
 
       // Update selection to point to the renamed file
       if (wasSelected) {

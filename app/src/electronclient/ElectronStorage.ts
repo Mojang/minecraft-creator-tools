@@ -11,6 +11,9 @@ export default class ElectronStorage extends StorageBase implements IStorage {
 
   rootFolder: ElectronFolder;
 
+  /** ElectronFolder.load leaves out folders such as test/; see IStorage.listingHidesIgnorableFolders. */
+  readonly listingHidesIgnorableFolders = true;
+
   static folderDelimiter = "/";
 
   static electronStorages: { [path: string]: ElectronStorage } = {};

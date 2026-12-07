@@ -13,6 +13,7 @@
  * FEATURES:
  *   - Min/Max value input
  *   - Integer or float parsing
+ *   - Reads and keeps the value's JSON shape (see dataform/RangeValue.ts)
  *   - Consistent styling with theme support
  *
  * RELATED FILES:
@@ -27,12 +28,13 @@ import React, { SyntheticEvent } from "react";
 import { IFieldRendererProps, getCssClassName } from "./IFieldRendererProps";
 import Range, { IRangeProps } from "../Range";
 import IFormDefinition from "../../dataform/IFormDefinition";
+import FieldUtilities from "../../dataform/FieldUtilities";
 import { getThemeColors } from "../../UX/hooks/theme/useThemeColors";
 
 /**
  * Props for RangeField component.
  */
-export interface IRangeFieldProps extends IFieldRendererProps<number[]> {
+export interface IRangeFieldProps extends IFieldRendererProps<unknown> {
   /**
    * The form definition (needed by Range component).
    */
@@ -85,7 +87,7 @@ export default function RangeField(props: IRangeFieldProps): JSX.Element {
       data={value}
       objectKey={objectKey}
       key={"ra" + baseKey}
-      label={field.title}
+      label={FieldUtilities.getFieldTitle(field)}
       isInt={isInt}
       onChange={onRangeChange}
       form={form}

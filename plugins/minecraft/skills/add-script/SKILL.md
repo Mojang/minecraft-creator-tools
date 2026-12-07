@@ -7,7 +7,7 @@ description: Add gameplay logic to a Minecraft Bedrock Edition add-on with the S
 
 Use scripts only for behavior that Bedrock JSON cannot express. Prefer native components, states, permutations, loot tables, recipes, and events first; they load faster, validate better, and need no Script API module.
 
-Change only the files the request needs: the content you add or change, its manifest and scripts, and the resource-pack entries new content needs. Leave unrelated packs and files alone, keep existing names, pack versions, and UUIDs, and don't add READMEs, tests, `package.json`, or build files to the add-on. Use project-relative paths, or copy absolute ones from a file listing; a retyped absolute path can land outside the project.
+Change only the files the request needs: the content you add or change, its manifest and scripts, and the resource-pack entries new content needs. A new item needs a real inventory icon, a 16x16 pixel-art silhouette of the object on a transparent background, with a dark outline and at least four colors: follow the create-item skill's step 6, "Icon" (`getSkill` with `create-item`, or `mct skills create-item`), and preview it with `renderProjectContent`. Leave unrelated packs and files alone, keep existing names, pack versions, and UUIDs, and don't add READMEs, tests, `package.json`, or build files to the add-on. Use project-relative paths, or copy absolute ones from a file listing; a retyped absolute path can land outside the project.
 
 ## 1. Decide whether script is needed
 

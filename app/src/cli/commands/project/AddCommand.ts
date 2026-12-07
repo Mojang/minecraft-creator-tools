@@ -33,6 +33,7 @@
 import { Command } from "commander";
 import { ICommandMetadata, CommandBase } from "../../core/ICommand";
 import { ICommandContext, ErrorCodes } from "../../core/ICommandContext";
+import { JsonProjectResults } from "../../core/JsonProjectResults";
 import { TaskType } from "../../ClUtils";
 import { IPromptRequest, prompt, PromptQuestion, reportPromptUnavailable } from "../../core/Prompt";
 import { GalleryItemType } from "../../../app/IGalleryItem";
@@ -184,18 +185,24 @@ export class AddCommand extends CommandBase {
       return;
     }
 
-    for (const project of context.projects) {
-      await project.ensureProjectFolder();
+    const results = new JsonProjectResults(context, "add");
+    try {
+      for (const project of context.projects) {
+        try {
+          await results.track(project.name, async () => {
+            await project.ensureProjectFolder();
+            await this.addToProject(context, project, type, results);
+          });
+        } catch (err) {
+          if (reportPromptUnavailable(context, err)) {
+            return;
+          }
 
-      try {
-        await this.addToProject(context, project, type);
-      } catch (err) {
-        if (reportPromptUnavailable(context, err)) {
-          return;
+          throw err;
         }
-
-        throw err;
       }
+    } finally {
+      results.emit();
     }
 
     this.logComplete(context);
@@ -226,7 +233,12 @@ export class AddCommand extends CommandBase {
     return false;
   }
 
-  private async addToProject(context: ICommandContext, project: Project, type: string | undefined): Promise<void> {
+  private async addToProject(
+    context: ICommandContext,
+    project: Project,
+    type: string | undefined,
+    results: JsonProjectResults
+  ): Promise<void> {
     // If type is specified directly, try to find matching gallery item
     if (type) {
       const galleryItem = await context.creatorTools.getGalleryProjectById(type);
@@ -265,7 +277,8 @@ export class AddCommand extends CommandBase {
           await ProjectUtilities.ensureGeneratedWith(project, GeneratedWithTools.cli);
           await project.save();
           if (context.json) {
-            context.log.data(JSON.stringify({ success: true, added: this.newName, type: type }));
+            const record = { schemaVersion: "1.0.0", command: "add", success: true, added: this.newName, type: type };
+            results.add(record, { inEnvelope: { ...record, project: project.name } });
           } else {
             context.log.success(`Added ${this.newName} to project.`);
           }

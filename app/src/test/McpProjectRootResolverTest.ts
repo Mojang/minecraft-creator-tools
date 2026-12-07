@@ -14,6 +14,8 @@ import MinecraftMcpServer from "../local/MinecraftMcpServer";
  *   2. Empty / non-existent folders are used directly.
  *   3. Non-empty folders with unrelated content get a namespaced subfolder.
  */
+const PACK_MANIFEST = JSON.stringify({ format_version: 2, header: { name: "pack" }, modules: [{ type: "data" }] });
+
 describe("MinecraftMcpServer._resolveProjectRoot", function () {
   let tempRoot: string;
 
@@ -101,9 +103,39 @@ describe("MinecraftMcpServer._resolveProjectRoot", function () {
     // Simulate outputPath pointing at behavior_packs/my_pack/
     const packDir = path.join(tempRoot, "behavior_packs", "my_pack");
     fs.mkdirSync(packDir, { recursive: true });
-    fs.writeFileSync(path.join(packDir, "manifest.json"), "{}");
+    fs.writeFileSync(path.join(packDir, "manifest.json"), PACK_MANIFEST);
     const result = resolve(packDir, { namespace: "knights" });
     expect(path.resolve(result.root)).to.equal(path.resolve(tempRoot));
     expect(result.reason).to.match(/manifest/i);
+    expect((result as { packFolder?: string }).packFolder).to.equal(packDir);
+  });
+
+  it("doesn't treat a manifest.json that isn't a Minecraft manifest as a pack", function () {
+    // A web app or browser extension has a manifest.json too.
+    fs.writeFileSync(path.join(tempRoot, "manifest.json"), JSON.stringify({ name: "web app", start_url: "/" }));
+    const result = resolve(tempRoot, { namespace: "knights" });
+    expect(path.resolve(result.root)).to.equal(path.resolve(path.join(tempRoot, "knights")));
+  });
+
+  it("refuses a pack folder whose manifest.json is a link, without following it", function () {
+    const packDir = path.join(tempRoot, "resource_packs", "my_pack");
+    fs.mkdirSync(packDir, { recursive: true });
+    fs.writeFileSync(path.join(tempRoot, "shared_manifest.json"), PACK_MANIFEST);
+    try {
+      fs.symlinkSync(path.join(tempRoot, "shared_manifest.json"), path.join(packDir, "manifest.json"));
+    } catch {
+      this.skip(); // creating a file link needs Developer Mode on Windows
+    }
+    const result = resolve(packDir, { namespace: "knights" }) as unknown as { error?: string };
+    expect(result.error).to.match(/manifest\.json is a symbolic link/);
+  });
+
+  it("refuses a pack folder that isn't in a project's behavior_packs/ or resource_packs/", function () {
+    // A single-pack folder (or com.mojang's development_behavior_packs/x) has no project above it to write to.
+    const packDir = path.join(tempRoot, "development_behavior_packs", "my_pack");
+    fs.mkdirSync(packDir, { recursive: true });
+    fs.writeFileSync(path.join(packDir, "manifest.json"), PACK_MANIFEST);
+    const result = resolve(packDir, { namespace: "knights" }) as unknown as { error?: string };
+    expect(result.error).to.match(/isn't in a project's behavior_packs\/ or resource_packs\/ folder/);
   });
 });

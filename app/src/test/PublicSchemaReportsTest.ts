@@ -43,6 +43,7 @@ import FieldUtilities from "../dataform/FieldUtilities";
 import IFormDefinition from "../dataform/IFormDefinition";
 import JsonSchemaGenerator from "../schema/JsonSchemaGenerator";
 import FormDefinitionTypeScriptGenerator from "../docgen/FormDefinitionTypeScriptGenerator";
+import { editRange } from "../dataform/RangeValue";
 import TestPaths, { ITestEnvironment } from "./TestPaths";
 import type { bp } from "@minecraft/bedrock-schemas";
 
@@ -291,6 +292,10 @@ describe("publicSchemaReports", () => {
       const lines: string[] = [];
       await generator.appendType(form, lines, 0);
       expect(lines.join("\n")).to.not.include("attack_intervalattack_interval_min");
+
+      // The form editor saves a new attack_interval in the { min, max } shape 1.26.0 requires, not as [min, max].
+      const attackInterval = form.fields.find((field) => field.id === "attack_interval");
+      expect(editRange(undefined, { max: 5 }, attackInterval)).to.deep.equal({ min: 0, max: 5 });
     });
 
     it("accepts leashable presets", async () => {

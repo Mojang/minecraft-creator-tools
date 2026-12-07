@@ -11,7 +11,10 @@ import Project from "../../../app/Project";
 import { SoundDefinitionCatalogSchema } from "../../../minecraft/ISoundDefinitionCatalog";
 import { ZodIssueCode } from "zod";
 import StorageUtilities from "../../../storage/StorageUtilities";
-import { SoundDefinitionsValidationRules, SoundsDefinitionInfoGeneratorTest } from "./SoundDefinitionsInfoGeneratorData";
+import {
+  SoundDefinitionsValidationRules,
+  SoundsDefinitionInfoGeneratorTest,
+} from "./SoundDefinitionsInfoGeneratorData";
 import { IValidationRuleProvider, ValidationRuleDefinition } from "../../tests/ValidationRuleDefinition";
 
 export { SoundsDefinitionInfoGeneratorTest };
@@ -57,7 +60,7 @@ export default class SoundsDefinitionInfoGenerator implements IProjectInfoGenera
     const packsWithSoundManifests: { [name: string]: boolean } = {};
 
     for (const item of projItems) {
-      if (item.itemType !== ProjectItemType.soundDefinitionCatalog && item.itemType) {
+      if (item.itemType !== ProjectItemType.soundDefinitionCatalog) {
         continue;
       }
 

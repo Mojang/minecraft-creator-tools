@@ -4,9 +4,9 @@ import CreatorTools from "../../../app/CreatorTools";
 import IStorage from "../../../storage/IStorage";
 import { AppMode } from "../../appShell/AppMode";
 import Log from "../../../core/Log";
-import Utilities from "../../../core/Utilities";
 import AppServiceProxy, { AppServiceProxyCommands } from "../../../core/AppServiceProxy";
 import Project from "../../../app/Project";
+import ProjectBackup from "../../../app/ProjectBackup";
 import { Alert, Button, List as MuiList, ListItemButton } from "@mui/material";
 import { getThemeColors } from "../theme/useThemeColors";
 import CreatorToolsHost, { HostType } from "../../../app/CreatorToolsHost";
@@ -394,7 +394,7 @@ export default function useHomeMonolith(creatorTools: CreatorTools, props: IHome
   }
 
   async function _handleExportAll() {
-    const name = "mctbackup." + Utilities.getDateSummary(new Date()) + ".zip";
+    const name = ProjectBackup.getBackupFileName(new Date());
 
     setState({
       gallery: state.gallery,
@@ -591,7 +591,7 @@ export default function useHomeMonolith(creatorTools: CreatorTools, props: IHome
 
     try {
       // Remove project from CreatorTools (deletes preferences file and removes from list)
-      await creatorTools.removeProjectByName(project.name);
+      await creatorTools.removeProjectByStorageName(project.storageName);
 
       // Save to persist the change
       await creatorTools.save();
@@ -614,7 +614,7 @@ export default function useHomeMonolith(creatorTools: CreatorTools, props: IHome
     try {
       // Fully delete project (deletes project files AND removes from list)
       // This is only used on web where we can delete from browser storage
-      await creatorTools.deleteProjectByName(project.name);
+      await creatorTools.deleteProjectByStorageName(project.storageName);
 
       // Save to persist the change
       await creatorTools.save();

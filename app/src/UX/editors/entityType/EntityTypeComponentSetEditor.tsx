@@ -19,6 +19,7 @@ import {
   SelectChangeEvent,
 } from "@mui/material";
 import IManagedComponentSetItem from "../../../minecraft/IManagedComponentSetItem";
+import { getComponentFormKey } from "./ComponentSetFormKey";
 import DataFormUtilities from "../../../dataform/DataFormUtilities";
 import Utilities from "../../../core/Utilities";
 import IManagedComponent from "../../../minecraft/IManagedComponent";
@@ -55,6 +56,11 @@ interface IEntityTypeComponentSetEditorProps extends WithLocalizationProps {
   title?: string;
   theme: IProjectTheme;
   initialComponentId?: string;
+  /**
+   * Identifies a component set that's rebuilt on every render, such as a diagram state's effective components, so
+   * its forms aren't remounted each time. Unique within the entity.
+   */
+  componentSetKey?: string;
 }
 
 interface IEntityTypeComponentSetEditorState {
@@ -760,8 +766,16 @@ class EntityTypeComponentSetEditor extends Component<
               selectedIndexDropdown = itemsAddedDropdown - 1;
 
               if (form !== undefined) {
+                // Key by component set as well as component, so another set's copy of it gets its own DataForm.
+                const formKey = getComponentFormKey(
+                  this.props.entityTypeItem,
+                  this.props.componentSetItem,
+                  component.id,
+                  this.props.componentSetKey
+                );
+
                 componentForms.push(
-                  <div className="etcse-componentForm" key={"etcse-form" + component.id}>
+                  <div className="etcse-componentForm" key={"etcse-form" + formKey}>
                     <DataForm
                       displayTitle={false}
                       displayDescription={true}
@@ -935,7 +949,9 @@ class EntityTypeComponentSetEditor extends Component<
               <div className="etcse-componentDropdown">
                 <FormControl size="small" fullWidth>
                   <Select
-                    SelectDisplayProps={{ "aria-label": this.props.intl.formatMessage({ id: "project_editor.entity_components.list_aria" }) }}
+                    SelectDisplayProps={{
+                      "aria-label": this.props.intl.formatMessage({ id: "project_editor.entity_components.list_aria" }),
+                    }}
                     value={componentDropdown[selectedIndexDropdown] || ""}
                     onChange={this._handleComponentSelectedFromDropdown}
                   >

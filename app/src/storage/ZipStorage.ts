@@ -182,6 +182,18 @@ export default class ZipStorage extends StorageBase implements IStorage {
       this.errorStatus = StorageErrorStatus.unprocessable;
     }
 
+    // Security: don't build a folder tree from unsafe entry paths (ZipFolder.load turns "\" into "/",
+    // so a "..\" entry would become a ".." folder). JSZip loads a "./" root entry, which tar writes,
+    // as "/". It names no file or folder, and this loader has always accepted such archives, so skip it.
+    // Uploads keep rejecting it: their packaging checks would read "./" names as a wrapper folder.
+    const entryPaths = Object.keys(this._jsz.files).filter((filePath) => filePath !== "/");
+
+    if (ZipStorage.hasUnsafeEntryPath(entryPaths)) {
+      this.errorMessage = ZipStorage.unsafeEntryPathMessage;
+      this.errorStatus = StorageErrorStatus.unprocessable;
+      return;
+    }
+
     // Log.fail("Loading zip file from data " + data.length);
 
     this.name = name;
@@ -247,12 +259,10 @@ export default class ZipStorage extends StorageBase implements IStorage {
     }
 
     // Security: Validate paths in ZIP
-    for (const filePath of filePaths) {
-      if (!SecurityUtilities.validatePath(filePath)) {
-        this.errorMessage = `ZIP contains invalid path: ${filePath}`;
-        this.errorStatus = StorageErrorStatus.unprocessable;
-        throw new ZipImportError(ZipImportErrorCode.invalidPath, this.errorMessage, 422);
-      }
+    if (ZipStorage.hasUnsafeEntryPath(filePaths)) {
+      this.errorMessage = ZipStorage.unsafeEntryPathMessage;
+      this.errorStatus = StorageErrorStatus.unprocessable;
+      throw new ZipImportError(ZipImportErrorCode.invalidPath, this.errorMessage, 422);
     }
 
     // Security: Validate decompressed sizes.
@@ -308,6 +318,25 @@ export default class ZipStorage extends StorageBase implements IStorage {
   private _uploadedEntries?: IPackageEntry[];
   private _entryInventory?: IPackageEntryInventory;
   private _sourceBytes?: Uint8Array;
+
+  /**
+   * The error for rejected entry paths. It never names the entry: entry names are untrusted input,
+   * and this message is kept as the storage's errorMessage and copied to the containing file's
+   * errorStateMessage. Keeping names out of that state also keeps static path-traversal analysis
+   * (CodeQL js/zipslip) from following them into file-system paths. It doesn't give a count either:
+   * archives usually also list each unsafe parent folder as an entry, so a count would overstate it.
+   */
+  private static readonly unsafeEntryPathMessage =
+    "ZIP contains one or more entries with an unsafe path. Entry paths must be relative, can't " +
+    "include a drive letter or a null byte, and can't have '..' at the start or end of a folder or file name.";
+
+  /**
+   * Whether any entry path fails SecurityUtilities.validatePath: absolute, a drive letter, ".." at the
+   * start of a name or the end of a folder name, or a null byte.
+   */
+  private static hasUnsafeEntryPath(filePaths: string[]): boolean {
+    return filePaths.some((filePath) => !SecurityUtilities.validatePath(filePath));
+  }
 
   /**
    * Every entry in the uploaded archive, before ZipFolder filters anything out. Only for a storage

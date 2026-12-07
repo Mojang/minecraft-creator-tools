@@ -11,11 +11,12 @@
  * - MCP server initialization over HTTP (Streamable HTTP transport)
  * - Tool listing
  * - Session management (create, reuse, cleanup)
- * - Auth bypass on localhost (default behavior)
+ * - Every request needs the update or admin passcode in an mctpc header, even from localhost,
+ *   and an MCP client connects by sending it on every request
  * - Host and Origin checks: requests with a foreign Host (DNS rebinding) or Origin
- *   (cross-site request) get 403 and never reach MCP, requests from a CORS origin must send a
- *   passcode, and local clients still connect without one
+ *   (cross-site request) get 403 and never reach MCP, even with a valid passcode
  * - `mct view` and `mct edit` don't serve /mcp (404)
+ * - createProject and addItem write only inside -i, over HTTP (`mct serve -i`) and stdio (`mct mcp -i`)
  *
  * Each spawned command uses a temporary MCTOOLS_DATA_DIR, so these tests don't touch the
  * user's profile.
@@ -33,6 +34,7 @@ import { expect } from "chai";
 import "mocha";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import * as path from "path";
 import * as fs from "fs";
 import * as http from "http";
@@ -44,8 +46,15 @@ const CLI_PATH = path.resolve("toolbuild/jsn/cli/index.mjs");
 
 // Port for the test server (use a non-standard port to avoid conflicts)
 const TEST_PORT = 16126;
-const MCP_URL = `http://localhost:${TEST_PORT}/mcp`;
+const MCP_URL = `http://127.0.0.1:${TEST_PORT}/mcp`;
 const ADMIN_PASSCODE = "testmcp1";
+
+/** Creates a Streamable HTTP client transport that sends the passcode, as an MCP client config would. */
+function createAuthenticatedTransport(): StreamableHTTPClientTransport {
+  return new StreamableHTTPClientTransport(new URL(MCP_URL), {
+    requestInit: { headers: { mctpc: ADMIN_PASSCODE } },
+  });
+}
 
 const FOREIGN_ORIGIN = "https://attacker.example";
 const FOREIGN_HOST = `rebind.attacker.example:${TEST_PORT}`;
@@ -133,7 +142,8 @@ async function waitForServer(port: number, timeoutMs: number = 30000): Promise<b
   while (Date.now() - start < timeoutMs) {
     try {
       const result = await new Promise<boolean>((resolve) => {
-        const req = http.get(`http://localhost:${port}/`, (res) => {
+        // The address the servers bind and the clients use, not localhost, which can reach another listener.
+        const req = http.get(`http://127.0.0.1:${port}/`, (res) => {
           res.resume(); // consume response
           resolve(true);
         });
@@ -291,15 +301,28 @@ describe("MCP HTTP Integration Tests", function () {
   });
 
   describe("MCP Streamable HTTP Connection", function () {
-    it("should initialize MCP session over HTTP without auth from localhost", async function () {
+    // Any local process can connect over loopback, so a local client needs a passcode too.
+    it("asks a local client without a passcode for one", async function () {
       if (!serverAvailable) {
         this.skip();
         return;
       }
 
-      // Create a Streamable HTTP transport targeting the /mcp endpoint. The SDK client sends
-      // Host: localhost:<port> and no Origin, like other MCP clients that aren't browsers.
-      transport = new StreamableHTTPClientTransport(new URL(MCP_URL));
+      const response = await requestMcp(TEST_PORT, "POST", {}, INITIALIZE_REQUEST);
+
+      expect(response.status).to.equal(401);
+      expect(response.body).to.contain("mctpc");
+    });
+
+    it("initializes an MCP session over HTTP with the passcode", async function () {
+      if (!serverAvailable) {
+        this.skip();
+        return;
+      }
+
+      // The SDK client sends Host: localhost:<port> and no Origin, like other MCP clients that
+      // aren't browsers, plus the passcode header on every request.
+      transport = createAuthenticatedTransport();
 
       client = new Client(
         {
@@ -311,7 +334,6 @@ describe("MCP HTTP Integration Tests", function () {
         }
       );
 
-      // This should succeed without any auth headers (localhost bypass)
       await client.connect(transport);
       console.log("MCP HTTP client connected successfully");
     });
@@ -378,8 +400,9 @@ describe("MCP HTTP Integration Tests", function () {
       });
 
       expect(result).to.have.property("content");
-      expect(result.content).to.be.an("array");
-      expect(result.content.length).to.be.greaterThan(0);
+      const content = result.content as unknown[];
+      expect(content).to.be.an("array");
+      expect(content.length).to.be.greaterThan(0);
       console.log("getModelTemplates call succeeded");
     });
   });
@@ -389,6 +412,7 @@ describe("MCP HTTP Integration Tests", function () {
   describe("Host and Origin checks on a connected session", function () {
     function callToolHeaders(extraHeaders: http.OutgoingHttpHeaders): http.OutgoingHttpHeaders {
       return {
+        mctpc: ADMIN_PASSCODE,
         "mcp-session-id": transport!.sessionId!,
         ...(transport!.protocolVersion ? { "mcp-protocol-version": transport!.protocolVersion } : {}),
         ...extraHeaders,
@@ -443,20 +467,16 @@ describe("MCP HTTP Integration Tests", function () {
       expect(response.body).to.contain('"result"');
     });
 
-    // serve runs on TEST_PORT, so the default CORS origin (localhost:6126) is another local
-    // page. A page from a CORS origin connects over loopback too, so it must send a passcode.
+    // serve runs on TEST_PORT, so the default CORS origin (localhost:6126) is another local page.
     it("asks a tool call from a CORS origin for a passcode", async function () {
       if (!serverAvailable || !transport?.sessionId) {
         this.skip();
         return;
       }
 
-      const response = await requestMcp(
-        TEST_PORT,
-        "POST",
-        callToolHeaders({ origin: "http://localhost:6126" }),
-        callTool
-      );
+      const headers = callToolHeaders({ origin: "http://localhost:6126" });
+      delete headers.mctpc;
+      const response = await requestMcp(TEST_PORT, "POST", headers, callTool);
 
       expect(response.status).to.equal(401);
       expect(response.body).to.not.contain('"result"');
@@ -489,7 +509,7 @@ describe("MCP HTTP Integration Tests", function () {
 
       // The MCP server uses a single StreamableHTTPServerTransport instance,
       // so a second client attempting to initialize should be rejected.
-      const transport2 = new StreamableHTTPClientTransport(new URL(MCP_URL));
+      const transport2 = createAuthenticatedTransport();
       const client2 = new Client(
         {
           name: "mcp-http-test-client-2",
@@ -686,13 +706,205 @@ describe("MCP from a browser page on a CORS origin", function () {
   });
 });
 
+// Over HTTP, createProject writes only inside the folder serve was started with (-i). This runs the real tool, so
+// it accepts the EULA for its own data folder, and uses basicwebservices so serve doesn't start Bedrock Dedicated
+// Server.
+describe("MCP project tools on mct serve -i", function () {
+  this.timeout(120000);
+
+  const port = 16326;
+  let serverProcess: ChildProcess | undefined;
+  let root: string | undefined;
+  let client: Client | undefined;
+
+  before(async function () {
+    if (!fs.existsSync(CLI_PATH)) {
+      console.log(`CLI tool not found at ${CLI_PATH} - skipping MCP project tool tests`);
+      this.skip();
+      return;
+    }
+
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "mct-mcp-http-projects-"));
+    fs.mkdirSync(path.join(root, "work"));
+    serverProcess = spawn(
+      "node",
+      [CLI_PATH, "serve", "basicwebservices", "--port", String(port), "--updatepc", ADMIN_PASSCODE, "-i", "work"],
+      {
+        cwd: root,
+        stdio: ["pipe", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          MCTOOLS_DATA_DIR: path.join(root, "data"),
+          MCTOOLS_I_ACCEPT_EULA_AT_MINECRAFTDOTNETSLASHEULA: "true",
+        },
+      }
+    );
+
+    if (!(await waitForServer(port, 30000))) {
+      throw new Error("mct serve didn't start its web server.");
+    }
+
+    client = new Client({ name: "mcp-http-project-test", version: "1.0.0" }, { capabilities: {} });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+        requestInit: { headers: { mctpc: ADMIN_PASSCODE } },
+      })
+    );
+  });
+
+  after(async function () {
+    await client?.close().catch(() => undefined);
+    await stopProcess(serverProcess);
+
+    if (root) {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  function createProject(folder: string) {
+    return client!.callTool({
+      name: "createProject",
+      arguments: {
+        folderPathToCreateProjectAt: folder,
+        title: "Test",
+        newName: "test_addon",
+        creator: "tester",
+        template: "addonStarter",
+      },
+    });
+  }
+
+  it("refuses a folder outside -i and creates nothing", async function () {
+    const outside = path.join(root!, "outside");
+
+    const result = await createProject(outside);
+
+    expect(result.isError).to.equal(true);
+    expect(fs.existsSync(outside)).to.equal(false);
+  });
+
+  it("creates a project inside -i", async function () {
+    const inside = path.join(root!, "work", "new_addon");
+
+    const result = await createProject(inside);
+
+    expect(result.isError, JSON.stringify(result.content)).to.not.equal(true);
+    expect(fs.readdirSync(inside)).to.include("behavior_packs");
+  });
+
+  /** Every file below a folder, as paths. */
+  function filesUnder(folder: string): string[] {
+    return fs
+      .readdirSync(folder, { withFileTypes: true })
+      .flatMap((entry) =>
+        entry.isDirectory() ? filesUnder(path.join(folder, entry.name)) : [path.join(folder, entry.name)]
+      );
+  }
+
+  function addItem(folder: string, name: string) {
+    return client!.callTool({
+      name: "addItem",
+      arguments: { folderPathToCreateProjectAt: folder, templateType: "pear", name },
+    });
+  }
+
+  it("adds an item to a project inside -i", async function () {
+    const inside = path.join(root!, "work", "new_addon");
+
+    const result = await addItem(inside, "test_pear");
+
+    expect(result.isError, JSON.stringify(result.content)).to.not.equal(true);
+    expect(filesUnder(path.join(inside, "behavior_packs")).some((file) => file.endsWith("test_pear.json"))).to.equal(
+      true
+    );
+  });
+
+  // addItem writes into the packs it finds, so a pack folder that's a link out of -i must stop it.
+  it("refuses a project that holds a link leading outside -i, and changes nothing there", async function () {
+    const inside = path.join(root!, "work", "new_addon");
+    const outsidePacks = path.join(root!, "outside_packs");
+    fs.mkdirSync(outsidePacks);
+    fs.symlinkSync(
+      outsidePacks,
+      path.join(inside, "behavior_packs", "linked_bp"),
+      process.platform === "win32" ? "junction" : "dir"
+    );
+
+    const result = await addItem(inside, "other_pear");
+
+    expect(result.isError).to.equal(true);
+    expect(JSON.stringify(result.content)).to.contain("leads outside");
+    expect(fs.readdirSync(outsidePacks)).to.deep.equal([]);
+  });
+});
+
+// mct mcp (stdio) confines createProject to -i the same way, when -i names a folder.
+describe("MCP project tools on mct mcp -i", function () {
+  this.timeout(120000);
+
+  let root: string | undefined;
+  let client: Client | undefined;
+
+  before(async function () {
+    if (!fs.existsSync(CLI_PATH)) {
+      console.log(`CLI tool not found at ${CLI_PATH} - skipping mct mcp -i tests`);
+      this.skip();
+      return;
+    }
+
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "mct-mcp-stdio-projects-"));
+    fs.mkdirSync(path.join(root, "work"));
+    client = new Client({ name: "mcp-stdio-project-test", version: "1.0.0" }, { capabilities: {} });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [CLI_PATH, "mcp", "-i", path.join(root, "work")],
+        cwd: root,
+        env: {
+          ...(process.env as Record<string, string>),
+          MCTOOLS_DATA_DIR: path.join(root, "data"),
+          MCTOOLS_I_ACCEPT_EULA_AT_MINECRAFTDOTNETSLASHEULA: "true",
+        },
+        stderr: "ignore",
+      })
+    );
+  });
+
+  after(async function () {
+    await client?.close().catch(() => undefined);
+
+    if (root) {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a folder outside -i and creates nothing", async function () {
+    const outside = path.join(root!, "outside");
+
+    const result = await client!.callTool({
+      name: "createProject",
+      arguments: {
+        folderPathToCreateProjectAt: outside,
+        title: "Test",
+        newName: "test_addon",
+        creator: "tester",
+        template: "addonStarter",
+      },
+    });
+
+    expect(result.isError).to.equal(true);
+    expect(JSON.stringify(result.content)).to.contain("started with (-i)");
+    expect(fs.existsSync(outside)).to.equal(false);
+  });
+});
+
 // view and edit start their own web servers. Their web UI doesn't use MCP, so they don't serve /mcp.
 describe("MCP endpoint on view and edit", function () {
   this.timeout(120000);
 
   const commands = [
-    { name: "view", readyPattern: /Starting content viewer server on http:\/\/localhost:(\d+)/ },
-    { name: "edit", readyPattern: /Starting content editor server on http:\/\/localhost:(\d+)/ },
+    { name: "view", readyPattern: /Starting content viewer server on http:\/\/127\.0\.0\.1:(\d+)/ },
+    { name: "edit", readyPattern: /Starting content editor server on http:\/\/127\.0\.0\.1:(\d+)/ },
   ];
 
   for (const command of commands) {

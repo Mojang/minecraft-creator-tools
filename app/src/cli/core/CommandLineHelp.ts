@@ -9,9 +9,10 @@
  *   parseCommandLine. In an interactive terminal, bare `mct` prints the splash instead
  *   (CliSplash.ts). Options without a command (`mct --json`) still fail, with help on stderr.
  * - An unknown command prints `unknown command "x" for "mct"` with a suggestion and usage, even
- *   when command-specific flags follow it. Commander reports it through the `command:*` event,
+ *   when command-specific flags follow it. A removed root name such as `rendermodel` names its
+ *   replacement instead (RemovedCommandNames.ts). Commander reports it through the `command:*` event,
  *   which it emits before checking options, so `mct serv --port 8080` is not misreported as an
- *   unknown `--port`.
+ *   unknown `--port`. Commander checks for --help first, though, so `mct serv --help` prints root help.
  *
  * Call configureCommandLineHelp() after every command is registered: it walks the finished tree
  * rather than relying on Commander's settings inheritance, which only copies settings to
@@ -24,7 +25,6 @@ import Utilities from "../../core/Utilities";
 import { INVALID_INPUT_FILE_OPTION_MESSAGE, isValidInputFileOption } from "./InputFileOption";
 import { INVALID_PROJECT_PREFIX_OPTION_MESSAGE, isValidProjectPrefixOption } from "./ProjectPrefixOption";
 import { renderSplash } from "./CliSplash";
-import { formatDeprecatedCommandWarning } from "./CommandRegistry";
 import {
   CommandHelpMetadata,
   IHelpRenderContext,
@@ -72,14 +72,6 @@ export function configureCommandLineHelp(program: Command, options: ICommandLine
   const getMetadata = (command: Command) =>
     command === helpCommand ? helpCommandMetadata : options.getMetadata(command);
 
-  // `mct help rendermodel` warns like `mct rendermodel --help` does (see DEPRECATED_COMMAND_NAMES).
-  helpCommand.hook("preAction", (_help, action) => {
-    const target = resolveCommandPath(program, action.args).command;
-    if (target && getMetadata(target)?.deprecatedFor) {
-      program.configureOutput().writeErr?.(formatDeprecatedCommandWarning(target.name()) + "\n");
-    }
-  });
-
   forEachCommand(program, (command) => {
     // Groups have no action: bare groups print help with exit 1 before CLI startup, and
     // unknown children get contextual recovery even when leaf-specific flags follow them.
@@ -89,11 +81,6 @@ export function configureCommandLineHelp(program: Command, options: ICommandLine
     } else if (command.parent && command.parent !== program) {
       const helpPath = formatCommandPath(program, command).split(" ").slice(1).join(" ");
       command.showHelpAfterError(`Run \`${program.name()} help ${helpPath}\` for more information.`);
-    } else if (getMetadata(command)?.deprecatedFor) {
-      // A deprecated one-word name points at its group command's help, as that command does.
-      command.showHelpAfterError(
-        `Run \`${program.name()} help ${getMetadata(command)?.deprecatedFor}\` for more information.`
-      );
     }
     // Commander echoes argv into errors (unknown option, invalid choice). Escape control characters
     // so an argument can't inject terminal escape sequences. Set per command: each command copied
@@ -125,13 +112,7 @@ export function configureCommandLineHelp(program: Command, options: ICommandLine
           return renderSplash(program, context).join("\n") + "\n";
         }
 
-        // Help for a deprecated one-word name is its group command's help.
-        const deprecatedFor = getMetadata(target)?.deprecatedFor;
-        const helpTarget = deprecatedFor
-          ? (resolveCommandPath(program, deprecatedFor.split(" ")).command ?? target)
-          : target;
-
-        return renderCommandHelp(program, helpTarget, context);
+        return renderCommandHelp(program, target, context);
       },
     });
   });

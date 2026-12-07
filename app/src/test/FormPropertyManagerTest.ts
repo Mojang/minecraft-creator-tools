@@ -767,4 +767,38 @@ describe("DataFormUtilities.selectFieldForValue", () => {
     // Should prefer the alternate with subForm
     expect(result.subForm).to.not.be.undefined;
   });
+
+  it("sends numbers, arrays and range_min/range_max objects to the range field rather than a { min, max } sub-form", () => {
+    const field: IField = {
+      id: "damage",
+      dataType: FieldDataType.floatRange,
+      alternates: [
+        {
+          id: "damage",
+          dataType: FieldDataType.object,
+          subForm: {
+            id: "damage",
+            fields: [
+              { id: "min", dataType: FieldDataType.float },
+              { id: "max", dataType: FieldDataType.float },
+            ],
+          },
+        },
+      ],
+    };
+
+    expect(DataFormUtilities.selectFieldForValue(field, { range_min: 7, range_max: 21, note: "x" })).to.equal(field);
+    expect(DataFormUtilities.selectFieldForValue(field, [7, 21])).to.equal(field);
+    expect(DataFormUtilities.selectFieldForValue(field, { min: 7, max: 21 }).dataType).to.equal(FieldDataType.object);
+
+    // A single number goes to a range alternate rather than an object field's sub-form, like a trade table's
+    // cured_discount: -25.
+    const objectFirst: IField = {
+      ...field.alternates![0],
+      alternates: [{ id: "damage", dataType: FieldDataType.intRange }],
+    };
+    expect(DataFormUtilities.selectFieldForValue(objectFirst, -25).dataType).to.equal(FieldDataType.intRange);
+    expect(DataFormUtilities.selectFieldForValue(objectFirst, [-30, -25]).dataType).to.equal(FieldDataType.intRange);
+    expect(DataFormUtilities.selectFieldForValue(objectFirst, [-25]).dataType).to.equal(FieldDataType.intRange);
+  });
 });

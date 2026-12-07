@@ -29,6 +29,7 @@ import ProjectInfoSet from "../info/ProjectInfoSet";
 import { ProjectInfoSuite } from "../info/IProjectInfoData";
 import { InfoItemType } from "../info/IInfoItemData";
 import { ContentGenerator, IGeneratedContent } from "../minecraft/ContentGenerator";
+import { writeGeneratedContentToFolder } from "../local/GeneratedContentFolderWriter";
 import { IMinecraftContentDefinition } from "../minecraft/IContentMetaSchema";
 import { PackType } from "../minecraft/Pack";
 import StorageUtilities from "../storage/StorageUtilities";
@@ -56,158 +57,14 @@ function freshTestFolder(scenarioName: string): string {
   return folder;
 }
 
-/**
- * Write ContentGenerator output to disk, mirroring the FIXED logic in
- * MinecraftMcpServer._createMinecraftContentOp().
- *
- * Key behaviors that match the server:
- * - Reuses the first existing pack folder if one already has a manifest.json
- * - Preserves existing manifest UUIDs when overwriting
- * - Merges terrain_texture.json and item_texture.json instead of overwriting
- */
+/** Writes ContentGenerator output to disk with the writer createMinecraftContent uses. */
 function writeGeneratedContent(outputPath: string, generated: IGeneratedContent, namespace: string) {
-  // Detect existing pack folders (mirrors _findExistingPackFolder)
-  let bpBasePath = path.join(outputPath, "behavior_packs", namespace);
-  let rpBasePath = path.join(outputPath, "resource_packs", namespace);
-
-  const existingBp = findExistingPackFolder(path.join(outputPath, "behavior_packs"));
-  const existingRp = findExistingPackFolder(path.join(outputPath, "resource_packs"));
-  if (existingBp) bpBasePath = existingBp;
-  if (existingRp) rpBasePath = existingRp;
-
-  const writeFile = (file: { path: string; pack: string; type: string; content: object | string | Uint8Array }) => {
-    let basePath = outputPath;
-    if (file.pack === "behavior") {
-      basePath = bpBasePath;
-    } else if (file.pack === "resource") {
-      basePath = rpBasePath;
-    }
-
-    const fullPath = path.resolve(basePath, file.path);
-    const dirPath = path.dirname(fullPath);
-
-    if (!fs.existsSync(dirPath)) {
-      fs.mkdirSync(dirPath, { recursive: true });
-    }
-
-    if (file.type === "json") {
-      fs.writeFileSync(fullPath, JSON.stringify(file.content, null, 2), "utf-8");
-    } else if (file.type === "text") {
-      fs.writeFileSync(fullPath, file.content as string, "utf-8");
-    } else if (file.type === "png") {
-      if (file.content instanceof Uint8Array) {
-        fs.writeFileSync(fullPath, Buffer.from(file.content));
-      } else {
-        fs.writeFileSync(fullPath, Buffer.from(file.content as string, "base64"));
-      }
-    }
-  };
-
-  // Write manifests with UUID preservation
-  if (generated.behaviorPackManifest) {
-    writeManifestPreservingUuids(bpBasePath, generated.behaviorPackManifest);
-  }
-  if (generated.resourcePackManifest) {
-    writeManifestPreservingUuids(rpBasePath, generated.resourcePackManifest);
-  }
-
-  for (const file of generated.entityBehaviors) writeFile(file);
-  for (const file of generated.entityResources) writeFile(file);
-  for (const file of generated.blockBehaviors) writeFile(file);
-  for (const file of generated.blockResources) writeFile(file);
-  for (const file of generated.itemBehaviors) writeFile(file);
-  for (const file of generated.itemResources) writeFile(file);
-  for (const file of generated.lootTables) writeFile(file);
-  for (const file of generated.recipes) writeFile(file);
-  for (const file of generated.spawnRules) writeFile(file);
-  for (const file of generated.features) writeFile(file);
-  for (const file of generated.featureRules) writeFile(file);
-  for (const file of generated.textures) writeFile(file);
-  for (const file of generated.geometries) writeFile(file);
-  for (const file of generated.renderControllers) writeFile(file);
-
-  // Merge all singleton resource pack files instead of overwriting
-  if (generated.terrainTextures) {
-    writeSingletonJsonMerging(rpBasePath, generated.terrainTextures);
-  }
-  if (generated.itemTextures) {
-    writeSingletonJsonMerging(rpBasePath, generated.itemTextures);
-  }
-  if (generated.blocksCatalog) {
-    writeSingletonJsonMerging(rpBasePath, generated.blocksCatalog);
-  }
-  if (generated.soundDefinitions) {
-    writeSingletonJsonMerging(rpBasePath, generated.soundDefinitions);
-  }
-  if (generated.musicDefinitions) {
-    writeSingletonJsonMerging(rpBasePath, generated.musicDefinitions);
-  }
-  for (const file of generated.sounds) {
-    writeSingletonJsonMerging(rpBasePath, file);
-  }
-}
-
-/** Find the first existing pack folder with a manifest.json inside a container directory. */
-function findExistingPackFolder(containerPath: string): string | undefined {
-  if (!fs.existsSync(containerPath)) return undefined;
-  for (const entry of fs.readdirSync(containerPath, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      const manifestPath = path.join(containerPath, entry.name, "manifest.json");
-      if (fs.existsSync(manifestPath)) {
-        return path.join(containerPath, entry.name);
-      }
-    }
-  }
-  return undefined;
-}
-
-/** Write a manifest.json, preserving UUIDs from any existing manifest at the same path. */
-function writeManifestPreservingUuids(
-  packBasePath: string,
-  manifestFile: { path: string; pack: string; type: string; content: object | string | Uint8Array }
-) {
-  const fullPath = path.join(packBasePath, manifestFile.path);
-  const dirPath = path.dirname(fullPath);
-
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
-
-  const newManifest = manifestFile.content as any;
-
-  if (fs.existsSync(fullPath)) {
-    try {
-      const existing = JSON.parse(fs.readFileSync(fullPath, "utf-8"));
-
-      if (existing.header?.uuid) {
-        newManifest.header.uuid = existing.header.uuid;
-      }
-      if (existing.header?.version) {
-        newManifest.header.version = existing.header.version;
-      }
-
-      if (existing.modules && Array.isArray(existing.modules) && newManifest.modules) {
-        for (let i = 0; i < Math.min(existing.modules.length, newManifest.modules.length); i++) {
-          if (existing.modules[i]?.uuid) {
-            newManifest.modules[i].uuid = existing.modules[i].uuid;
-          }
-        }
-      }
-
-      if (existing.dependencies && !newManifest.dependencies) {
-        newManifest.dependencies = existing.dependencies;
-      }
-    } catch {
-      // If existing manifest is malformed, just write the new one
-    }
-  }
-
-  fs.writeFileSync(fullPath, JSON.stringify(newManifest, null, 2), "utf-8");
+  writeGeneratedContentToFolder(outputPath, namespace, generated, () => undefined);
 }
 
 /**
- * Write a singleton JSON file, deep-merging with any existing data.
- * Mirrors MinecraftMcpServer._writeSingletonJsonMerging().
+ * Write a singleton JSON file, deep-merging with any existing data. A standalone deep merge for the tests below;
+ * the createMinecraftContent writer (GeneratedContentFolderWriter) merges with existing entries winning.
  */
 function writeSingletonJsonMerging(
   packBasePath: string,

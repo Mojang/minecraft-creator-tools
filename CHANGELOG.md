@@ -6,7 +6,407 @@ For the full commit history, see [Releases](https://github.com/Mojang/minecraft-
 
 ---
 
-## [0.22.0]
+## [0.23.0] (2026-12-06)
+
+### Breaking changes
+
+- **One-word render and export commands are removed**: the names deprecated in 0.22.0 are now
+  unknown commands and exit with code 1, also for `mct help <name>`. The error names the grouped
+  command to use instead, which takes the same arguments and flags. (`mct <name> --help` prints
+  general help, as it does for any unknown command.)
+
+  | Removed command                            | Use instead            |
+  | ------------------------------------------ | ---------------------- |
+  | `rendermodel`, `rm`                        | `mct render model`     |
+  | `renderstructure`, `renstruct`, `renderst` | `mct render structure` |
+  | `rendervanilla`, `rv`                      | `mct render vanilla`   |
+  | `renderbatch`, `rb`                        | `mct render batch`     |
+  | `exportaddon`                              | `mct export addon`     |
+  | `exportworld`                              | `mct export world`     |
+
+  Creator Tools 0.21.0 and later accept the grouped commands, so scripts can switch before upgrading.
+  Scripts that read `--json` from `export addon` or `export world` should also expect the schema
+  2.0.0 records that 0.22.0 introduced (see below).
+
+- **`--json` prints one document for several projects**: with two or more projects (or worlds),
+  `info`, `setup`, `export addon`, `export world`, `deploy`, `world`, and `add` used to print one
+  JSON line per project (per world for `world`). They now print one document, so all of stdout
+  parses as one JSON value: `{ "schemaVersion": "1.0.0", "command", "projectCount", "results", "failed" }`.
+  Scripts that read multi-project output line by line should parse it once and read `results`. One
+  project (one world for `world`) still prints its record on its own, unchanged and at the same
+  point as before.
+  - A single record never has `projectCount`, so that tells them apart. `projectCount` is how many
+    projects were selected.
+  - `results` has one entry per project attempted (per world for `world`), in order: the record
+    that project prints on its own, with `project` added where the record doesn't name it (`info`
+    records name it in `name`, and `setup` records in `projectPath`), and `"success": false` and
+    `error` when the project failed; or `{ "project", "success": false, "error" }` when it failed
+    without a record.
+  - `failed` counts the entries with `"success": false`. An error that doesn't set an exit code
+    (such as a missing project folder in `setup`) still counts, so `failed` can be more than 0 when
+    the exit code is 0.
+  - `add --json` records also gain `schemaVersion` and `command`. `fix --json` still prints its own
+    document for any number of projects, now `{ "schemaVersion", "command", "fixes", "projectCount" }`.
+    With several projects, a `fixes` entry whose project didn't complete gains `failed` (how many of
+    its updates failed), or `error` without an `updatedCount` when it threw (how much it did isn't
+    known), and `fix` still prints what was done when a later project throws.
+  - Exit codes and stderr don't change. With no project matching `--psw`, a command still exits 1
+    with the error on stderr and prints no JSON; one project with nothing to report
+    (`setup --dry-run`, or `world` with no world) prints nothing, as before. With several projects,
+    `setup --dry-run` now lists each one, with `"dryRun": true`.
+
+- **MCP over HTTP needs a passcode, even from localhost**: `mct serve` now requires the update or
+  admin passcode in an `mctpc` header on every MCP request to its endpoint (`/mcp`), because any
+  program on your computer can connect to `localhost`. (Browsers' CORS preflight requests don't
+  need it; they don't reach the MCP tools.) A request without a valid passcode gets status 401, and
+  one with a read-only passcode gets 403: read-only passcodes can't use the MCP tools. The web UI's
+  session token, as a cookie or a bearer token, doesn't count either. Choose a passcode when you
+  start the server, and send it from your MCP client:
+
+  ```bash
+  mct serve --updatepc <passcode> -i <folder>
+  ```
+
+  In VS Code (`.vscode/mcp.json`):
+
+  ```json
+  {
+    "servers": {
+      "minecraft": {
+        "type": "http",
+        "url": "http://127.0.0.1:6126/mcp",
+        "headers": { "mctpc": "${input:mctpc}" }
+      }
+    },
+    "inputs": [
+      {
+        "id": "mctpc",
+        "type": "promptString",
+        "description": "Creator Tools passcode",
+        "password": true
+      }
+    ]
+  }
+  ```
+
+  In Claude Code: `claude mcp add --transport http minecraft http://127.0.0.1:6126/mcp --header "mctpc: <passcode>"`.
+  To connect an agent on your own computer without a passcode, use `mct mcp`.
+  `--mcp-require-auth` is still accepted, but has no effect.
+
+- **MCP project tools stay inside `-i`**: when you start `mct mcp` or `mct serve` with
+  `-i <folder>`, the `createProject` and `addItem` tools only create and change projects inside that
+  folder, checking the path through links. They refuse names that are paths or contain `:` (pass
+  `pear`, not `demo:pear`), a path with a `..` folder, a project that holds a hard-linked file or a
+  link leading outside `-i` or to a network path such as `\\server\share`, and a project folder
+  they can't read or that has too many entries to check. `mct serve` without `-i` refuses them.
+  `mct mcp` without `-i` works as before. Other MCP tools that write files, such as `designModel`,
+  aren't limited to `-i`.
+- **Passcodes aren't printed in URLs**: `mct serve`, `mct view`, and `mct edit` no longer put
+  their passcode in the URLs they print, so it doesn't end up in terminal, CI, or Docker logs.
+  - Over HTTP, they give the address they listen on, such as `http://127.0.0.1:6126`, rather than
+    `localhost`, which can lead to another program on your computer. Projects and settings that
+    `serve`'s web UI saved in your browser at `http://localhost:6126` stay at that address; open it
+    to export them.
+  - `view` and `edit` still open your browser signed in. To sign in from another browser, open the
+    address they print with `#tempPasscode=<passcode>` added, in a new tab.
+  - A passcode they generate is shown on its own line only in an interactive terminal. Elsewhere,
+    choose one: `--adminpc` for `serve` and `edit`, or `--fullropc` for `view`. The Docker images
+    never show a generated passcode or their startup command, so set `MCTOOLS_ADMIN_PASSCODE`.
+  - Server logs also hide passcodes from `?pc=` sign-in links.
+- **Stricter project paths for MCP write tools**: `designModel`, `designStructure`, and
+  `createMinecraftContent` now follow the path rules `renderProjectContent` already used. A project
+  path can't contain a `..` folder, go through a symbolic link, or be a network (UNC) path such as
+  `\\wsl.localhost\...`, so the folder written is the one named. On macOS, `/tmp` is a link to
+  `/private/tmp`; the error names the resolved path to use instead. A `modelId`, `structureId`, or
+  `createMinecraftContent` `namespace` that's a path (with `/`, `\`, or `..`) is refused.
+- **Image tools and `upgradeContent` refuse a `..` folder anywhere in the path**: `writeImageFile`,
+  `writeImageFileFromSvg`, `writeImageFileFromPixelArt`, and `upgradeContent` used to accept a path
+  such as `textures/link/../x.png` when removing `link/..` left an allowed path, but the file system
+  follows `link` first, so the file could be outside the allowed folder. Pass the path without `..`.
+- **`createMinecraftContent` writes where you point it**: it used to write two folders up from any
+  `outputPath` that held a `manifest.json`, into whichever pack was listed first there, which could be
+  an installed pack in `com.mojang`. Given a pack inside a project's `behavior_packs/` or
+  `resource_packs/`, it now writes that pack's type of content into that pack; given any other pack
+  folder, or a pack with only the older `pack_manifest.json`, it asks for the project folder or a new,
+  empty folder instead.
+- **Design tools and pack folders**: when `designModel` or `designStructure` is given a pack folder
+  (one with a `manifest.json` or `pack_manifest.json`) as `projectPath`, it still saves the model or
+  structure, but not the editable design or a preview copy, which would ship inside the pack; the
+  result says so. Pass the project folder that holds `behavior_packs/` and `resource_packs/` to keep
+  them. `designModel` refuses a behavior pack folder, and `designStructure` a resource pack folder,
+  instead of nesting a pack of the other type inside it. They also don't write into a pack whose
+  manifest isn't valid JSON, and `designStructure` doesn't change a structure kept in a behavior
+  pack other than the one exports package; move it into that pack to keep editing it.
+- **Base64 ZIPs get the same path checks**: the `validateContent` MCP tool and share-link imports
+  now reject a base64 ZIP with an unsafe entry path, as other ways of opening a ZIP already did.
+  Uploads still return HTTP 422 with `ZIP_INVALID_PATH`, but the error no longer repeats the
+  rejected path.
+- **MCP tools no longer write through symbolic links in a project**: `designModel`,
+  `designStructure`, and `createMinecraftContent` could follow a symbolic link (or Windows junction)
+  inside a project and overwrite a file outside it, such as one a link in a cloned add-on pointed
+  to, while reporting success. They now refuse a file or folder that's a link, leave it unchanged,
+  and say which one. A design or preview copy that can't be saved for this reason is listed under
+  Notes in the result. `designModel` and `designStructure` replace a hard-linked file instead of
+  writing through it; `createMinecraftContent` leaves one as it is and says so. A `manifest.json`
+  that's a link isn't followed either, and one that can't be read isn't treated as missing: these
+  tools don't write into a project or pack that has one, or replace it, and don't save design or
+  preview copies in a folder that has one.
+- **Script build problems stop exports and deploys**: `mct export addon` and `mct export world` now
+  exit with code 3 when a script imports a file that doesn't exist, as they already did for a
+  syntax error, and `mct deploy` exits with code 1 when a project's scripts don't build, instead of
+  reporting success. See _CLI exports and deploys of TypeScript projects include their scripts_
+  below.
+- **Exports and deploys refuse unsafe pack folder names and links**: `mct export world` and
+  `mct deploy` exit 1 when a pack folder name they would write can't be a folder name everywhere,
+  such as `..` or a name that ends in a dot. Deploys to a dedicated server also check the file and
+  folder names inside packs and worlds. Deploys stop for a symbolic link in the destination, and
+  network (UNC) destinations aren't supported.
+  See _Deploys stay inside the folder you deploy to_ below.
+- **`createMinecraftContent` refuses some input it used to accept**: a `namespace` that can't be used
+  in identifiers, such as `minecraft`, an entity ID that starts with `block.`, or a model identifier
+  that another model in the resource pack already defines now stops the call, and a `lever` block
+  that couldn't switch is no longer generated. See _`createMinecraftContent` writes what you ask for_
+  below.
+
+### Changed
+
+- **`renderProjectContent` keeps only the 20 newest previews**: each preview is still saved under
+  `<project>/.mct/previews/`, but the tool now removes its older previews there, so iterating on a
+  model no longer leaves hundreds of large PNGs in the project. Only the tool's own previews are
+  removed; `designModel`'s and `designStructure`'s previews and other files in that folder are left
+  alone. Removal is best effort, at most 200 files per save, so a file that's in use or a large
+  backlog is removed by later saves. Pass `save: false` to get the image without saving a copy (the
+  result then has no `previewImagePath`), for example when the user doesn't want files written to
+  the project. Because the tool now removes files, it's marked `destructiveHint: true`, so MCP
+  clients that approve non-destructive tools automatically may ask before running it.
+- **Item icons in the agent skills**: skills that add items now share one set of icon rules: a
+  16x16 transparent PNG with one centered, outlined, shaded silhouette, wired through
+  `item_texture.json` and previewed with `renderProjectContent`, instead of a placeholder.
+- **Smaller install**: the npm package no longer includes source maps or the desktop app's Electron
+  bundle, which the CLI, the MCP server, and the web UI never load. Built from the same source, it's
+  about 12 MB (27%) smaller to download and 66 MB (35%) smaller on disk, so
+  `npx @minecraft/creator-tools` downloads less the first time and after each update. Error stack
+  traces still name the function, because the CLI bundles aren't minified. The `.tgz` attached to
+  each GitHub release is now the same file that npm publishes.
+
+### Fixed
+
+- **CLI exports and deploys of TypeScript projects include their scripts**: `mct export addon`,
+  `mct export world`, and `mct deploy` printed the compiled script bundle to the terminal instead of
+  putting it in the pack. So the `.mcaddon`, `.mcpack`, or `.mcworld` had an empty `scripts/`
+  folder, the add-on's scripts didn't run in the game, the command still reported success, and
+  `--json` output didn't parse. Now the pack gets the compiled entry script that its manifest names,
+  such as `scripts/main.js`, and the bundle no longer goes to the terminal; build warnings are still
+  shown on stderr. Files an earlier build left in `dist/scripts/` are no longer copied into the pack.
+  0.21.0 and 0.22.0 are affected; projects with only JavaScript scripts, and the web app, aren't.
+  - Imports resolve the way TypeScript resolves them: a relative import in a subfolder, such as
+    `./b` in `scripts/lib/a.ts`, finds `scripts/lib/b.ts` instead of a file in `scripts/`; `./lib`
+    finds `scripts/lib/index.ts`; and `./state` and `./state.js` are one module, not two copies.
+    `@minecraft/vanilla-data` is now bundled, since the game doesn't provide it. This applies to the
+    web app too.
+  - When the scripts don't build, because of a syntax error or an import of a file that doesn't
+    exist, these commands now fail and list each problem, with its file and line when it has them,
+    such as `scripts/main.ts:3:1: Expected ")" but found "const"`. An import of a missing file used
+    to give a pack whose scripts don't work; the exports now exit with code 3 for it, as they already
+    did for a syntax error. `mct deploy` used to report success in both cases; it now exits 1, and
+    with `--json` its record has `"success": false` and the `error`. A behavior pack that has its
+    script entry itself, such as `behavior_packs/<pack>/scripts/main.js`, keeps it when `scripts/`
+    has no source for it.
+- **Deploys stay inside the folder you deploy to**: a pack whose folder name is `" .. "` (with
+  spaces), in a ZIP uploaded to `mct serve` or an MCP session for example, could be deployed one
+  level above a dedicated server's `development_behavior_packs` folder.
+  - Deploying to a dedicated server and `mct deploy` now refuse a pack whose folder or file name
+    can't be used as a folder name everywhere, such as `..`, a name with `/`, `\` or `:`, one that
+    ends in a dot or a space, one over 255 bytes, or one Windows reserves, such as `CON`. The error
+    names it, so you can rename it; `mct serve` returns it with status 422.
+  - A project's or world's own name can be anything: where a deploy or a world backup names a
+    folder after it, it uses a safe version of the name.
+  - Deploys also stop with an error instead of writing through a symbolic link (or Windows
+    junction) in the destination; a dedicated server checks its pack and world folders before it
+    changes them. The links Creator Tools makes to cached packs in a server's pack folders are kept.
+  - For `mct deploy retail` and `preview`, a `com.mojang` folder that is itself a link still works,
+    and so do `development_behavior_packs`, `development_resource_packs`, and `minecraftWorlds`
+    folders moved to another drive with a link; other `mct deploy` destinations can't be links,
+    including the `--server-path` of `mct deploy server`. A dedicated server that Creator Tools runs,
+    such as for `mct serve`, can be in a folder that's a link, but its `development_*_packs`,
+    `worlds`, and `worlds/defaultWorld` folders have to be real folders.
+  - Network (UNC) paths aren't supported as deploy destinations; use a drive letter.
+- **`createMinecraftContent` writes what you ask for**: food `saturation` is written as the number
+  you give, instead of the string `"custom"`, and food plays the eating animation. Item, block, and
+  entity `displayName`s show in the game, through `texts/en_US.lang` (and `minecraft:display_name`
+  for items and blocks), instead of raw keys such as `tile.demo:lamp.name`. The `lever` block trait
+  makes a lever that switches on and off when used and powers redstone while it's on, through a
+  script custom component, instead of the removed `minecraft:on_interact` trigger and a model that
+  didn't exist; it needs Minecraft 1.21.120 or later. Shaped and shapeless recipes get their
+  `unlocksWith` items as `unlock`. Input the tool doesn't generate, such as a block's `geometry`, an
+  item's `events`, or a field the schema doesn't know, now gets a warning instead of being dropped
+  silently. A `lever` block that also has a trait that would keep it from switching
+  (`redstone_signal`, or a shape such as `slab` or `door`) is no longer generated, and the warning
+  names the trait to remove; a recipe that makes it says so too. A
+  `namespace` that can't be used in identifiers, such as `minecraft`, or an entity ID that starts
+  with `block.`, which is kept for block models, is refused before anything is written, and so is
+  content whose model would reuse an identifier that another model in the resource pack already
+  defines. The command bar's `/add` and the content wizard get the same fixes, and show the
+  warnings.
+- **Adding content to a project keeps it working**: `createMinecraftContent` now adds to an existing
+  project's manifests instead of replacing them, so pack names, descriptions, comments, script
+  modules, and dependencies are kept, and the behavior pack depends on the resource pack's actual
+  UUID and version. A behavior pack manifest that isn't valid JSON stops the call before anything is
+  written. Files that already exist are kept, and the result lists them; one it would add to but
+  that's hard-linked to another file is left as it is and listed under "Not written". When generated
+  blocks need a script and your project has its own script entry, the tool tells you the import to
+  add instead of changing your code. Pack-wide catalogs such as `terrain_texture.json` keep your
+  entries when content is added again. The command bar's `/add` and the content wizard also link the
+  behavior and resource packs they create, so the game loads what they add, no longer replace an
+  existing `terrain_texture.json` or `item_texture.json`, and report a file they couldn't read or
+  save, such as a pack manifest or the script entry, as an error instead of success; a file they
+  couldn't read, or one whose name (or folder's name) differs only in case from the one they'd
+  write, such as `Texts/` for `texts/`, is left as it is.
+- **`validate --json` on several projects accounts for every project**: a project whose validation
+  didn't finish, such as a worker that exits or a cached report that isn't valid, is listed in a new
+  `failures` array, `[{ "project", "error" }]`, instead of being left out while the other projects'
+  results are kept; without such a project, there's no `failures`. With several projects, the
+  results are also printed when saving the aggregated reports (with the `aggregate` argument)
+  fails, which still exits 1. One project's document keeps its shape, but a worker result that
+  isn't valid now gives that document and exit code 5, with the cause on stderr, instead of exit
+  code 1 and no JSON; and a processing error is reported on stderr with `--json` too.
+- **TypeScript editing no longer stops with "Could not find source file"**: opening a TypeScript
+  file in a project that lists a script with no content, such as one left behind by renaming a
+  script, no longer shows "Something went wrong". If a TypeScript file can't be compiled, the
+  status area now says that its compiled JavaScript in `lib/scripts` may be out of date.
+- **`--fullropc` works**: the full read-only passcode option (`--fullropc`,
+  `--full-readonly-passcode`) was ignored. `mct serve`, `mct view`, and `mct passcodes` now use it.
+- **Project backups restore properly**: uploading the zip from **Download project backup (.zip)**
+  on the home page now brings back each project in it as its own project, under its own name (with
+  a number added when you already have a project by that name), instead of one project with
+  everything nested in folders that couldn't export a `.mcaddon` or a world ("the project's scripts
+  could not be built"). Backups made with earlier versions restore the same way while they keep
+  their `mctbackup.<date>.zip` name, and so do a backup that was unzipped and zipped again and a zip
+  of a single project folder. If an older backup still opens as one project, unzip it and import the
+  projects or packs separately. Projects named "test" are no longer left out of backups.
+- **TypeScript source stays out of downloads**: `.mcaddon` and world downloads no longer put `.ts`
+  files in the behavior pack. This happened to projects restored from a backup, projects opened
+  from a folder that already had `dist/` or `lib/` build folders, and projects whose root folder is
+  a behavior pack. Building the first two no longer writes `.js` files into their `scripts/` folder.
+- **Valid subpacks no longer get a false JSON warning**: `mct validate`, the MCP validation tools,
+  and the Project Inspector (on the web, in the desktop app, and in VS Code) flagged every subpack in
+  a resource pack manifest with "Structure issue ... object value found, but a string is required"
+  (`JSON114`), even though `folder_name`, `name`, `memory_tier`, and `memory_performance_tier`
+  entries are what Minecraft expects. Subpacks are now checked as objects, so `JSON114` only reports
+  real mistakes, such as a subpack written as a plain string or a `memory_performance_tier` above 5.
+  The JSON editor on the web and in the desktop app no longer underlines valid subpacks either.
+- **Design files no longer end up in a pack that ships**: when a folder above the project had a name
+  such as `design-model-run`, `resources`, or `my_rpg`, Creator Tools could mistake one pack for
+  another. `designModel` and `designStructure` then saved their design files inside the behavior pack,
+  where `mct export addon` shipped them, or put new content in the wrong pack. Packs are now told apart
+  by their manifest and by folder names inside the project only (a resource pack in a folder named
+  `visual_bp_assets` is a resource pack, for validation and export too), a pack the game loads is never used
+  for design files (even one in a folder named, say, `design-assets/`), and packaged copies saved in
+  the project (such as `dist/packages/*.mcaddon`) no longer take the place of the project's own packs.
+  Design files go to `design_packs/`, never into an archive.
+- **`createMinecraftContent` keeps existing catalog entries**: it replaced a `terrain_texture.json`,
+  `item_texture.json`, `blocks.json`, or sound catalog that had a comment or trailing comma, or that it
+  couldn't read, with only its new entries. It now reads them the way it reads manifests, and lists
+  one it can't read or parse under "Not written" instead of replacing it.
+- **`designModel` keeps each model's design with that model**: designing `beetle` in a project that
+  already had `glow_beetle` could save the new design over `glow_beetle`'s.
+- **`mct validate` warns about deprecated components**: a block, entity, or item that uses a component
+  Minecraft marks deprecated, such as the block `minecraft:on_interact`, now gets a warning that names
+  the component, instead of passing validation while the component does nothing in the game. For
+  Holiday Creator Features block event components, the warning names the script custom component
+  event to use instead (for example, `onPlayerInteract`). The list of deprecated components comes
+  from the game's own JSON schemas, and a component is flagged only in content whose format version
+  is at least the one it was deprecated in, or, for Holiday Creator Features components, in a pack
+  whose `min_engine_version` is 1.21.20 or later, where they no longer run. These are warnings, not
+  errors.
+- **Validating a behavior pack folder that only has `blocks/` or `items/`**: `mct validate` no longer
+  reports that no pack manifest was found, or that the pack's `manifest.json` is a loose sound
+  definition, when you validate a behavior pack folder whose only content is blocks or items and
+  whose name doesn't say it's a behavior pack. Creator Tools now reads the manifest's `data` module
+  to recognize the pack.
+- **Textures your scripts show no longer count as unused**: `mct validate` no longer warns "Texture
+  does not have any items in this pack that are using this" (UNLINK) for a texture that a script
+  names by its path, such as a form button icon in
+  `new ActionFormData().button("Shop", "textures/menu/shop")`. Validation looks for texture paths
+  written out in full in the script's code, in the resource packs that load with the script. It
+  doesn't count a path in a comment, or one the script builds as it runs, such as
+  `"textures/menu/" + name`.
+- **Range boxes in the visual editor keep your add-on valid**: the "Random number between" boxes,
+  such as Attack Interval on Target Nearest Enemy (`minecraft:behavior.nearest_attackable_target`),
+  now show the values already in your file and save them in the same shape, whether that's
+  `[min, max]`, `{ "min", "max" }`, or `{ "range_min", "range_max" }`; a single number stays a
+  number until you edit it. Editing an `attack_interval` of `{ "min": 1, "max": 3 }` used to show 0
+  and 100 and save `[4, null]`, which Minecraft 1.26 rejects. A new value, or an edited single
+  number, for a range that format 1.26 requires as `{ "min", "max" }`, such as `attack_interval`,
+  timer `time`, or jump delay, is saved in that shape. Decimals such as 0.5 can be typed into
+  decimal ranges, and an entry that isn't a usable number (a whole number, for whole-number ranges)
+  is flagged and never saved.
+- **Switching mobs or states no longer edits the previous one**: after you edited a component on
+  one mob and then selected another mob, or another state of the same mob, the Components tab could
+  show the first one's values and save them over the second one's component.
+- **Renaming a block renames it consistently**: renaming a block in the project now also renames its
+  identifier, its `blocks.json` entry, the textures named after it, and its name translation,
+  instead of only moving its file. The block's file name matches its new identifier. Textures that
+  other blocks use or that share a vanilla texture's name, a display name you wrote yourself, and
+  copies of your packs saved in the project (such as backups) are kept. When other JSON files in
+  your packs, such as loot tables, recipes, features, or UI files, or the block's own custom
+  components, use the block or its name translation, the rename is refused and lists them: update
+  or remove those uses, rename the block, then point them at its new identifier. A rename is also
+  refused, and changes nothing, when another block, an item, a `blocks.json` entry, or a
+  translation already has the new name, another block shares the identifier, or the block is
+  inside an archive, has other copies (such as variants), or is in a pack folder for a specific
+  Minecraft version. The block keeps its namespace, and texture image files keep their names.
+  Scripts, `.mcfunction` files, structures, and blocks already placed in worlds still use the old
+  identifier.
+- **New blocks no longer bring the sample's other blocks**: a block added from a gallery template,
+  such as Solid Cube Block Starter, no longer adds `blocks.json`, texture, and translation entries
+  for the sample's other blocks (such as the crate), and its display name comes from the name you
+  give it instead of the template's, such as "Simple Cube".
+- **Renaming files in browser storage no longer loses them**: in a project stored in the browser,
+  renaming a script or other file and then closing or reloading the page before saving brought the
+  file back under its old name with no content, and the renamed file was gone. Renames, including
+  ones from the file view, now save right away, and if one can't finish, the file keeps its old name
+  and content. A renamed item no longer shows up twice in the project list, and renaming or
+  deleting an item now saves the project's item list too, so reopening the project doesn't bring the
+  old name back.
+- **A failed save says so**: when saving a project fails, the status area now says why, instead of
+  staying on "Saving project".
+- **Projects made in another browser tab stay listed**: with Creator Tools open in more than one
+  browser tab, saving the project list in one tab could drop projects another tab had created, and
+  two tabs could create projects with the same name. Each tab now keeps the projects the others
+  add, and each new project gets its own name and folder.
+- **Renaming a project sticks**: the Name in Project Settings is saved, so the project keeps its new
+  name after you reopen it, the home page lists it under that name, and downloads and exports such
+  as the `.mcaddon` are named after it. Name and Title are now separate: typing a name no longer
+  changes the Title, which is the pack name Minecraft shows. A project opened from or saved to a
+  folder on your device is named after its folder, so its Name can't be changed there.
+- **Project version reaches your packs**: the Version in Project Settings is written into the
+  `header.version` of the behavior and resource pack manifests that exports ship, so Minecraft sees
+  an updated pack as newer than the copy it already has. References to those packs that pointed at
+  the old version move to the new one: dependencies, such as the behavior pack's dependency on the
+  resource pack, and the pack lists of worlds in the project. A version change that can't be
+  applied to both packs, such as when one is inside an archive or its manifest isn't valid JSON, is
+  refused and changes nothing. The version is applied when you leave the version fields or press
+  Enter, and a cleared field no longer snaps back to a default while you type.
+- **The desktop app saves text containing `|` in full**: some text files the desktop app saved, such
+  as project settings with a `|` in a name or description, were cut off at the first `|`.
+- **A pack archive in a project no longer hides unused textures**: with a pack archive saved in a
+  project, such as an exported `.mcpack` or the packs an `.mcaddon` brings, validation could count
+  the project's other files as part of that archive's pack. Textures and sounds that nothing uses
+  then weren't reported (`UNLINK191`), other checks that look at where a file is in its pack, such
+  as which vanilla textures a pack overrides, skipped those files, and the project's own
+  `sound_definitions.json` could be reported as a second one in the archive's pack (`SNDSDEF101`).
+  Validation now finds the pack that holds each of those files.
+- **A subpack tier outside 0–5 no longer stops texture checks**: a resource pack subpack with a
+  `memory_performance_tier` such as 6 or -1 made validation stop the texture check with an internal
+  error (`TEXTUREIMAGE500`), so the pack's texture memory budgets weren't checked and its minimum
+  performance tier came out as 0. Creator Tools now reads `memory_performance_tier` the way
+  Minecraft does for a manifest with `format_version` 1 or 2: a whole-number tier above 5 counts as
+  5 and one below 0 as 0, and a tier that isn't a whole number counts as 0 unless the subpack has a
+  whole-number `memory_tier`. Texture budgets and the minimum performance tier follow that tier,
+  and the manifest still gets a warning for the value.
+
+## [0.22.0] (2026-12-04)
 
 ### Breaking changes
 
@@ -14,14 +414,14 @@ For the full commit history, see [Releases](https://github.com/Mojang/minecraft-
   like the grouped commands, but print a deprecation warning to stderr. They'll be removed in
   0.23.0, so switch scripts and tools to the grouped commands now. Help no longer lists them.
 
-  | Deprecated command (removed in 0.23.0)       | Use instead            |
-  | -------------------------------------------- | ---------------------- |
-  | `rendermodel`, `rm`                          | `mct render model`     |
-  | `renderstructure`, `renstruct`, `renderst`   | `mct render structure` |
-  | `rendervanilla`, `rv`                        | `mct render vanilla`   |
-  | `renderbatch`, `rb`                          | `mct render batch`     |
-  | `exportaddon`                                | `mct export addon`     |
-  | `exportworld`                                | `mct export world`     |
+  | Deprecated command (removed in 0.23.0)     | Use instead            |
+  | ------------------------------------------ | ---------------------- |
+  | `rendermodel`, `rm`                        | `mct render model`     |
+  | `renderstructure`, `renstruct`, `renderst` | `mct render structure` |
+  | `rendervanilla`, `rv`                      | `mct render vanilla`   |
+  | `renderbatch`, `rb`                        | `mct render batch`     |
+  | `exportaddon`                              | `mct export addon`     |
+  | `exportworld`                              | `mct export world`     |
 
 - **Export JSON records are schema 2.0.0**: `mct export addon --json` and `mct export world --json`
   (and the deprecated one-word forms) report `schemaVersion` `"2.0.0"` with `command`
@@ -43,7 +443,7 @@ For the full commit history, see [Releases](https://github.com/Mojang/minecraft-
 - **`content/` counts as the content root**: the content size limit (`CONTENT_SIZE_EXCEEDED`) now
   treats a lowercase `content/` folder like `Content/`.
 - **`mct validate` output**: errors now go to stderr, while warnings and suggestions go to stdout.
-  The `--json` format is unchanged. See *Actionable validation output* below.
+  The `--json` format is unchanged. See _Actionable validation output_ below.
 
 ### Added
 
@@ -307,6 +707,7 @@ Changes released after 0.16.1, through 0.21.0 (2026-04-06 to 2026-11-06).
   reported, at most five of each. When requests to mctools.dev didn't finish, the error
   suggests checking your internet connection. URLs show only their origin and path. Timeout
   values and successful renders are unchanged.
+
 ## [0.16.1] (2026-04-03)
 
 - Bug fixes in the serve UX

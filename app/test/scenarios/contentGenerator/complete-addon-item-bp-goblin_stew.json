@@ -10,10 +10,17 @@
     "components": {
       "minecraft:food": {
         "nutrition": 8,
-        "saturation_modifier": "custom",
+        "saturation_modifier": 0.8,
         "can_always_eat": false
       },
-      "minecraft:icon": "mymod:goblin_stew"
+      "minecraft:use_modifiers": {
+        "use_duration": 1.6
+      },
+      "minecraft:use_animation": "eat",
+      "minecraft:icon": "mymod:goblin_stew",
+      "minecraft:display_name": {
+        "value": "item.mymod:goblin_stew.name"
+      }
     }
   }
 }

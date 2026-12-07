@@ -13,6 +13,7 @@
 import {
   BEDROCK_KNOWLEDGE_FORMAT_VERSION,
   BedrockChannel,
+  DEPRECATION_DEFINITION_KINDS,
   IBedrockKnowledge,
   IBedrockKnowledgeSource,
   IKnowledgeBlock,
@@ -20,9 +21,12 @@ import {
   IKnowledgeCommand,
   IKnowledgeCommandEnum,
   IKnowledgeCommandParam,
+  IKnowledgeDeprecatedComponent,
+  IKnowledgeDeprecatedComponents,
   IKnowledgeMolangFunction,
   IKnowledgeMolangQuery,
   IKnowledgeVanillaData,
+  KnowledgeDefinitionKind,
 } from "./IBedrockKnowledge";
 
 // ---- Raw engine metadata shapes (only the fields we consume) ----
@@ -61,10 +65,41 @@ export interface IRawVanillaDataModule {
   block_properties?: { name: string; type?: string; values?: { value: string | number | boolean }[] }[];
 }
 
+/** One engine JSON schema that maps component names to their schemas, read from one version folder. */
+export interface IRawComponentSchema {
+  kind: KnowledgeDefinitionKind;
+  /** The version folder the schema came from (e.g. "1.26.20"): the format_version it describes. */
+  formatVersion: string;
+  schema: { properties?: { [componentName: string]: { deprecated?: boolean } | undefined } };
+}
+
+/**
+ * Where component-map schemas live under bedrock-samples/metadata. Each folder has one subfolder per
+ * format_version (plus "beta", which is skipped); a version folder only has the files that changed in
+ * that version, so a file may be missing. File names vary across versions, hence several candidates.
+ */
+export const COMPONENT_SCHEMA_SOURCES: readonly {
+  kind: KnowledgeDefinitionKind;
+  folder: string;
+  files: readonly string[];
+}[] = [
+  { kind: "block", folder: "json_schemas/server/block", files: ["Components.json"] },
+  { kind: "block", folder: "json_schemas/server/block_components", files: ["Block Components.json"] },
+  { kind: "entity", folder: "json_schemas/server/entity", files: ["Entity component definitions.json"] },
+  { kind: "item", folder: "json_schemas/server/item", files: ["Component.json", "Item Components.json"] },
+];
+
+/** True for a released format_version folder name such as "1.26.20" (not "beta"). */
+export function isFormatVersionFolderName(name: string): boolean {
+  return /^\d+(\.\d+)+$/.test(name);
+}
+
 /** Raw modules keyed by their file stem in bedrock-samples/metadata/vanilladata_modules. */
 export interface IRawBedrockMetadata {
   commands?: IRawCommandsModule;
   molang?: IRawMolangModule;
+  /** Component-map schemas read from json_schemas (see COMPONENT_SCHEMA_SOURCES). */
+  componentSchemas?: IRawComponentSchema[];
   vanilla?: {
     entities?: IRawVanillaDataModule;
     items?: IRawVanillaDataModule;
@@ -126,7 +161,7 @@ export function buildBedrockKnowledge(raw: IRawBedrockMetadata, options: IBuildK
     enumNameByUpper.set(enumName.toUpperCase(), enumName);
   }
 
-  return {
+  const knowledge: IBedrockKnowledge = {
     formatVersion: BEDROCK_KNOWLEDGE_FORMAT_VERSION,
     channel: options.channel,
     gameVersion: options.gameVersion,
@@ -139,6 +174,59 @@ export function buildBedrockKnowledge(raw: IRawBedrockMetadata, options: IBuildK
     },
     vanilla: buildVanilla(raw.vanilla ?? {}),
   };
+
+  // Without any component schemas there's no evidence either way, so leave the section out rather than
+  // record that nothing is deprecated.
+  if (raw.componentSchemas?.length) {
+    knowledge.deprecatedComponents = buildDeprecatedComponents(raw.componentSchemas);
+  }
+
+  return knowledge;
+}
+
+/**
+ * A component is deprecated when the newest schema that lists it marks it deprecated, from the oldest
+ * schema in that run of deprecated listings (see IKnowledgeDeprecatedComponent.sinceFormatVersion).
+ */
+export function buildDeprecatedComponents(schemas: IRawComponentSchema[]): IKnowledgeDeprecatedComponents {
+  const result = {} as IKnowledgeDeprecatedComponents;
+
+  for (const kind of DEPRECATION_DEFINITION_KINDS) {
+    // For each component: whether the schema at each format_version that lists it marks it deprecated.
+    const listings = new Map<string, Map<string, boolean>>();
+
+    for (const { formatVersion, schema } of schemas.filter((s) => s.kind === kind)) {
+      for (const [name, definition] of Object.entries(schema?.properties ?? {})) {
+        const byVersion = listings.get(name) ?? new Map<string, boolean>();
+        // Two files at one version must both mark the component deprecated for it to count.
+        byVersion.set(formatVersion, (byVersion.get(formatVersion) ?? true) && definition?.deprecated === true);
+        listings.set(name, byVersion);
+      }
+    }
+
+    const deprecated: IKnowledgeDeprecatedComponent[] = [];
+
+    for (const [name, byVersion] of listings) {
+      const versions = [...byVersion.keys()].sort(compareBedrockVersions);
+
+      if (!byVersion.get(versions[versions.length - 1])) {
+        continue;
+      }
+
+      const lastCurrent = versions.map((v) => byVersion.get(v)).lastIndexOf(false);
+      const entry: IKnowledgeDeprecatedComponent = { name, sinceFormatVersion: versions[lastCurrent + 1] };
+
+      if (lastCurrent >= 0) {
+        entry.currentUntilFormatVersion = versions[lastCurrent];
+      }
+
+      deprecated.push(entry);
+    }
+
+    result[kind] = deprecated.sort((a, b) => compareStrings(a.name, b.name));
+  }
+
+  return result;
 }
 
 const MINECRAFT_NAMESPACE = "minecraft:";

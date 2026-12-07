@@ -1,9 +1,13 @@
 /**
  * CliJsonContractTest - Asserts the --json contract of the commands that write a single JSON
- * document: `version`, `info`, `validate`, `profileValidation`, `eula`, `upgrade`, and single-project `deploy`.
+ * document: `version`, `info`, `validate`, `profileValidation`, `eula`, `upgrade`, single-project `deploy`, and
+ * `export world` on a project whose scripts don't build.
+ * A command that works on each project prints one project's record as it is, and for several projects one
+ * envelope, { schemaVersion, command, projectCount, results, failed } (see JsonProjectResults); `info` on two
+ * projects checks that here, and JsonProjectResults.spec.ts and CliProjectSelectionTest cover the rest.
  *
  * CI tooling and downstream scripts depend on three things:
- * - Shape: schemaVersion "1.0.0", the command name, and each command's own fields.
+ * - Shape: schemaVersion "1.0.0" (`export` records have "2.0.0"), the command name, and each command's own fields.
  * - Purity: stdout holds only that document, from the first byte, so `JSON.parse(stdout)` works.
  *   Log lines go to stderr or are dropped. That includes the worker threads that run every
  *   `validate`, one project at a time by default or in parallel with --threads, and the status
@@ -21,6 +25,8 @@
  *   worker logs reach stdout even where validation has nothing else to log;
  * - one failure document each from `validate` and `profileValidation`, with a fault injected into the
  *   real built TaskWorker, and one failure without --json;
+ * - the failure record of `deploy` and `export world` when a project's scripts don't build, which the script
+ *   build's child process once broke by printing to stdout (CliScriptExportTest checks what they write);
  * - a reader that closes stdout early, with exit codes 0 and 4.
  *
  * Variations on those runs are tested at lower levels, not here:
@@ -46,6 +52,7 @@ import "../app/Project";
 import { ErrorCodes } from "../cli/core/ICommandContext";
 import { COMMAND_CHANGES_REVIEWED_THROUGH } from "../upgrade/CommandVersionChanges";
 import TestPaths from "./TestPaths";
+import { scriptProjectFiles } from "./ScriptProjectFixture";
 import { applyTestDataDir, cliEnv, createTestDataDir, DATA_DIR_ENV } from "./TestDataDir";
 import { workerTaskFailures } from "./CliWorkerTestCases";
 
@@ -70,6 +77,17 @@ const taskFaultInjector = path.resolve(TestPaths.testRoot, "scenarios", "workerP
  */
 const addonSource = path.resolve(TestPaths.sampleContentPath("addon"));
 const projectWithErrors = path.join(resultsRoot, "addonWithErrors");
+
+/** A TypeScript project whose scripts don't build; CliScriptExportTest covers these commands' other records. */
+const scriptBuildErrorProject = path.join(resultsRoot, "scriptBuildError");
+const SCRIPT_BUILD_PROBLEM = 'scripts/main.ts:2:13: Expected ";" but found "broken"';
+
+function checkScriptBuildFailure(command: string, schemaVersion: string) {
+  return (doc: any) => {
+    assert.deepInclude(doc, { schemaVersion, command, project: "scriptBuildError", success: false });
+    assert.include(doc.error, SCRIPT_BUILD_PROBLEM);
+  };
+}
 
 interface ICliRun {
   exitCode: number | null;
@@ -266,6 +284,8 @@ interface IJsonCase {
   checkStderr?: (stderr: string) => void;
   /** Whether stdout must be larger than a pipe buffer. See pipeBufferBytes. */
   exceedsPipeBuffer?: boolean;
+  /** The document's schemaVersion, if not "1.0.0". */
+  schemaVersion?: string;
 }
 
 function deployRun(name: string, ...flags: string[]) {
@@ -455,6 +475,16 @@ const cases: IJsonCase[] = [
   deployJsonCase("deployLaunch", "--launch"),
   deployJsonCase("deployLaunchQuiet", "--launch", "--quiet"),
   deployJsonCase("deployWithoutLaunch"),
+  (() => {
+    // A rejected launch still prints the deployment's own record, as before, and exits 1.
+    const base = deployJsonCase("deployLaunchRejected", "--launch");
+    return {
+      ...base,
+      name: base.name + " when launch rejects",
+      env: () => ({ ...base.env!(), MCT_TEST_LAUNCH_ERROR: "true" }),
+      exitCode: ErrorCodes.INIT_ERROR,
+    };
+  })(),
   {
     name: "info --json",
     args: ["info", "--json", "--isolated", "--quiet", "-i", simpleProject],
@@ -477,6 +507,20 @@ const cases: IJsonCase[] = [
     check: (doc) => {
       checkInfo(doc);
       assert.equal(doc.name, "selection");
+    },
+  },
+  {
+    // Two projects print one envelope that lists each project's record, not a record per line.
+    name: "info --json on two projects",
+    args: ["info", "--json", "--isolated", "--quiet", "-i", selectionProjects],
+    exitCode: ErrorCodes.SUCCESS,
+    check: (doc) => {
+      assert.deepInclude(doc, { command: "info", projectCount: 2, failed: 0 });
+      assert.deepEqual(
+        doc.results.map((record: any) => record.name),
+        ["alpha", "beta"]
+      );
+      doc.results.forEach(checkInfo);
     },
   },
   {
@@ -519,6 +563,36 @@ const cases: IJsonCase[] = [
         ["manifests", "scripts", "formatversions", "functions", "structures"]
       );
     },
+  },
+  {
+    name: "deploy layout --json on a project whose scripts don't build",
+    args: [
+      "deploy",
+      "layout",
+      "--json",
+      "-i",
+      scriptBuildErrorProject,
+      "-o",
+      path.join(resultsRoot, "scriptBuildLayout"),
+    ],
+    exitCode: ErrorCodes.INIT_ERROR,
+    check: checkScriptBuildFailure("deploy", "1.0.0"),
+    checkStderr: (stderr) => assert.include(stderr, SCRIPT_BUILD_PROBLEM),
+  },
+  {
+    name: "export world --json on a project whose scripts don't build",
+    args: [
+      "export",
+      "world",
+      "--json",
+      "-i",
+      scriptBuildErrorProject,
+      "-o",
+      path.join(resultsRoot, "scriptBuildWorld"),
+    ],
+    exitCode: ErrorCodes.VALIDATION_ERROR,
+    schemaVersion: "2.0.0",
+    check: checkScriptBuildFailure("export world", "2.0.0"),
   },
   {
     name: "validate --json",
@@ -575,6 +649,14 @@ describe("cliJsonContract", () => {
       },
     });
     fs.cpSync(simpleProject, launchProject, { recursive: true });
+    const scriptFiles = scriptProjectFiles("scriptBuildError", 4, {
+      mainScript: 'import "./lib/greeting";\nconst x = 1 broken;\n',
+    });
+    for (const relativePath in scriptFiles) {
+      const filePath = path.join(scriptBuildErrorProject, ...relativePath.split("/"));
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      fs.writeFileSync(filePath, scriptFiles[relativePath]);
+    }
     for (const name of ["alpha", "beta"]) {
       fs.cpSync(simpleProject, path.join(selectionProjects, name), { recursive: true });
     }
@@ -602,7 +684,8 @@ describe("cliJsonContract", () => {
           assert.fail(`JSON.parse(stdout) failed (${e}). stdout starts with:\n${run.stdout.slice(0, 500)}`);
         }
 
-        assert.equal(doc.schemaVersion, "1.0.0", "schemaVersion should be '1.0.0'");
+        const schemaVersion = c.schemaVersion ?? "1.0.0";
+        assert.equal(doc.schemaVersion, schemaVersion, `schemaVersion should be '${schemaVersion}'`);
         c.check(doc);
       });
 

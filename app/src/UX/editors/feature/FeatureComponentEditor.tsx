@@ -54,10 +54,7 @@ interface IFeatureComponentEditorState {
   currentJsonData: any;
 }
 
-class FeatureComponentEditor extends Component<
-  IFeatureComponentEditorProps,
-  IFeatureComponentEditorState
-> {
+class FeatureComponentEditor extends Component<IFeatureComponentEditorProps, IFeatureComponentEditorState> {
   private _isMounted = false;
 
   constructor(props: IFeatureComponentEditorProps) {
@@ -118,7 +115,8 @@ class FeatureComponentEditor extends Component<
     const { project } = this.props;
 
     // Get the project's short name/namespace
-    const projectName = project.name?.toLowerCase().replace(/[^a-z0-9_]/g, "_") || "mypack";
+    // the storage name, so renaming the project doesn't change the namespace of new features
+    const projectName = project.storageName?.toLowerCase().replace(/[^a-z0-9_]/g, "_") || "mypack";
 
     // Clean the feature name
     const cleanName = featureName.toLowerCase().replace(/[^a-z0-9_]/g, "_");
@@ -188,7 +186,11 @@ class FeatureComponentEditor extends Component<
     let jsonToSave = currentJsonData;
     const featureType = node.nodeType !== "unfulfilledFeature" ? node.featureType : undefined;
     const featureTypeKey =
-      node.nodeType === "featureRule" ? "minecraft:feature_rules" : featureType ? "minecraft:" + featureType : undefined;
+      node.nodeType === "featureRule"
+        ? "minecraft:feature_rules"
+        : featureType
+          ? "minecraft:" + featureType
+          : undefined;
 
     if (featureTypeKey && !currentJsonData[featureTypeKey]) {
       // currentJsonData IS the inner block — wrap it.
@@ -368,7 +370,8 @@ class FeatureComponentEditor extends Component<
 
       if (!innerBlock) {
         // Build a minimal inner block with a default identifier
-        const projectName = this.props.project.name?.toLowerCase().replace(/[^a-z0-9_]/g, "_") || "mypack";
+        // the storage name, so renaming the project doesn't change the namespace of new features
+        const projectName = this.props.project.storageName?.toLowerCase().replace(/[^a-z0-9_]/g, "_") || "mypack";
         innerBlock = {
           description: {
             identifier: `${projectName}:${node.item.name?.replace(/\.[^.]+$/, "") || "feature"}`,
@@ -415,7 +418,9 @@ class FeatureComponentEditor extends Component<
           <FontAwesomeIcon icon={faTriangleExclamation} />
         </div>
         <div className="fce-unfulfilledTitle">
-          {isVanilla ? this.props.intl.formatMessage({ id: "project_editor.feature_comp.vanilla_title" }) : this.props.intl.formatMessage({ id: "project_editor.feature_comp.missing_title" })}
+          {isVanilla
+            ? this.props.intl.formatMessage({ id: "project_editor.feature_comp.vanilla_title" })
+            : this.props.intl.formatMessage({ id: "project_editor.feature_comp.missing_title" })}
         </div>
         <div className="fce-unfulfilledId">{referencedId}</div>
         <div className="fce-unfulfilledMessage">
@@ -426,7 +431,8 @@ class FeatureComponentEditor extends Component<
         {!isVanilla && (
           <div className="fce-unfulfilledActions">
             <button className="fce-createButton" disabled aria-label="Create feature">
-              <FontAwesomeIcon icon={faPlus} /> {this.props.intl.formatMessage({ id: "project_editor.feature_comp.create_feature" })}
+              <FontAwesomeIcon icon={faPlus} />{" "}
+              {this.props.intl.formatMessage({ id: "project_editor.feature_comp.create_feature" })}
             </button>
           </div>
         )}
@@ -531,7 +537,9 @@ class FeatureComponentEditor extends Component<
         >
           {this._renderToolbar()}
           <div className="fce-emptyState">
-            <div className="fce-emptyStateMessage">{this.props.intl.formatMessage({ id: "project_editor.feature_comp.empty_state" })}</div>
+            <div className="fce-emptyStateMessage">
+              {this.props.intl.formatMessage({ id: "project_editor.feature_comp.empty_state" })}
+            </div>
           </div>
           {this.state.showFeatureTypePicker && (
             <FeatureTypePicker

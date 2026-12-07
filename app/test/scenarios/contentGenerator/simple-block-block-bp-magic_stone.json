@@ -22,7 +22,8 @@
           "texture": "test_magic_stone",
           "render_method": "opaque"
         }
-      }
+      },
+      "minecraft:display_name": "tile.test:magic_stone.name"
     }
   }
 }

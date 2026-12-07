@@ -56,10 +56,10 @@ import ProjectExporter from "../../app/ProjectExporter";
 import Utilities from "../../core/Utilities";
 import ZipStorage from "../../storage/ZipStorage";
 import StorageUtilities from "../../storage/StorageUtilities";
+import ProjectUtilities from "../../app/ProjectUtilities";
 import { getThemeColors } from "../hooks/theme/useThemeColors";
 import IProjectTheme from "../types/IProjectTheme";
 import Log from "../../core/Log";
-
 
 interface IVscProjectLandingProps extends IAppProps {
   project: Project;
@@ -289,7 +289,10 @@ class VscProjectLanding extends Component<IVscProjectLandingProps, IVscProjectLa
       const zipStorage = new ZipStorage();
       const projectFolder = await project.ensureLoadedProjectFolder();
 
-      await StorageUtilities.syncFolderTo(projectFolder, zipStorage.rootFolder, true, true, false);
+      // copied while no pack manifest change (such as a version change) is under way, so the packs match each other
+      await ProjectUtilities.holdManifests(project, () =>
+        StorageUtilities.syncFolderContentsTo(projectFolder, zipStorage.rootFolder, true, true)
+      );
       await zipStorage.rootFolder.saveAll();
 
       const zipBlob = await zipStorage.generateBlobAsync();
@@ -473,8 +476,8 @@ class VscProjectLanding extends Component<IVscProjectLandingProps, IVscProjectLa
                     <FontAwesomeIcon icon={faMagnifyingGlass} fixedWidth />
                   </div>
                   <div className="vspl-cardText">
-                  <div className="vspl-cardTitle">Inspect Project</div>
-                  <div className="vspl-cardDesc">Find errors, unused files, and common issues</div>
+                    <div className="vspl-cardTitle">Inspect Project</div>
+                    <div className="vspl-cardDesc">Find errors, unused files, and common issues</div>
                   </div>
                 </div>
               </MinecraftButton>

@@ -2354,7 +2354,7 @@ export default class MCWorld implements IGetSetPropertyObject, IDimension, IErro
 
     packsFile.setContent(JSON.stringify(packRefColl, null, 2));
 
-    packsFile.saveContent();
+    await packsFile.saveContent();
   }
 
   static freezeAndStripPriorities(coll: IPackRegistration[]) {
@@ -2388,7 +2388,7 @@ export default class MCWorld implements IGetSetPropertyObject, IDimension, IErro
 
     packsFile.setContent(JSON.stringify(this.worldBehaviorPackHistory, null, 2));
 
-    packsFile.saveContent();
+    await packsFile.saveContent();
   }
 
   public ensureResourcePack(packId: string, version: number[], packName: string, packPriority?: number) {
@@ -2486,7 +2486,7 @@ export default class MCWorld implements IGetSetPropertyObject, IDimension, IErro
 
     packsFile.setContent(JSON.stringify(packRefColl, null, 2));
 
-    packsFile.saveContent();
+    await packsFile.saveContent();
   }
 
   async saveWorldResourcePackHistory() {
@@ -2505,7 +2505,7 @@ export default class MCWorld implements IGetSetPropertyObject, IDimension, IErro
 
     packsFile.setContent(JSON.stringify(this.worldResourcePackHistory, null, 2));
 
-    packsFile.saveContent();
+    await packsFile.saveContent();
   }
 
   async loadFromBytes(content: Uint8Array) {

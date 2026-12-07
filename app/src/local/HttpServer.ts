@@ -69,8 +69,15 @@
  *    server is bound to every interface (0.0.0.0, as in Docker), only loopback connections need
  *    a known Host: remote clients use names the server can't know, and must authenticate. Origin,
  *    if sent, must be one of this server's origins or a configured CORS origin.
- * 3. 401 unless authenticated. Loopback connections skip this unless --mcp-require-auth is set
- *    or the Origin is a CORS origin rather than one of this server's own.
+ * 3. 401 unless the request sends the update or admin passcode in an mctpc header, and 403 with a
+ *    read-only passcode: MCP tools write files and run commands. This applies to every connection,
+ *    loopback included. /mcp doesn't accept the web UI's session tokens, as a cookie or a bearer
+ *    token: the web UI never calls /mcp, a browser sends its cookie on its own, and the cookie also
+ *    reaches other services on localhost, which could replay it. These rejections don't end a
+ *    `serve --once` run (sendErrorRequest).
+ *
+ * The MCP tools' working folder is `serve -i` (setMcpWorkingFolder). createProject and addItem write only
+ * inside it, and refuse without it (MinecraftMcpServer._resolveProjectFolder).
  *
  * _admitMcpRequest() runs steps 1 and 2 at the top of processRequest, before preflight handling
  * and passcode checks, so a disallowed host or origin can't tell a valid passcode from an
@@ -78,9 +85,11 @@
  * get CORS headers from _getMcpCorsHeaders(), which echo the admitted Origin and allow the
  * Streamable HTTP request headers, so browsers agree with the guard about which pages may call.
  *
- * Pitfall: a loopback remote address doesn't mean the request is trustworthy. A web page in
- * the user's browser connects from 127.0.0.1 too, including after DNS rebinding, so the Host
- * and Origin checks must run before the loopback exemption, not instead of it.
+ * Pitfall: a loopback remote address doesn't identify the caller. Every local process, another
+ * user on the same machine, and a web page in the user's browser (including after DNS rebinding)
+ * all connect from 127.0.0.1. So /mcp never exempts loopback from authentication, and the Host
+ * and Origin checks still run first. Local agents that don't want a passcode use `mct mcp`
+ * over stdio instead.
  *
  * ## Real-Time Sync Architecture
  *
@@ -224,6 +233,7 @@ import { IAuthenticationToken, ServerPermissionLevel } from "./IAuthenticationTo
 import Log from "../core/Log";
 import ZipStorage from "../storage/ZipStorage";
 import ZipImportError from "../storage/ZipImportError";
+import { UnsafeDeployNameError } from "../storage/StorageUtilities";
 import CreatorTools from "../app/CreatorTools";
 import CreatorToolsHost from "../app/CreatorToolsHost";
 import { ISlotConfig } from "../app/CreatorToolsAuthentication";
@@ -362,6 +372,7 @@ export default class HttpServer {
   private _schemasStorage: NodeStorage;
   private _formsStorage: NodeStorage | undefined;
   private _localFormsStorage: NodeStorage;
+  private _localSchemasStorage: NodeStorage;
   private _esbuildWasmStorage: NodeStorage | undefined;
 
   private _serverManager: ServerManager;
@@ -398,6 +409,36 @@ export default class HttpServer {
   }
 
   /** URL local clients can reach, using the listener's actual address and assigned port. */
+  /**
+   * The URL people and clients on this machine use, from the listener that actually bound: HTTP when there
+   * is one, otherwise HTTPS (as with --experimental-ssl-only), on its port. When the server is bound to a
+   * loopback address or every interface, over HTTP the host is that address as a literal (localUrl), not
+   * localhost: localhost can resolve to the other address family, where another program could own the same
+   * port. Over HTTPS it's localhost, which the certificate names and proves. When it's bound to a specific
+   * other host, such as a LAN address or a domain, the host is that name.
+   * Printed URLs and browser launches use it, so a credential never goes to a listener this server didn't bind.
+   */
+  public get clientUrl(): string {
+    const listener = this._httpServer ?? this._httpsServer;
+    const port = listener ? HttpServer._getBoundPort(listener) : undefined;
+    if (port === undefined) {
+      throw new Error("HTTP server is not listening.");
+    }
+
+    const host = this.host?.trim().toLowerCase();
+    const isLoopbackOrWildcard =
+      !host || ["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0", "::", "[::]"].includes(host);
+
+    if (listener === this._httpServer && isLoopbackOrWildcard) {
+      return this.localUrl;
+    }
+
+    // Over HTTPS, the certificate proves which server answers, and names the host, so use the name.
+    const name = isLoopbackOrWildcard ? "localhost" : host!;
+    const hostName = name.includes(":") && !name.startsWith("[") ? "[" + name + "]" : name;
+    return `${listener === this._httpServer ? "http" : "https"}://${hostName}:${port}`;
+  }
+
   public get localUrl(): string {
     const listener = this._httpServer ?? this._httpsServer;
     const address = listener?.address();
@@ -480,9 +521,9 @@ export default class HttpServer {
   // start leave it off, so /mcp returns 404 there.
   private _mcpEnabled: boolean = false;
 
-  // When true, requires authentication for /mcp even from localhost.
-  // Set via --mcp-require-auth CLI flag. Default: false (localhost bypasses auth for MCP).
-  private _mcpRequireAuth: boolean = false;
+  // The folder MCP tools treat as their working folder, from `serve -i`. createProject and addItem write only
+  // inside it, and refuse without one (MinecraftMcpServer._resolveProjectFolder).
+  private _mcpWorkingFolder: string | undefined;
 
   // Request headers that MCP Streamable HTTP clients send, which CORS preflights for /mcp allow.
   private static readonly MCP_CORS_ALLOWED_HEADERS =
@@ -590,9 +631,10 @@ export default class HttpServer {
       this._schemasStorage = new NodeStorage(this.getRootPath() + "schemas/", "");
     }
 
-    // Checked-in form overrides shipped with this package win over the
-    // package copy, the same way LocalUtilities.getFullPath resolves them.
+    // Checked-in form and schema overrides shipped with this package win
+    // over the package copy, the same way LocalUtilities.getFullPath resolves them.
     this._localFormsStorage = new NodeStorage(this.getRootPath() + "data/local_forms/", "");
+    this._localSchemasStorage = new NodeStorage(this.getRootPath() + "data/local_schemas/", "");
 
     // Serve esbuild-wasm from its npm package at runtime instead of shipping
     // a copy in the build output (~13 MB savings). esbuild-wasm is a declared
@@ -1638,20 +1680,16 @@ export default class HttpServer {
     return this._mcpEnabled;
   }
 
-  /**
-   * Set whether MCP requires authentication even from localhost.
-   * When false (default), localhost requests to /mcp bypass authentication.
-   * When true, all /mcp requests must authenticate via passcode or session token.
-   */
-  setMcpRequireAuth(requireAuth: boolean) {
-    this._mcpRequireAuth = requireAuth;
+  /** Sets the working folder for the MCP tools at /mcp. Takes effect before the first /mcp request. */
+  setMcpWorkingFolder(folder: string | undefined) {
+    this._mcpWorkingFolder = folder;
   }
 
   /**
-   * Whether a request URL is for the MCP endpoint: /mcp, or a path below it, in any case.
+   * Whether a request URL is for the MCP endpoint: /mcp, or a path below it, in any case and with any query.
    */
   private static _isMcpPath(url: string | undefined): boolean {
-    return url?.toLowerCase().split("/")[1] === "mcp";
+    return url?.toLowerCase().split(/[?#]/)[0].split("/")[1] === "mcp";
   }
 
   /**
@@ -1667,14 +1705,15 @@ export default class HttpServer {
    * preflights then get the usual 204, and other requests go to _routeMcpRequest.
    */
   private _admitMcpRequest(req: http.IncomingMessage, res: http.ServerResponse): IMcpRequestCheckResult | undefined {
+    // Rejections here and in _routeMcpRequest don't end a `serve --once` run (see sendErrorRequest).
     if (!this._mcpEnabled) {
-      this.sendErrorRequest(404, "Not found", req, res);
+      this.sendErrorRequest(404, "Not found", req, res, undefined, false);
       return undefined;
     }
 
     const check = this._checkMcpRequest(req);
     if (check.rejection) {
-      this.sendErrorRequest(403, check.rejection, req, res);
+      this.sendErrorRequest(403, check.rejection, req, res, undefined, false);
       return undefined;
     }
 
@@ -1683,25 +1722,36 @@ export default class HttpServer {
 
   /**
    * Second stage of routing a request for /mcp, after _admitMcpRequest and passcode checks:
-   * 401 unless the request is authenticated, then hand it to MCP.
-   *
-   * Loopback connections don't need to authenticate unless --mcp-require-auth is set, because
-   * standard MCP clients (Copilot CLI, Claude, Cursor) don't send custom auth headers. Requests
-   * from an additional origin, such as a configured CORS origin, always need to: a page in the
-   * user's browser connects over loopback wherever it was served from.
+   * 401 without the update or admin passcode in the mctpc header, 403 with a read-only one, then hand it
+   * to MCP. Loopback connections must authenticate too, and session tokens don't count (see the file header).
    */
   private _routeMcpRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse,
     corsHeaders: { [key: string]: string },
-    authorizedPermissionLevel: ServerPermissionLevel,
-    check: IMcpRequestCheckResult
+    authorizedPermissionLevel: ServerPermissionLevel
   ) {
-    const isLocalhostRequest = HttpServer._isLoopbackAddress(req.socket?.remoteAddress);
-    const skipsAuthentication = isLocalhostRequest && !this._mcpRequireAuth && !check.fromAdditionalOrigin;
+    if (authorizedPermissionLevel === ServerPermissionLevel.none) {
+      this.sendErrorRequest(
+        401,
+        "Unauthorized: send the update or admin passcode in an mctpc header to use MCP tools.",
+        req,
+        res,
+        corsHeaders,
+        false
+      );
+      return;
+    }
 
-    if (!skipsAuthentication && authorizedPermissionLevel === ServerPermissionLevel.none) {
-      this.sendErrorRequest(401, "No permissions granted; 401 returned.", req, res, corsHeaders);
+    if (authorizedPermissionLevel < ServerPermissionLevel.updateState) {
+      this.sendErrorRequest(
+        403,
+        "Forbidden: read-only passcodes can't use MCP tools. Send the update or admin passcode.",
+        req,
+        res,
+        corsHeaders,
+        false
+      );
       return;
     }
 
@@ -1801,7 +1851,12 @@ export default class HttpServer {
     if (!this._mcpServerInitPromise) {
       this._mcpServerInitPromise = (async () => {
         this._mcpServer = new MinecraftMcpServer();
-        await this._mcpServer.startHttp(this.creatorTools!, this._localEnvironment, this._serverManager);
+        await this._mcpServer.startHttp(
+          this.creatorTools!,
+          this._localEnvironment,
+          this._serverManager,
+          this._mcpWorkingFolder
+        );
       })();
     }
     await this._mcpServerInitPromise;
@@ -1878,9 +1933,13 @@ export default class HttpServer {
     return true;
   }
 
-  /** Whether a /data/forms/ request maps to a checked-in override under data/local_forms/. */
-  _hasLocalFormOverride(url: string): boolean {
-    let subPath = url.substring("/data/forms/".length);
+  /**
+   * Whether a request under urlPrefix (/data/forms/ or /schemas/) maps to a
+   * checked-in override file under overrideFolder (data/local_forms/ or
+   * data/local_schemas/).
+   */
+  _hasLocalOverride(url: string, urlPrefix: string, overrideFolder: string): boolean {
+    let subPath = url.substring(urlPrefix.length);
 
     const queryIndex = subPath.indexOf("?");
     if (queryIndex >= 0) {
@@ -1891,9 +1950,16 @@ export default class HttpServer {
       return false;
     }
 
-    const candidate = this.getRootPath() + "data/local_forms/" + subPath;
+    // Normalize the same way serveContent does, so the override check and the
+    // file read agree on which file a request names.
+    const candidate = this.getRootPath() + overrideFolder + SecurityUtilities.sanitizeStoragePath(subPath);
 
-    return fs.existsSync(candidate) && fs.statSync(candidate).isFile();
+    try {
+      return fs.statSync(candidate).isFile();
+    } catch {
+      // Missing, or removed mid-request by a rebuild: serve the package copy.
+      return false;
+    }
   }
 
   getRootPath() {
@@ -2019,12 +2085,17 @@ export default class HttpServer {
 
     let authorizedPermissionLevel: ServerPermissionLevel = ServerPermissionLevel.none;
 
-    let headerPasscode = undefined;
-    if (req.headers["mctpc"]) {
-      headerPasscode = req.headers["mctpc"] as string;
+    // Passcodes are stored lowercase without a dash (LocalEnvironment), so accept them the way users
+    // type them, as ?pc= does: `--updatepc MyPass12` or a friendly `abcd-efgh`. A header that's sent but
+    // empty, or normalizes to nothing, such as "-", is an invalid passcode, not a missing one. /api/auth
+    // reads this value too.
+    const rawHeaderPasscode = req.headers["mctpc"];
+    let headerPasscode: string | undefined = undefined;
+    if (rawHeaderPasscode !== undefined) {
+      headerPasscode = typeof rawHeaderPasscode === "string" ? rawHeaderPasscode.toLowerCase().replace(/-/g, "") : "";
     }
 
-    if (headerPasscode) {
+    if (headerPasscode !== undefined) {
       if (headerPasscode === this._localEnvironment.displayReadOnlyPasscode) {
         authorizedPermissionLevel = ServerPermissionLevel.displayReadOnly;
       } else if (headerPasscode === this._localEnvironment.fullReadOnlyPasscode) {
@@ -2034,9 +2105,18 @@ export default class HttpServer {
       } else if (headerPasscode === this._localEnvironment.adminPasscode) {
         authorizedPermissionLevel = ServerPermissionLevel.admin;
       } else {
-        this.sendErrorRequest(401, "Invalid passcode passed in via mctpc header.", req, res, corsHeaders);
+        // A rejected /mcp request doesn't end a `serve --once` run, which is waiting for its validation.
+        this.sendErrorRequest(401, "Invalid passcode passed in via mctpc header.", req, res, corsHeaders, !mcpCheck);
         return;
       }
+    }
+
+    // MCP endpoint, second stage: _admitMcpRequest has already checked this request at the top of
+    // processRequest. /mcp authenticates with the mctpc header only (see the file header), so route it
+    // now, before anything reads cookies or bearer tokens: a malformed one can't affect it.
+    if (mcpCheck) {
+      this._routeMcpRequest(req, res, corsHeaders, authorizedPermissionLevel);
+      return;
     }
 
     if (req.url === "/favicon.ico") {
@@ -2081,8 +2161,8 @@ export default class HttpServer {
 
         if (authBody.startsWith("passcode=")) {
           passcode = authBody.trim().substring(9).toLowerCase().replace(/-/g, "");
-        } else if (req.headers["mctpc"]) {
-          passcode = req.headers["mctpc"] as string;
+        } else if (headerPasscode) {
+          passcode = headerPasscode;
         }
 
         if (!passcode) {
@@ -2276,7 +2356,9 @@ export default class HttpServer {
     }
 
     if (req.url.startsWith("/data/forms/") && this._formsStorage) {
-      const storage = this._hasLocalFormOverride(req.url) ? this._localFormsStorage : this._formsStorage;
+      const storage = this._hasLocalOverride(req.url, "/data/forms/", "data/local_forms/")
+        ? this._localFormsStorage
+        : this._formsStorage;
       this.serveContent("data/forms", req.url, storage, res);
       return;
     }
@@ -2287,7 +2369,10 @@ export default class HttpServer {
     }
 
     if (req.url.startsWith("/schemas/")) {
-      this.serveContent("schemas", req.url, this._schemasStorage, res);
+      const storage = this._hasLocalOverride(req.url, "/schemas/", "data/local_schemas/")
+        ? this._localSchemasStorage
+        : this._schemasStorage;
+      this.serveContent("schemas", req.url, storage, res);
       return;
     }
 
@@ -2458,13 +2543,6 @@ export default class HttpServer {
       return;
     }
 
-    // MCP endpoint, second stage: _admitMcpRequest has already checked this request at the top
-    // of processRequest. _routeMcpRequest authenticates it and hands it to MCP.
-    if (mcpCheck) {
-      this._routeMcpRequest(req, res, corsHeaders, authorizedPermissionLevel, mcpCheck);
-      return;
-    }
-
     if (authorizedPermissionLevel === ServerPermissionLevel.none) {
       this.sendErrorRequest(401, "No permissions granted; 401 returned.", req, res);
       return;
@@ -2531,7 +2609,7 @@ export default class HttpServer {
         // /api/worlds/{id}/backups/{timestamp}/export - Export backup as .mcworld
         // ==========================================================================
         if (urlSegments[2] === "worlds") {
-          Log.debug("Worlds API request: " + req.url + " segments: " + JSON.stringify(urlSegments));
+          Log.debug("Worlds API request: " + HttpUtilities.redactUrl(req.url));
           if (!this.hasPermissionLevel(authorizedPermissionLevel, ServerPermissionLevel.fullReadOnly, req, res)) {
             return;
           }
@@ -3832,12 +3910,18 @@ export default class HttpServer {
     }
   }
 
+  /**
+   * Answers a request with an error. In a `serve --once` run, this also ends the run, unless `endsRunOnce` is
+   * false: rejected /mcp requests pass false, so a stray MCP client can't end a run that's waiting for its
+   * validation request. Other rejected requests still end it.
+   */
   sendErrorRequest(
     statusCode: number,
     message: string,
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    corsHeaders: { [key: string]: string } = this.getCorsHeaders(req)
+    corsHeaders: { [key: string]: string } = this.getCorsHeaders(req),
+    endsRunOnce = true
   ) {
     Log.message(HttpUtilities.getShortReqDescription(req) + "Error request: " + message);
     if (!res.headersSent) {
@@ -3845,7 +3929,7 @@ export default class HttpServer {
     }
     res.end(message);
 
-    if (this._serverManager.runOnce) {
+    if (endsRunOnce && this._serverManager.runOnce) {
       this._serverManager.shutdown("Shutting down due to completion of one validation operation in runOnce mode.");
     }
   }
@@ -4186,7 +4270,16 @@ export default class HttpServer {
       try {
         await server.deploy(zipStorage.rootFolder, req.method === "PATCH", isReloadable);
       } catch (e) {
-        Log.debug("Failed to deploy: " + e);
+        Log.debug("Failed to deploy: " + Utilities.escapeControlCharacters(String(e)));
+
+        // A name in the upload that can't be used here is the uploader's to fix, so they get the reason. Other
+        // errors can name this server's folders, so they aren't returned.
+        if (e instanceof UnsafeDeployNameError) {
+          res.writeHead(422, { ...corsHeaders, "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Unsafe name", code: e.code, message: e.message }));
+          return;
+        }
+
         res.writeHead(500, corsHeaders);
         res.end();
         return;

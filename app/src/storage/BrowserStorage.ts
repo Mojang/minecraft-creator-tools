@@ -5,10 +5,17 @@ import BrowserFolder from "./BrowserFolder";
 import StorageBase from "./StorageBase";
 import IStorage from "./IStorage";
 import localforage from "localforage";
+import AsyncReadWriteLock from "../core/AsyncReadWriteLock";
 
 export default class BrowserStorage extends StorageBase implements IStorage {
   rootFolder: BrowserFolder;
   static isConfigured: boolean = false;
+
+  /**
+   * Moves hold this exclusively; every other read or write of this storage's keys holds it
+   * shared. See "Moves" at the top of BrowserFolder.ts.
+   */
+  readonly keyLock = new AsyncReadWriteLock();
 
   /**
    * The name used to construct this storage instance.

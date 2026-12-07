@@ -2,11 +2,11 @@
 // Licensed under the MIT License.
 
 /**
- * Commands in the render and export groups parse, guard, and run through their group paths
+ * Commands in the render and export groups parse, guard, and run only through their group paths
  * (`mct render model`). The one-word names those commands had before the groups existed
- * (DEPRECATED_COMMAND_NAMES) still run them, unlisted, with a deprecation warning on stderr; the exportaddon
- * transcript (CliTranscriptTest) runs one with the built CLI. The subprocess cases exercise the built
- * entry point with closed stdin, isolated profiles and real exports;
+ * (REMOVED_COMMAND_NAMES) are unknown commands whose error names the group command to use, and the
+ * exportaddon transcript (CliTranscriptTest) records the built CLI's error. The subprocess cases exercise
+ * the built entry point with closed stdin, isolated profiles and real exports;
  * renderer artifacts and the browser-ready stream handshake live in CliRenderGpuSmokeTest.
  */
 import { expect } from "chai";
@@ -17,15 +17,11 @@ import * as path from "path";
 import JSZip from "jszip";
 import { TaskType } from "../cli/ClUtils";
 import { getAllCommands } from "../cli/commands";
-import {
-  CommandRegistry,
-  DEPRECATED_COMMAND_NAMES,
-  formatDeprecatedCommandWarning,
-  getCommandPath,
-} from "../cli/core/CommandRegistry";
+import { CommandRegistry, getCommandPath } from "../cli/core/CommandRegistry";
 import { createCliProgram } from "../cli/core/CliProgram";
 import { parseCommandLine } from "../cli/core/CommandLineHelp";
 import { isDryRunSupported } from "../cli/core/DryRunGuard";
+import { REMOVED_COMMAND_NAMES } from "../cli/core/RemovedCommandNames";
 import { getRenderGpuOptions } from "../cli/commands/render/RenderGpuOptions";
 import { buildCliEnvironment, copyFixture, diffTrees, snapshotTree } from "./CliTranscriptHarness";
 import { cliEnv, createTestDataDir } from "./TestDataDir";
@@ -158,7 +154,7 @@ describe("Task command routes", () => {
     }
   });
 
-  it("rejects duplicate and deprecated names and names outside a known group, and keeps a group command's alias in it", () => {
+  it("rejects duplicate and removed names and names outside a known group, and keeps a group command's alias in it", () => {
     const registry = new CommandRegistry();
     registry.register(commands[0]);
     const withName = (name: string, aliases?: string[]) => ({
@@ -167,12 +163,13 @@ describe("Task command routes", () => {
       execute: async () => {},
     });
     expect(() => registry.register(withName(commands[0].metadata.name))).to.throw("already registered");
-    expect(() => registry.register(withName("rendermodel"))).to.throw("deprecated command name");
+    expect(() => registry.register(withName("rendermodel"))).to.throw("REMOVED_COMMAND_NAMES");
+    expect(() => registry.register(withName("sample", ["rb"]))).to.throw("REMOVED_COMMAND_NAMES");
     expect(() => registry.register(withName("draw model"))).to.throw("COMMAND_GROUPS");
     expect(() => registry.register(withName("render model preview"))).to.throw("COMMAND_GROUPS");
-    const aliased = withName("render sample", ["s"]);
+    const aliased = withName("render sample", ["rm"]);
     registry.register(aliased);
-    expect([registry.get("render s"), registry.has("s")]).to.deep.equal([aliased, false]);
+    expect([registry.get("render rm"), registry.has("rm")]).to.deep.equal([aliased, false]);
   });
 
   it("lists only task leaves, without a second implicit Commander help command", () => {
@@ -194,38 +191,38 @@ describe("Task command routes", () => {
     }
   });
 
-  it("runs each deprecated one-word name exactly as its group command, without listing it", () => {
-    const listed = parse(["--help"]).stdout + parse(["--all-commands"]).stdout;
-    for (const [name, route] of Object.entries(DEPRECATED_COMMAND_NAMES)) {
-      const command = commands.find(({ metadata }) => metadata.name === route)!;
-      const args = [...requiredArgs(command), "--json", "-q"];
-      const warning = formatDeprecatedCommandWarning(name) + "\n";
-      const expected = parse(["--offline", ...getCommandPath(route), ...args]);
-      const result = parse(["--offline", name, ...args]);
-      expect(result.exitCode, result.stderr).to.equal(0);
-      expect(result.stdout, name).to.equal(expected.stdout);
-      expect(result.stderr, name).to.equal(warning);
-      expect(result.state).to.deep.equal(expected.state);
-      expect(result.program.opts()).to.deep.equal(expected.program.opts());
-      const leaf = result.program.commands.find((candidate) => candidate.name() === name)!;
-      expect(result.registry.getForCommand(leaf), name).to.equal(command);
-      expect(parse([name, ...args, "--dry-run"]).exitCode, name).to.equal(isDryRunSupported(route) ? 0 : 1);
-      expect(listed, name).not.to.match(new RegExp(`^ {2}${name}:`, "m"));
+  it("rejects each removed one-word name as an unknown command and names the group command to use", () => {
+    // The names 0.22.0 deprecated, written out so a wrong or missing entry fails here.
+    const deprecatedIn0220: Record<string, string> = {
+      rendermodel: "render model",
+      rm: "render model",
+      renderstructure: "render structure",
+      renstruct: "render structure",
+      renderst: "render structure",
+      rendervanilla: "render vanilla",
+      rv: "render vanilla",
+      renderbatch: "render batch",
+      rb: "render batch",
+      exportaddon: "export addon",
+      exportworld: "export world",
+    };
+    expect(REMOVED_COMMAND_NAMES).to.include(deprecatedIn0220);
+    for (const [name, replacement] of Object.entries(REMOVED_COMMAND_NAMES)) {
+      const usage = /^USAGE\n {2}(.+)$/m.exec(parse(["help", ...getCommandPath(replacement)]).stdout);
+      expect(usage, replacement).not.to.equal(null);
+      const result = parse([name, "input.json", "--no-gpu"]);
+      expect(result.exitCode, name).to.equal(1);
+      expect(result.state.taskType).to.equal(TaskType.noCommand);
+      expect(result.stdout, name).to.equal("");
+      expect(result.stderr, name).to.equal(
+        `error: unknown command ${JSON.stringify(name)} for "mct"\n\n` +
+          `The \`${name}\` command was removed. Use \`mct ${replacement}\` instead, with the same arguments and flags.\n\n` +
+          `Usage:  ${usage![1]}\n\nRun \`mct help ${replacement}\` for more information.\n`
+      );
     }
-  });
 
-  it("warns for a deprecated name on help and usage errors too, and shows its group command's help", () => {
-    const help = parse(["rm", "--help"]);
-    expect(help.stderr).to.equal(formatDeprecatedCommandWarning("rm") + "\n");
-    expect(help.stdout).to.equal(parse(["render", "model", "--help"]).stdout);
-    const helpCommand = parse(["help", "rm"]);
-    expect(helpCommand.stdout).to.equal(help.stdout);
-    expect(helpCommand.stderr).to.equal(help.stderr);
-
-    const usageError = parse(["rendermodel", "--no-such-flag"]);
-    expect(usageError.exitCode).to.equal(1);
-    expect(usageError.stderr).to.match(/^Warning: `mct rendermodel` is deprecated/);
-    expect(usageError.stderr).to.include("Run `mct help render model` for more information.");
+    const help = parse(["help", "rm"]);
+    expect([help.exitCode, help.stdout, help.stderr]).to.deep.equal([1, "", parse(["rm"]).stderr]);
   });
 
   for (const command of commands) {
@@ -438,8 +435,7 @@ describe("Built task command routes", function () {
   }
 
   // The route runs end to end once per behavior. That every global-option placement parses to the same command
-  // and options is checked in process in "Task command routes". The exportaddon transcript (CliTranscriptTest) runs a
-  // deprecated name end to end.
+  // and options is checked in process in "Task command routes".
   it("exports a real package through the route with global options after it", async () => {
     const projectBefore = snapshotTree(path.join(work, "Demo Addon"));
     const result = await run([
@@ -484,16 +480,15 @@ describe("Built task command routes", function () {
     expect(diffTrees(projectBefore, snapshotTree(path.join(work, "Demo Addon")))).to.deep.equal([]);
   });
 
-  it("keeps multiple-project JSON as separate records rather than adding an envelope", async () => {
+  it("prints one document whose results hold each project's export record", async () => {
     const collection = path.join(work, "projects");
     copyFixture(TestPaths.sampleContentPath("simple"), path.join(collection, "One"));
     copyFixture(TestPaths.sampleContentPath("simple"), path.join(collection, "Two"));
     const result = await run(["export", "addon", "-i", "projects", "-o", "packages", "--json", "-q", "--offline"]);
     expect(result.exitCode, result.stderr).to.equal(0);
-    const records = result.stdout
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const document = JSON.parse(result.stdout);
+    expect(document).to.include({ schemaVersion: "1.0.0", command: "export addon", projectCount: 2, failed: 0 });
+    const records: { project: string; outputPath: string }[] = document.results;
     expect(records.map((record) => record.project).sort()).to.deep.equal(["One", "Two"]);
     for (const record of records) {
       expect(record).to.include({ schemaVersion: "2.0.0", command: "export addon", success: true });

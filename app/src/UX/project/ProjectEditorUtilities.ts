@@ -874,7 +874,10 @@ export default class ProjectEditorUtilities {
           description = " as " + ProjectItemUtilities.getDescriptionForType(item.itemType) + " to " + item.projectPath;
         }
 
-        await project.creatorTools.notifyOperationEnded(operId, "New JSON file '" + file.name + "' added" + description);
+        await project.creatorTools.notifyOperationEnded(
+          operId,
+          "New JSON file '" + file.name + "' added" + description
+        );
       } catch (e) {
         await project.creatorTools.notifyOperationEnded(operId, "Failed to add JSON file '" + file.name + "'");
         throw e;
@@ -1026,18 +1029,23 @@ export default class ProjectEditorUtilities {
           true
         );
       } else {
-        await StorageUtilities.syncFolderTo(
-          project.projectFolder,
-          storage.rootFolder,
-          true,
-          true,
-          false,
-          [],
-          undefined,
-          async (message: string) => {
-            await creatorTools.notifyStatusUpdate(message);
-          },
-          true
+        const projectFolder = project.projectFolder;
+
+        // copied while no pack manifest change (such as a version change) is under way, so the packs match each other
+        await ProjectUtilities.holdManifests(project, () =>
+          StorageUtilities.syncFolderTo(
+            projectFolder,
+            storage.rootFolder,
+            true,
+            true,
+            false,
+            [],
+            undefined,
+            async (message: string) => {
+              await creatorTools.notifyStatusUpdate(message);
+            },
+            true
+          )
         );
 
         await creatorTools.notifyStatusUpdate("Saving all files to '" + result.name + "'.");
@@ -1116,7 +1124,10 @@ export default class ProjectEditorUtilities {
 
       const projectFolder = await project.ensureLoadedProjectFolder();
 
-      await StorageUtilities.syncFolderTo(projectFolder, zipStorage.rootFolder, true, true, false);
+      // copied while no pack manifest change (such as a version change) is under way, so the packs match each other
+      await ProjectUtilities.holdManifests(project, () =>
+        StorageUtilities.syncFolderContentsTo(projectFolder, zipStorage.rootFolder, true, true)
+      );
 
       await zipStorage.rootFolder.saveAll();
 
