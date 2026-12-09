@@ -38,6 +38,7 @@ interface IHold {
 }
 
 let faults: IFaults = { writes: 0, isClosed: false };
+let reads = 0;
 let installed: Promise<void> | undefined;
 
 async function write(key: string, apply: () => void) {
@@ -76,6 +77,7 @@ const memoryDriver: LocalForageDriver = {
       throw new Error("The page closed.");
     }
 
+    reads++;
     const value = storedKeys.has(key) ? (storedKeys.get(key) as T) : null;
     const hold = faults.holdRead;
 
@@ -142,6 +144,7 @@ export async function useMemoryLocalForage() {
 
   storedKeys.clear();
   faults = { writes: 0, isClosed: false };
+  reads = 0;
 }
 
 export function releaseMemoryLocalForage() {
@@ -172,6 +175,11 @@ export function failNextWrite(matches: (key: string) => boolean) {
 /** Writes (sets and removes) since the faults were last set or cleared. */
 export function writesSoFar() {
   return faults.writes;
+}
+
+/** Reads since the driver was last set up by useMemoryLocalForage. */
+export function readsSoFar() {
+  return reads;
 }
 
 function hold(kind: "holdRead" | "holdWrite", matches: (key: string) => boolean): Promise<() => void> {

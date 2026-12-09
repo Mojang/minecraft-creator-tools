@@ -1,8 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+import Log from "../core/Log";
 import Utilities from "../core/Utilities";
 import MinecraftUtilities from "../minecraft/MinecraftUtilities";
+import BrowserFolder from "../storage/BrowserFolder";
 import IFolder from "../storage/IFolder";
 import StorageUtilities from "../storage/StorageUtilities";
 import ZipStorage from "../storage/ZipStorage";
@@ -288,6 +290,17 @@ export default class ProjectBackup {
         }
 
         await StorageUtilities.syncFolderContentsTo(sourceFolder, projectFolder, true, true);
+
+        // In browser storage, written with each folder's listing once, before the project saves the
+        // files item by item; see ProjectEditorUtilities.extractZipContentsToProject. The project
+        // save below tries again to write any file this can't.
+        if (projectFolder instanceof BrowserFolder) {
+          try {
+            await projectFolder.saveAll();
+          } catch (e) {
+            Log.debug("Couldn't yet write every file restored into '" + sourceFolder.name + "': " + e);
+          }
+        }
 
         await project.inferProjectItemsFromFilesRootFolder(true);
         await project.save(true);
