@@ -6,6 +6,16 @@ For the full commit history, see [Releases](https://github.com/Mojang/minecraft-
 
 ---
 
+## [0.23.1] (2026-12-09)
+
+### Fixed
+
+- **Large archives open in the web app in seconds again**: since 0.23.0, opening an archive with
+  thousands of files in one folder could sit on "Loading…" for many minutes. Such archives now open in
+  seconds.
+
+---
+
 ## [0.23.0] (2026-12-06)
 
 ### Breaking changes

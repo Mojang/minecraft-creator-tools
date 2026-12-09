@@ -7,10 +7,12 @@ import ProjectItem from "../../app/ProjectItem";
 import ProjectItemUtilities from "../../app/ProjectItemUtilities";
 import ProjectUtilities from "../../app/ProjectUtilities";
 import Utilities from "../../core/Utilities";
+import Log from "../../core/Log";
 import BlockbenchModel from "../../integrations/BlockbenchModel";
 import MinecraftDefinitions from "../../minecraft/MinecraftDefinitions";
 import MinecraftUtilities from "../../minecraft/MinecraftUtilities";
 import { PackType } from "../../minecraft/Pack";
+import BrowserFolder from "../../storage/BrowserFolder";
 import FileSystemFolder from "../../storage/FileSystemFolder";
 import FileSystemStorage from "../../storage/FileSystemStorage";
 import IFolder from "../../storage/IFolder";
@@ -430,6 +432,18 @@ export default class ProjectEditorUtilities {
       true, // forceFileUpdates
       false // removeOnTarget - don't remove existing files
     );
+
+    // In browser storage, write the extracted files, and each folder's listing once, before the
+    // project saves them item by item. It saves a file's folder listing with the file, and each of
+    // those saves reads the key of every file in the folder not yet written: about N²/2 reads for N
+    // files. A file this can't write is left for that project save, which tries again and reports it.
+    if (project.projectFolder instanceof BrowserFolder) {
+      try {
+        await project.projectFolder.saveAll();
+      } catch (e) {
+        Log.debug("Couldn't yet write every file extracted from '" + file.name + "': " + e);
+      }
+    }
 
     // Re-infer project items from the extracted contents
     await project.inferProjectItemsFromFilesRootFolder(true);
