@@ -76,8 +76,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # Only main publishes the website; maintenance releases (for example 0.20.x) must not.
       - name: Deploy to GitHub Pages
-        if: success()
+        if: success() && github.ref == 'refs/heads/main'
         uses: crazy-max/ghaction-github-pages@a117e4aa1fb4854d021546d2abdfac95be568a3a # v2.6.0
         with:
           target_branch: gh-pages
