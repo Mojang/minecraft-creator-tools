@@ -6,7 +6,20 @@ For the full commit history, see [Releases](https://github.com/Mojang/minecraft-
 
 ---
 
-## [Unreleased]
+## [0.20.1]
+
+### Fixed
+
+- World validation no longer mistakes point-of-interest records such as `poi.0.regions` for custom-dimension
+  chunks and incorrectly reports `CDWORLDDATA101`.
+- When loading a project item fails, all waiting callers receive the error and can retry. This prevents validation
+  from hanging on a world with an unreadable `level.dat`.
+
+---
+
+## 0.16.2 – 0.20.0
+
+Changes released after 0.16.1, through 0.20.0 (2026-04-06 to 2026-10-06).
 
 ### Added
 

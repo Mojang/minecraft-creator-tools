@@ -48,8 +48,7 @@ export default class ProjectItem {
   private _onLoaded = new EventDispatcher<ProjectItem, ProjectItem>();
   private _defaultFile: IFile | null;
   private _defaultFolder: IFolder | null;
-  private _pendingLoadRequests: ((value: unknown) => void)[] = [];
-  private _isLoading: boolean = false;
+  private _loadPromise: Promise<void> | undefined;
   private _isFileContentProcessed: boolean = false;
   private _imageUrlBase64Cache: string | undefined | null;
   private _pack: Pack | undefined;
@@ -1363,7 +1362,11 @@ export default class ProjectItem {
             this._defaultFolder,
             this._project,
             this._handleMCWorldLoaded
-          );
+          ).catch((error) => {
+            // A cached folder would bypass world setup on retry.
+            this._defaultFolder = null;
+            throw error;
+          });
 
           if (mcworld) {
             this.errorMessage = mcworld.storageErrorMessage;
@@ -1567,7 +1570,12 @@ export default class ProjectItem {
       this._onFileRetrieved.dispatch(this, this._defaultFile);
 
       if (this.itemType === ProjectItemType.MCWorld || this.itemType === ProjectItemType.MCTemplate) {
-        const mcworld = await MCWorld.ensureOnFile(this._defaultFile, this._project, this._handleMCWorldLoaded);
+        const mcworld = await MCWorld.ensureOnFile(this._defaultFile, this._project, this._handleMCWorldLoaded).catch(
+          (error) => {
+            this._isFileContentProcessed = false;
+            throw error;
+          }
+        );
 
         if (mcworld) {
           this.errorMessage = mcworld.storageErrorMessage;
@@ -1639,32 +1647,17 @@ export default class ProjectItem {
       return true;
     }
 
-    if (this._isLoading) {
-      const pendingLoad = this._pendingLoadRequests;
-
-      const prom = (resolve: (value: unknown) => void, reject: (reason?: any) => void) => {
-        pendingLoad.push(resolve);
-      };
-
-      await new Promise(prom);
-
-      return true;
-    } else {
-      this._isLoading = true;
-
-      await this.loadContentDirect();
-
-      this._isLoading = false;
-
-      const pendingLoad = this._pendingLoadRequests;
-      this._pendingLoadRequests = [];
-
-      for (const prom of pendingLoad) {
-        prom(undefined);
-      }
-
-      return true;
+    if (!this._loadPromise) {
+      // Publish the shared attempt before starting work that can re-enter loadContent.
+      this._loadPromise = Promise.resolve()
+        .then(() => this.loadContentDirect())
+        .finally(() => {
+          this._loadPromise = undefined;
+        });
     }
+
+    await this._loadPromise;
+    return true;
   }
 
   async prepareToSave() {

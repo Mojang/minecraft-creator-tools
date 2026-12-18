@@ -1094,6 +1094,24 @@ describe("WorldDataMetricsReducer", () => {
     assert.deepEqual(Array.from(metrics.dimensionIds), []);
   });
 
+  it("ignores point-of-interest records without hiding real chunks in either world scan", async () => {
+    const keys = ["poi.0.regions", "poi.-1.regions", "poi_types"].map(bytesFromString);
+    keys.push(Array.from(chunkKey(1, 2, 44)));
+    const metrics = WorldDataMetricsReducer.getMetricsForRecords(keys.map((key) => record(new Uint8Array(key))));
+    assert.strictEqual(metrics.chunkCount, 1);
+    assert.strictEqual(metrics.customDimensionChunkCount, 0);
+    assert.deepEqual(Array.from(metrics.dimensionIds), [0]);
+
+    const ldb = makeLdbFile(keys.map((key) => makeLdbRecord(key, [1])));
+    const levelDb = new LevelDb([makeFile("000001.ldb", ldb)], [], [], "test");
+    const world = new MCWorld();
+    await levelDb.init();
+    await world.loadFromLevelDb(levelDb);
+    assert.strictEqual(world.chunkCount, 1);
+    assert.strictEqual(world.customDimensionChunkCount, 0);
+    assert.deepEqual(Array.from(world.dimensionIdsInChunks), [0]);
+  });
+
   it("tracks DimensionNameIdTable value and tombstones for CDWORLDDATA", () => {
     const tableBytes = new Uint8Array([1, 2, 3]);
     const reducer = new WorldDataMetricsReducer();
