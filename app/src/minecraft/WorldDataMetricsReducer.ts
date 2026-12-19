@@ -75,6 +75,8 @@ const NamedWorldRecordPrefixes = [
   "DynamicProperties",
   "LevelSpawnWasFixed",
   "VILLAGE_",
+  "poi.",
+  "poi_",
   "gametestinstance_",
   "tickingarea_",
   "map_",

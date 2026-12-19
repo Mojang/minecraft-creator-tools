@@ -56,6 +56,10 @@
   "private": false,
   "release": {
     "branches": [
+      {
+        "name": "0.20.x",
+        "range": "0.20.x"
+      },
       "main"
     ],
     "plugins": [
@@ -72,12 +76,13 @@
         "@semantic-release/exec",
         {
           "execCwd": "app",
-          "prepareCmd": "npm run updateversionsandreleasebuild"
+          "prepareCmd": "npm run updateversionsandreleasebuild && npm pack ./toolbuild/jsn --ignore-scripts --pack-destination ../dist"
         }
       ],
       [
         "@semantic-release/github",
         {
+          "failCommentCondition": false,
           "assets": [
             {
               "path": "dist/*.tgz",

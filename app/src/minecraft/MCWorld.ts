@@ -3998,6 +3998,7 @@ export default class MCWorld implements IGetSetPropertyObject, IDimension, IErro
       } else if (keyname.startsWith("portals")) {
       } else if (keyname.startsWith("LevelSpawnWasFixed")) {
       } else if (keyname.startsWith("VILLAGE_")) {
+      } else if (keyname.startsWith("poi.") || keyname.startsWith("poi_")) {
       } else if (keyname.startsWith("gametestinstance_")) {
       } else if (keyname.startsWith("tickingarea_")) {
       } else if (keyname.startsWith("map_")) {
